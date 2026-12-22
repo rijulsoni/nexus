@@ -20,7 +20,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time, in the window and in the menu bar.
 - Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
-- While the keyboard and mouse are used on another computer, Control, Option, Command and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.
+- While the keyboard and mouse are used on another computer, Control, Option and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.
 - What is typed is passed on in memory only. It is never logged or stored.
 - The question names the computer by the label saved here, closing it means no, and it disappears when the other side gives up. Answers carry the number of the question, so a late yes cannot approve someone else.
 - A computer cannot control another while it is being controlled, or the other way round.

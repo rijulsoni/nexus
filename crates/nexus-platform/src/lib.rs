@@ -47,7 +47,7 @@ const CHECK: std::time::Duration = std::time::Duration::from_millis(100);
 /// Why capture ended by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// Control, Option, Command and Escape. On Windows Control, Alt, Windows and Escape.
+    /// Control, Option and Escape. On Windows Control, Alt and Escape.
     Shortcut,
     /// The receiver of the events is gone or cannot keep up.
     Receiver,

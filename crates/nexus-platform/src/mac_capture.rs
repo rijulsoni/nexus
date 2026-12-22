@@ -65,8 +65,8 @@ const LOOK: f64 = 0.05;
 
 const ESCAPE: u32 = 0x29;
 const CAPS_LOCK: u32 = 0x39;
-/// Control, Option and Command.
-const SHORTCUT: u64 = 0x4_0000 | 0x8_0000 | 0x10_0000;
+/// Control and Option.
+const SHORTCUT: u64 = 0x4_0000 | 0x8_0000;
 
 /// Turns macOS events into shared ones.
 impl Reader {

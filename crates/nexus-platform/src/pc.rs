@@ -130,8 +130,8 @@ impl PcReader {
             }
         }
         let held = |left| self.modifiers.contains(&left) || self.modifiers.contains(&(left + 4));
-        // Control, Alt and Windows
-        if usage == ESCAPE && stroke.down && [0xE0, 0xE2, 0xE3].into_iter().all(held) {
+        // Control and Alt
+        if usage == ESCAPE && stroke.down && [0xE0, 0xE2].into_iter().all(held) {
             return Verdict::Stop(Ended::Shortcut);
         }
         self.reader.key(usage, stroke.down)
@@ -283,9 +283,8 @@ mod tests {
         let escape = stroke(0x1B, 0x01, false, true);
         assert_eq!(pc.key(escape), Verdict::Take);
         pc.modifiers.insert(0xE0);
-        pc.key(stroke(0xA5, 0x38, true, true));
         assert_eq!(pc.key(escape), Verdict::Take);
-        pc.key(stroke(0x5B, 0x5B, true, true));
+        pc.key(stroke(0xA5, 0x38, true, true));
         assert_eq!(pc.key(escape), Verdict::Stop(Ended::Shortcut));
         pc.key(stroke(0xA2, 0x1D, false, false));
         assert_eq!(pc.key(escape), Verdict::Take);

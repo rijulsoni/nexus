@@ -288,8 +288,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     title = `You are using ${other}`;
     detail = `Push the pointer past its ${onLeft ? "right" : "left"} edge to come back, or press ${
       status.platform.startsWith("windows")
-        ? "Control + Alt + Windows + Esc"
-        : "Control + Option + Command + Esc"
+        ? "Control + Alt + Esc"
+        : "Control + Option + Esc"
     } to end.`;
   } else if (outgoing?.granted) {
     title = `${sentence(other).slice(0, -1)} is ready`;
