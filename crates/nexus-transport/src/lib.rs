@@ -24,6 +24,13 @@ const SAMPLES: usize = 100;
 /// it arrives late, instead of leaving pictures out.
 const UNSENT: u64 = 256 * 1024;
 
+/// Begins fast enough for a whole picture of a screen. The usual start takes several round trips.
+fn pace() -> Arc<quinn::congestion::CubicConfig> {
+    let mut pace = quinn::congestion::CubicConfig::default();
+    pace.initial_window(128 * 1024);
+    Arc::new(pace)
+}
+
 pub mod control;
 mod identity;
 pub use identity::{find_identity, identity_fingerprint, init_identity};
@@ -66,6 +73,7 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
     limits
         // The heartbeat, one request to control this computer, and its screen.
         .max_concurrent_bidi_streams(3u8.into())
+        .congestion_controller_factory(pace())
         .send_window(UNSENT)
         // Copied text, one message at a time so that they stay in order.
         .max_concurrent_uni_streams(1u8.into());
@@ -101,6 +109,7 @@ fn client(
     // The same for the other direction, where the heartbeat is ours.
     limits
         .max_concurrent_bidi_streams(2u8.into())
+        .congestion_controller_factory(pace())
         .send_window(UNSENT)
         .max_concurrent_uni_streams(1u8.into());
     config.transport_config(Arc::new(limits));

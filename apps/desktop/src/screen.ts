@@ -23,52 +23,63 @@ export function usageOf(code: string): number | undefined {
   return KEYS[code];
 }
 
+/** After so many pictures the decoder is known to work. */
+const SETTLED = 60;
+
 /** Shows H.264 with start codes on a canvas, each picture as soon as it is there. */
 export class Player {
   private decoder?: VideoDecoder;
   private codec = "";
   private count = 0;
-  /** Everything since the last whole picture, to start again with another decoder. */
-  private since: { key: boolean; data: Uint8Array }[] = [];
+  /** Everything since the last whole picture, to start again with another decoder. Absent once
+   * this one has proved itself. */
+  private since?: { key: boolean; data: Uint8Array }[] = [];
+  private started = false;
   private unanswered = 0;
   private software = false;
-  private owed = 0;
+  /** For finding out what is slow. */
+  get kind() {
+    return this.software ? "in software" : "by the video chip if possible";
+  }
   received = 0;
   shown = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
     private onShown: () => void,
-    private onTaken: (count: number) => void,
     private onError: (reason: string) => void,
   ) {}
 
-  add(message: ArrayBuffer) {
-    const bytes = new Uint8Array(message);
+  /** Resolves once the decoder has room for more. */
+  async add(bytes: Uint8Array) {
     const key = bytes[0] === 1;
     this.received++;
-    this.owed++;
     this.accept(key, bytes.subarray(1));
-    this.settle();
-  }
-
-  /** Reports what the decoder has begun with. The rest still waits, so more would come late. */
-  private settle() {
-    const count = this.owed - (this.decoder?.decodeQueueSize ?? 0);
-    if (count <= 0) return;
-    this.owed -= count;
-    this.onTaken(count);
+    while ((this.decoder?.decodeQueueSize ?? 0) > 1) {
+      const decoder = this.decoder!;
+      // The timer is for a decoder that never says anything.
+      const waited = await new Promise<boolean>((done) => {
+        const timer = setTimeout(() => done(true), 100);
+        decoder.ondequeue = () => {
+          clearTimeout(timer);
+          done(false);
+        };
+      });
+      if (waited) break;
+    }
   }
 
   private accept(key: boolean, data: Uint8Array) {
-    if (key) this.since = [];
+    if (key) this.started = true;
     // Without the first whole picture there is nothing to build on.
-    else if (!this.since.length) return;
-    this.since.push({ key, data });
+    if (!this.started) return;
+    if (this.shown > SETTLED) this.since = undefined;
+    else if (key) this.since = [];
+    this.since?.push({ key, data });
     try {
       this.decode(key, data);
       // Some video chips take pictures and give none back.
-      if (++this.unanswered > 20 && !this.software) this.useSoftware();
+      if (++this.unanswered > 20 && !this.software && this.since) this.useSoftware();
     } catch (reason) {
       this.fail(String(reason));
     }
@@ -86,11 +97,11 @@ export class Player {
     this.software = true;
     this.close();
     this.unanswered = 0;
-    for (const { key, data } of this.since) this.decode(key, data);
+    for (const { key, data } of this.since ?? []) this.decode(key, data);
   }
 
   private fail(reason: string) {
-    if (this.software) return this.onError(reason);
+    if (this.software || !this.since) return this.onError(reason);
     try {
       this.useSoftware();
     } catch (again) {
@@ -104,7 +115,7 @@ export class Player {
     const codec = `avc1.${kind.join("")}`;
     if (codec === this.codec) return;
     this.close();
-    const draw = this.canvas.getContext("2d");
+    const draw = this.canvas.getContext("2d", { alpha: false, desynchronized: true });
     const decoder = new VideoDecoder({
       output: (picture) => {
         const { displayWidth: width, displayHeight: height } = picture;
@@ -123,7 +134,6 @@ export class Player {
       error: (reason) => decoder === this.decoder && this.fail(reason.message),
     });
     this.decoder = decoder;
-    decoder.ondequeue = () => decoder === this.decoder && this.settle();
     decoder.configure({
       codec,
       optimizeForLatency: true,

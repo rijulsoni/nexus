@@ -3,13 +3,11 @@
 #[cfg(any(target_os = "macos", windows))]
 use crate::show;
 use crate::{split_permission, text, App, Reply};
-use nexus_control::{Button, Event};
-use nexus_transport::control::Connection;
+use nexus_control::{Button, Event, Frame};
+use nexus_transport::control::{Connection, Taken};
 use serde::{Deserialize, Serialize};
-use tauri::{
-    ipc::{Channel, InvokeResponseBody},
-    AppHandle, State,
-};
+use std::sync::Arc;
+use tauri::{ipc::Response, AppHandle, State};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Default)]
@@ -47,8 +45,7 @@ struct Outgoing {
     driving: bool,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
-    /// Where to report that pictures were dealt with, once there was one.
-    taken: Option<nexus_transport::control::Taken>,
+    pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -199,12 +196,11 @@ pub async fn screen_start(
     handle: AppHandle,
     app: State<'_, App>,
     fingerprint: String,
-    pictures: Channel<InvokeResponseBody>,
 ) -> Reply<()> {
     let connection = app
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
-    look(handle, fingerprint, pictures, connection)
+    look(handle, fingerprint, connection)
 }
 
 /// What the user does in the picture of the other screen.
@@ -264,15 +260,39 @@ pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
     }
 }
 
-/// The page has dealt with that many pictures.
+/// Pictures on their way to the page.
+struct Pictures {
+    next: mpsc::UnboundedReceiver<(Frame, Taken)>,
+    /// Those that the page has now.
+    handed: Vec<Taken>,
+}
+
+/// All pictures that are there, or the next one: for each a byte, 1 if it needs none before it,
+/// four for its length, and H.264. Asking again says that the page has dealt with the last ones.
+/// Nothing at all means that it is over.
 #[tauri::command]
-pub fn screen_taken(app: State<'_, App>, count: u8) {
-    let state = app.control.lock().unwrap();
-    if let Some(taken) = state.outgoing.as_ref().and_then(|now| now.taken.as_ref()) {
-        for _ in 0..count {
-            taken.tell();
-        }
+pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
+    let pictures = {
+        let state = app.control.lock().unwrap();
+        state.outgoing.as_ref().and_then(|now| now.pictures.clone())
+    };
+    let mut message = Vec::new();
+    let Some(pictures) = pictures else {
+        return Ok(Response::new(message));
+    };
+    let mut pictures = pictures.lock().await;
+    for taken in pictures.handed.drain(..) {
+        taken.tell();
     }
+    let mut next = pictures.next.recv().await;
+    while let Some((frame, taken)) = next {
+        message.push(frame.key.into());
+        message.extend((frame.data.len() as u32).to_be_bytes());
+        message.extend(frame.data);
+        pictures.handed.push(taken);
+        next = pictures.next.try_recv().ok();
+    }
+    Ok(Response::new(message))
 }
 
 /// Give up asking, or take the keyboard and mouse back.
@@ -326,7 +346,7 @@ fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn look(_: AppHandle, _: String, _: Channel<InvokeResponseBody>, _: Connection) -> Reply<()> {
+fn look(_: AppHandle, _: String, _: Connection) -> Reply<()> {
     Err("Using another computer through its screen works only on macOS and Windows.".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
@@ -379,28 +399,29 @@ mod live {
         Ok(())
     }
 
-    pub fn look(
-        handle: AppHandle,
-        peer: String,
-        pictures: Channel<InvokeResponseBody>,
-        connection: Connection,
-    ) -> Reply<()> {
+    pub fn look(handle: AppHandle, peer: String, connection: Connection) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (id, stopped) = begin(&handle, &peer, Some(events))?;
+        let (give, next) = mpsc::unbounded_channel();
+        let pictures = super::Pictures {
+            next,
+            handed: Vec::new(),
+        };
+        if let Some(now) = handle
+            .state::<App>()
+            .control
+            .lock()
+            .unwrap()
+            .outgoing
+            .as_mut()
+        {
+            now.pictures = Some(Arc::new(tokio::sync::Mutex::new(pictures)));
+        }
         spawn(async move {
             let show = |turn| match turn {
                 Turn::Granted => mark(&handle, id, true),
-                Turn::Picture(frame, taken) => {
-                    let app = handle.state::<App>();
-                    if let Some(now) = app.control.lock().unwrap().outgoing.as_mut() {
-                        if now.id == id {
-                            now.taken = Some(taken);
-                        }
-                    }
-                    let mut message = vec![frame.key.into()];
-                    message.extend(frame.data);
-                    let _ = pictures.send(InvokeResponseBody::Raw(message));
-                }
+                // Fails once the page is gone, and then this ends too.
+                Turn::Picture(frame, taken) => drop(give.send((frame, taken))),
                 Turn::Back { .. } => {}
             };
             let work = async {
@@ -437,7 +458,7 @@ mod live {
             granted: false,
             driving: false,
             input,
-            taken: None,
+            pictures: None,
             stop,
         });
         Ok((state.last, stopped))

@@ -1,4 +1,4 @@
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Status = {
@@ -80,15 +80,19 @@ export const api = {
   /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
   controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>
     call<Permission | null>("control_start", { fingerprint, onLeft, prompt }),
-  /** `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. */
-  async screenStart(fingerprint: string, onPicture: (message: ArrayBuffer) => void) {
+  /**
+   * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. More are
+   * fetched only once it is done, so that they cannot pile up here. False ends it.
+   */
+  async screenStart(fingerprint: string, onPicture: (message: Uint8Array) => Promise<boolean>) {
     if (isPreview) return (await import("./preview")).screen(fingerprint, onPicture);
-    const pictures = new Channel<ArrayBuffer>();
-    pictures.onmessage = onPicture;
-    await call<void>("screen_start", { fingerprint, pictures });
+    await call<void>("screen_start", { fingerprint });
+    for (;;) {
+      const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
+      if (!all.length) return;
+      for (const picture of split(all)) if (!(await onPicture(picture))) return;
+    }
   },
-  /** Lets the other computer send as many pictures more. */
-  screenTaken: (count: number) => call<void>("screen_taken", { count }),
   fullScreen: (on: boolean) => call<void>("full_screen", { on }),
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
@@ -112,6 +116,18 @@ export const api = {
   answerPair: (approve: boolean) => call<void>("answer_pair", { approve }),
   cancelPair: () => call<void>("cancel_pair"),
 };
+
+/** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
+export function* split(all: Uint8Array) {
+  const sizes = new DataView(all.buffer, all.byteOffset, all.byteLength);
+  for (let at = 0; at < all.length; ) {
+    const end = at + 5 + sizes.getUint32(at + 1);
+    // The byte moves next to its picture, over the end of the length.
+    all[at + 4] = all[at];
+    yield all.subarray(at + 4, end);
+    at = end;
+  }
+}
 
 /** Runs `handler` when both devices are connected and this one must approve. */
 export function onApproval(handler: (fingerprint: string) => void): () => void {

@@ -48,7 +48,6 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         setState("shown");
         release = follow(canvas.current);
       },
-      (count) => current && void api.screenTaken(count).catch(() => {}),
       (why) => {
         void api.controlLeave();
         over(`the picture could not be shown: ${why}`);
@@ -57,11 +56,20 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, (message) => current && player.add(message)).catch((why) => over(String(why)));
+      api.screenStart(peer, async (picture) => {
+        if (current) await player.add(picture);
+        return current;
+      }).catch((why) => over(String(why)));
     });
+    let before = { at: performance.now(), shown: 0 };
     const timer = setInterval(() => {
       if (!started) return;
-      setFlow(`${player.received} pictures received, ${player.shown} shown`);
+      const now = performance.now();
+      if (now - before.at > 2000) {
+        const rate = Math.round(((player.shown - before.shown) * 1000) / (now - before.at));
+        setFlow(`${rate} pictures a second. ${player.received} received, ${player.shown} shown, decoded ${player.kind}.`);
+        before = { at: now, shown: player.shown };
+      }
       void api.controlStatus().then(({ outgoing, note }) => {
         if (outgoing?.peer === peer && outgoing.screen) {
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));

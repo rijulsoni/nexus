@@ -776,7 +776,7 @@ fn main() {
             control::control_stop,
             control::screen_start,
             control::screen_input,
-            control::screen_taken,
+            control::screen_next,
             full_screen,
             open_screen_settings,
             open_control_settings,

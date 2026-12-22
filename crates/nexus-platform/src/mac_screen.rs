@@ -36,15 +36,15 @@ use std::{
 
 /// The longer side of the video at most. Text stays readable, and a home upload can carry it.
 const LONGEST: f64 = 1920.;
-const RATE: i32 = 30;
-const BITS: i32 = 8_000_000;
+const RATE: i32 = 60;
+const BITS: i32 = 16_000_000;
 const H264: u32 = u32::from_be_bytes(*b"avc1");
 /// Brightness and colour apart, as encoders want it.
 const NV12: u32 = u32::from_be_bytes(*b"420v");
 /// How often the last picture is sent again once the screen rests. It gets sharp that way, and
 /// decoders that hold pictures back until more follow let go of it.
 const AGAIN: u32 = 15;
-const PAUSE: Duration = Duration::from_millis(1000 / RATE as u64);
+const PAUSE: Duration = Duration::from_millis(33);
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -400,9 +400,9 @@ impl Encoder {
             for (key, value) in [
                 (kVTCompressionPropertyKey_AverageBitRate, BITS),
                 (kVTCompressionPropertyKey_ExpectedFrameRate, RATE),
-                // Nothing gets lost on the way. The viewer keeps what came since the last whole
-                // picture, so that should not grow for ever.
-                (kVTCompressionPropertyKey_MaxKeyFrameInterval, RATE * 10),
+                // Nothing gets lost on the way, so whole pictures are hardly needed. Each one is
+                // large enough to be felt as a hitch.
+                (kVTCompressionPropertyKey_MaxKeyFrameInterval, RATE * 60),
             ] {
                 encoder.set(key, &CFNumber::new_i32(value))?;
             }

@@ -27,7 +27,7 @@ let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
-export async function screen(peer: string, onPicture: (message: ArrayBuffer) => void) {
+export async function screen(peer: string, onPicture: (message: Uint8Array) => Promise<boolean>) {
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
@@ -39,7 +39,7 @@ export async function screen(peer: string, onPicture: (message: ArrayBuffer) => 
       const message = new Uint8Array(chunk.byteLength + 1);
       message[0] = chunk.type === "key" ? 1 : 0;
       chunk.copyTo(message.subarray(1));
-      onPicture(message.buffer);
+      void onPicture(message);
     },
     error: console.error,
   });
@@ -141,7 +141,6 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "screen_input":
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;
-    case "screen_taken":
     case "full_screen":
     case "open_screen_settings":
       return;
