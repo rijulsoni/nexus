@@ -2,6 +2,7 @@
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
 mod clip;
 mod control;
+mod overlay;
 mod tray;
 
 use nexus_core::config::{self, Config};
@@ -749,6 +750,9 @@ fn main() {
             if let Err(error) = tray::start(app.handle()) {
                 eprintln!("no menu bar icon: {error}");
             }
+            if let Err(error) = overlay::start(app.handle()) {
+                eprintln!("no island: {error}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -778,6 +782,7 @@ fn main() {
             control::screen_input,
             control::screen_next,
             control::screen_room,
+            overlay::overlay_fit,
             full_screen,
             open_screen_settings,
             open_control_settings,

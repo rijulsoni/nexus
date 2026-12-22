@@ -246,6 +246,9 @@ impl<I: Injector> Injector for Habits<I> {
     fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
         self.inner.point(x, y)
     }
+    fn left(&mut self) {
+        self.inner.left()
+    }
 }
 
 #[cfg(test)]

@@ -276,3 +276,50 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer.full { grid-template-rows: minmax(0, 1fr); }
 .viewer.full header { position: absolute; z-index: 1; top: 0; left: 50%; padding: 6px 10px; border-radius: 0 0 10px 10px; transform: translate(-50%, calc(-100% + 6px)); transition: transform 0.15s; }
 .viewer.full header:hover, .viewer.full header:focus-within { transform: translate(-50%, 0); }
+
+/* The island over everything, on the computer being used, and the lit edge on the one using it. */
+html.overlay, html.overlay body { background: transparent; overflow: hidden; }
+.overlay {
+  --mint: #4fd8ab;
+  --mint-deep: #0a7a5c;
+  --spring: cubic-bezier(.34, 1.36, .5, 1);
+}
+/* Its window leaves 24 points around the island for the glow. */
+.island { position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  width: 118px; height: 32px; border-radius: 16px; background: #000; overflow: hidden;
+  box-shadow: 0 0 0 1px rgb(79 216 171 / .35), 0 0 14px rgb(79 216 171 / .22), 0 6px 14px rgb(0 0 0 / .4);
+  transition: width .55s var(--spring), height .55s var(--spring), border-radius .55s var(--spring), box-shadow .4s; }
+.island.open { width: 420px; height: 68px; border-radius: 34px;
+  box-shadow: 0 0 0 1px rgb(79 216 171 / .5), 0 0 22px rgb(79 216 171 / .28), 0 8px 18px rgb(0 0 0 / .5); }
+.away { position: fixed; inset: 0; pointer-events: none; }
+.island .mini, .island .full { position: absolute; inset: 0; display: flex; align-items: center;
+  transition: opacity .25s, filter .25s, transform .45s var(--spring); }
+.island .mini { justify-content: space-between; padding: 0 8px 0 6px; }
+.island .full { gap: 12px; padding: 0 14px; opacity: 0; filter: blur(6px); transform: scale(.92); }
+.island.open .mini { opacity: 0; filter: blur(4px); }
+.island.open .full { opacity: 1; filter: none; transform: none; transition-delay: .12s, .12s, 0s; }
+.island .face { flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #06241a;
+  background: linear-gradient(135deg, var(--mint), var(--mint-deep)); }
+.island .mini .face { width: 22px; height: 22px; font-size: 9px; }
+.island .full .face { width: 40px; height: 40px; font-size: 14px; }
+.overlay .live { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--mint);
+  box-shadow: 0 0 8px var(--mint); animation: live 1.8s ease-in-out infinite; }
+@keyframes live { 50% { opacity: .35; } }
+.island .who { min-width: 0; color: #fff; font-size: 14px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island .who small { display: block; color: #8fc9b4; font-size: 12px; }
+.island kbd { margin-left: auto; flex: none; font: 12px -apple-system, "Segoe UI", system-ui, sans-serif; color: #b6e9d6;
+  border: 1px solid rgb(255 255 255 / .16); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+.away { background: rgb(5 8 12 / .14); }
+.away .edge { position: absolute; top: 15%; bottom: 15%; width: 4px; background: var(--mint);
+  box-shadow: 0 0 18px 4px rgb(79 216 171 / .6); }
+.away.left .edge { left: 0; border-radius: 0 4px 4px 0; }
+.away.right .edge { right: 0; border-radius: 4px 0 0 4px; }
+.away .note { position: absolute; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; color: #eafff6; white-space: nowrap;
+  background: rgb(8 30 24 / .78); border: 1px solid rgb(79 216 171 / .45); box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+.away.left .note { left: 22px; }
+.away.right .note { right: 22px; }
+@media (prefers-reduced-motion: reduce) {
+  .island, .island .mini, .island .full { transition: none; }
+  .overlay .live { animation: none; }
+}

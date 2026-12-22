@@ -6,7 +6,10 @@ use crate::{split_permission, text, App, Reply};
 use nexus_control::{Button, Event, Frame};
 use nexus_transport::control::{Connection, Taken};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
+};
 use tauri::{ipc::Response, AppHandle, State};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -33,8 +36,37 @@ struct Hosted {
     id: u64,
     peer: String,
     screen: bool,
+    presence: Arc<Presence>,
     stop: oneshot::Sender<()>,
 }
+
+/// Whether the pointer of the computer in control is on this screen, and how often it came.
+#[derive(Default)]
+pub struct Presence {
+    here: AtomicBool,
+    arrivals: AtomicU64,
+}
+impl Presence {
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn arrive(&self) {
+        self.arrivals.fetch_add(1, Ordering::SeqCst);
+        self.here.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What to show over everything else.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Over {
+    /// Another computer uses this one, and its pointer is here.
+    Hosted {
+        peer: String,
+        screen: bool,
+        arrivals: u64,
+    },
+    /// The pointer of this computer is on another one, which lies on that side.
+    Away { peer: String, on_left: bool },
+}
+
 struct Outgoing {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
@@ -43,6 +75,9 @@ struct Outgoing {
     granted: bool,
     /// The keyboard and mouse are there now, and not here.
     driving: bool,
+    /// Where the other computer lies. None when it is used through its screen.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    on_left: Option<bool>,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
@@ -111,6 +146,21 @@ impl Control {
             self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
             outgoing.map(|outgoing| (outgoing.peer.clone(), outgoing.driving)),
         )
+    }
+    pub fn over(&self) -> Option<Over> {
+        if let Some(hosted) = &self.hosted {
+            let presence = &hosted.presence;
+            return presence.here.load(Ordering::SeqCst).then(|| Over::Hosted {
+                peer: hosted.peer.clone(),
+                screen: hosted.screen,
+                arrivals: presence.arrivals.load(Ordering::SeqCst),
+            });
+        }
+        let outgoing = self.outgoing.as_ref().filter(|now| now.driving)?;
+        Some(Over::Away {
+            peer: outgoing.peer.clone(),
+            on_left: outgoing.on_left?,
+        })
     }
     fn asking(&self, id: u64) -> Option<&Asked> {
         self.asked.as_ref().filter(|asked| asked.id == id)
@@ -394,7 +444,7 @@ mod live {
         connection: Connection,
     ) -> Reply<()> {
         let side = if on_left { Side::Left } else { Side::Right };
-        let (id, stopped) = begin(&handle, &peer, None)?;
+        let (id, stopped) = begin(&handle, &peer, None, Some(on_left))?;
         spawn({
             let handle = handle.clone();
             async move {
@@ -418,7 +468,7 @@ mod live {
         connection: Connection,
     ) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
-        let (id, stopped) = begin(&handle, &peer, Some(events))?;
+        let (id, stopped) = begin(&handle, &peer, Some(events), None)?;
         let (give, next) = mpsc::unbounded_channel();
         let (window, room) = watch::channel(room);
         let pictures = super::Pictures {
@@ -459,6 +509,7 @@ mod live {
         handle: &AppHandle,
         peer: &str,
         input: Option<mpsc::Sender<Event>>,
+        on_left: Option<bool>,
     ) -> Reply<(u64, oneshot::Receiver<()>)> {
         let app = handle.state::<App>();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -476,6 +527,7 @@ mod live {
             peer: peer.to_owned(),
             granted: false,
             driving: false,
+            on_left,
             input,
             pictures: None,
             room: None,
@@ -649,6 +701,40 @@ mod live {
         }
     }
 
+    /// Carries out input, and notes when the pointer comes and goes.
+    struct Noticed {
+        inner: SystemInjector,
+        presence: Arc<Presence>,
+    }
+    impl nexus_control::Injector for Noticed {
+        fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.inner.motion(x, y)
+        }
+        fn key(&mut self, usage: u32, press: nexus_control::Press) -> Result<(), String> {
+            self.inner.key(usage, press)
+        }
+        fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
+            self.inner.button(button, down)
+        }
+        fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.inner.wheel(x, y)
+        }
+        fn edge(&mut self, side: Side) -> Option<f64> {
+            self.inner.edge(side)
+        }
+        fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
+            self.presence.arrive();
+            self.inner.enter(side, height)
+        }
+        fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.inner.point(x, y)
+        }
+        fn left(&mut self) {
+            self.presence.here.store(false, Ordering::SeqCst);
+            self.inner.left()
+        }
+    }
+
     async fn host(handle: &AppHandle, peer: &str, connection: &Connection) -> Reply<()> {
         let app = handle.state::<App>();
         let id = {
@@ -683,13 +769,20 @@ mod live {
         };
         let injector = || {
             let peer = peer.to_owned();
+            let presence = Arc::new(Presence::default());
+            // The pointer is here from the start.
+            presence.arrive();
             app.control.lock().unwrap().hosted = Some(Hosted {
                 id,
                 peer,
                 screen: watched.load(Ordering::SeqCst),
+                presence: presence.clone(),
                 stop,
             });
-            Ok(SystemInjector::default())
+            Ok(Noticed {
+                inner: SystemInjector::default(),
+                presence,
+            })
         };
         control::host(
             connection, &app.owner, approve, allowed, stopped, injector, screen,

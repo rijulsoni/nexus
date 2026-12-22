@@ -18,6 +18,6 @@ nexus-control = { path = "../../../crates/nexus-control" }
 nexus-transport = { path = "../../../crates/nexus-transport" }
 gethostname = "1"
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tokio = { version = "1", features = ["net", "sync", "time", "macros"] }
 tauri-plugin-dialog = "2"

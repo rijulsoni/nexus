@@ -119,6 +119,8 @@ pub trait Injector: Send {
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String>;
     /// Put the pointer at a place of the main display, from 0 to 1 in each direction.
     fn point(&mut self, x: f64, y: f64) -> Result<(), String>;
+    /// The pointer has gone back over the edge, and is not on this computer until `enter`.
+    fn left(&mut self) {}
 }
 
 /// The controlling side. Numbers every input and remembers how far the pointer went.
@@ -363,6 +365,7 @@ impl<I: Injector> Lease<I> {
             way.pushed = None;
             way.away = true;
             way.news = Some(height);
+            self.injector.left();
         }
     }
 
@@ -479,6 +482,9 @@ mod tests {
         }
         fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
             self.add(format!("point {x} {y}"))
+        }
+        fn left(&mut self) {
+            let _ = self.add("left".into());
         }
     }
     fn pair() -> (Sender, Lease<Recorder>, Recorder) {
@@ -632,6 +638,8 @@ mod tests {
                     lease.motion(sender.motion()).unwrap();
                 }
                 assert_eq!(lease.take_leaving(), left);
+                let told = recorder.take().contains(&"left".to_owned());
+                assert_eq!(told, left.is_some());
                 lease
                     .apply(sender.action(release).unwrap_or_else(|| sender.beat()))
                     .unwrap();
