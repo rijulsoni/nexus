@@ -125,6 +125,33 @@ export function Switch(props: {
   );
 }
 
+/** How to let NEXUS control this Mac, which macOS 27.3 moved to another setting. */
+export function AllowSteps({ split, last }: { split: boolean; last: string }) {
+  return (
+    <ol className="allow">
+      <li>
+        Open settings and find <b>{split ? "System & App Protection Override" : "Accessibility"}</b>.
+      </li>
+      {split ? (
+        <>
+          <li>
+            If NEXUS is already in the list, remove it with <b>−</b>.
+          </li>
+          <li>
+            Click <b>+</b>, pick NEXUS, then <b>Override System Protections</b>. “Choose Apps” is
+            not enough.
+          </li>
+        </>
+      ) : (
+        <li>
+          Turn on <b>NEXUS</b>. If it is already on, turn it off and on again.
+        </li>
+      )}
+      <li>{last}</li>
+    </ol>
+  );
+}
+
 export function ErrorNote({ children }: { children?: string }) {
   return children ? (
     <p className="error" role="alert">

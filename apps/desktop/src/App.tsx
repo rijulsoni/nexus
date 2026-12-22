@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Control, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { ControlQuestion } from "./ControlDialogs";
 import { Devices, type IdentityState } from "./Devices";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
@@ -16,6 +17,7 @@ export function App() {
   const [labels, setLabels] = useState(readLabels);
   const [links, setLinks] = useState<Record<string, Link>>({});
   const [phone, setPhone] = useState<Phone>({ kind: "off" });
+  const [control, setControl] = useState<Control>();
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
 
@@ -47,7 +49,12 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone] = await Promise.all([api.links(), api.phoneStatus()]);
+      const [nextLinks, nextPhone, nextControl] = await Promise.all([
+        api.links(),
+        api.phoneStatus(),
+        api.controlStatus(),
+      ]);
+      setControl(nextControl);
       setLinks(nextLinks);
       // "Off" must not hide the permission step, which only the page knows about.
       setPhone((now) =>
@@ -87,6 +94,8 @@ export function App() {
     await refresh();
   }
 
+  const nameOf = (peer: string) => labels[peer]?.name || "an unnamed computer";
+
   return (
     <div className="app">
       <div className="drag" data-tauri-drag-region />
@@ -112,6 +121,14 @@ export function App() {
         </div>
       </nav>
       <main>
+        {control?.hosted && (
+          <div className="hosted" role="status">
+            <span className="grow">
+              <b>{labels[control.hosted]?.name || "An unnamed computer"}</b> is controlling this computer
+            </span>
+            <button onClick={() => void api.controlStop().then(refreshLinks)}>Stop</button>
+          </div>
+        )}
         <ErrorNote>{error}</ErrorNote>
         {status && page === "Devices" && (
           <Devices
@@ -120,6 +137,7 @@ export function App() {
             peers={peers}
             labels={labels}
             links={links}
+            control={control}
             refreshLinks={refreshLinks}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}
@@ -131,6 +149,14 @@ export function App() {
         {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
         {status && page === "Settings" && <Settings status={status} refresh={refresh} />}
       </main>
+      {control?.asked && (
+        <ControlQuestion
+          key={control.asked.id}
+          id={control.asked.id}
+          name={nameOf(control.asked.peer)}
+          onAnswered={() => void refreshLinks()}
+        />
+      )}
       {pairing && identity.kind === "ready" && (
         <PairDialog
           mine={identity.fingerprint}
@@ -202,7 +228,7 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
         <div className="line">
           <span className="stack">
             <h2>System permissions</h2>
-            <small>“Input posting” lets your phone control this computer. The others aren’t used yet.</small>
+            <small>“Input posting” lets your phone and other computers control this one. The others aren’t used yet.</small>
           </span>
           <button onClick={() => void refresh()}>Check again</button>
         </div>

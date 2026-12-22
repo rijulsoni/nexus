@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { encode } from "uqr";
 import { api, type Phone } from "./api";
-import { CopyButton, ErrorNote, Icon } from "./ui";
+import { AllowSteps, CopyButton, ErrorNote, Icon } from "./ui";
 
 function QrCode({ text }: { text: string }) {
   const { path, size } = useMemo(() => {
@@ -74,28 +74,10 @@ export function PhonePage(props: { phone: Phone; setPhone: (phone: Phone) => voi
           {phone.kind === "on" && !phone.phone ? (
             <QrCode text={phone.link} />
           ) : phone.kind === "needsPermission" ? (
-            <ol className="allow">
-              <li>
-                Open settings and find{" "}
-                <b>{phone.split ? "System & App Protection Override" : "Accessibility"}</b>.
-              </li>
-              {phone.split ? (
-                <>
-                  <li>
-                    If NEXUS is already in the list, remove it with <b>−</b>.
-                  </li>
-                  <li>
-                    Click <b>+</b>, pick NEXUS, then <b>Override System Protections</b>. “Choose
-                    Apps” is not enough.
-                  </li>
-                </>
-              ) : (
-                <li>
-                  Turn on <b>NEXUS</b>. If it is already on, turn it off and on again.
-                </li>
-              )}
-              <li>Come back here. The code for your phone appears by itself.</li>
-            </ol>
+            <AllowSteps
+              split={phone.split}
+              last="Come back here. The code for your phone appears by itself."
+            />
           ) : (
             <div className="handset">
               <Icon name="phone" />

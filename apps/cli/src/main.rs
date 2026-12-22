@@ -277,7 +277,9 @@ async fn main() -> ExitCode {
                 }
             };
             let fingerprint = fingerprint.to_string_lossy();
-            if let Err(error) = stay_connected(&fingerprint, resolve, interrupted(), report).await {
+            if let Err(error) =
+                stay_connected(&fingerprint, resolve, interrupted(), |_| {}, report).await
+            {
                 eprintln!("Session ended: {error}");
                 return ExitCode::FAILURE;
             }

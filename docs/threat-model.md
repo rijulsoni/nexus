@@ -21,6 +21,8 @@ The engine exists but no app starts it. When it is connected to one, these rules
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
 - While the keyboard and mouse are used on another computer, Control, Option, Command and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.
 - What is typed is passed on in memory only. It is never logged or stored.
+- The question names the computer by the label saved here, closing it means no, and it disappears when the other side gives up. Answers carry the number of the question, so a late yes cannot approve someone else.
+- A computer cannot control another while it is being controlled, or the other way round.
 - A reconnected session never resumes control. It has to be asked for again.
 
 ### Phone control
@@ -47,4 +49,4 @@ Before connecting two machines, test these failure cases.
 | Old input arrives after a handoff | Reject stale session and ownership identifiers. |
 | User locks the screen or revokes access | Stop the affected session and require fresh approval. |
 
-These are design requirements. Input between two computers does not exist yet.
+These are design requirements. Input between two computers is implemented for macOS but has not run between two real computers yet.

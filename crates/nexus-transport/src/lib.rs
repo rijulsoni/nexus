@@ -61,7 +61,8 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     let mut limits = quinn::TransportConfig::default();
     limits
-        .max_concurrent_bidi_streams(1u8.into())
+        // The heartbeat, and one request to control this computer.
+        .max_concurrent_bidi_streams(2u8.into())
         .max_concurrent_uni_streams(0u8.into());
     config.transport_config(Arc::new(limits));
     // A listener that was just stopped can hold its port for a moment.

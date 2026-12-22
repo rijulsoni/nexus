@@ -17,6 +17,10 @@ let listening = false;
 let links: Record<string, unknown> = {};
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
+// Sample control: the other computer agrees after a moment. ?asked opens with its question.
+let control: { supported: boolean; asked: object | null; hosted: string | null; outgoing: object | null; note: object | null } = {
+  supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11) } : null, hosted: null, outgoing: null, note: null,
+};
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -78,6 +82,29 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return;
     case "links":
       return { ...links };
+    case "control_status":
+      return { ...control };
+    case "control_start": {
+      if (!allowed || Date.now() < allowed) return { limited: false, split: true };
+      const peer = args.fingerprint;
+      control = { ...control, note: null, outgoing: { peer, driving: false } };
+      setTimeout(() => {
+        if (!control.outgoing) return;
+        control = { ...control, outgoing: { peer, driving: true } };
+        setTimeout(() => (control = { ...control, outgoing: null, note: { peer, text: "control returned to this Mac" } }), 3000);
+      }, 2500);
+      return null;
+    }
+    case "control_leave":
+      control = { ...control, outgoing: null };
+      return;
+    case "control_answer":
+      if (args.allow && (!allowed || Date.now() < allowed)) return { limited: false, split: true };
+      control = { ...control, asked: null, hosted: args.allow ? hex(11) : null };
+      return null;
+    case "control_stop":
+      control = { ...control, hosted: null };
+      return;
     case "phone_start":
       // Permission arrives a few seconds after opening settings, then a sample phone joins.
       if (!allowed || Date.now() < allowed) return { kind: "needsPermission", limited: true, split: true };

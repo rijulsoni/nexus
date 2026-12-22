@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
+mod control;
+
 use nexus_core::config::{self, Config};
 use nexus_transport::{
+    control::{Connection, Owner},
     discovery, pairing,
     session::{stay_connected, LinkState, Sessions},
     trust,
@@ -40,14 +43,31 @@ struct App {
     /// Sessions this device keeps open, by fingerprint.
     links: Mutex<HashMap<String, Link>>,
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
+    control: Mutex<control::Control>,
+    /// Lets one computer at a time control this one.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    owner: Owner,
     /// Held for the length of a pairing attempt, so only one can run.
     pairing: AsyncMutex<()>,
     cancel: Mutex<Option<oneshot::Sender<()>>>,
     answer: Mutex<Option<oneshot::Sender<bool>>>,
 }
 
+impl App {
+    /// The open connection to a device, whichever side started it.
+    fn connection(&self, peer: &str) -> Option<Connection> {
+        let ours = self.links.lock().unwrap().get(peer).and_then(|link| {
+            let connection = link.connection.lock().unwrap().clone();
+            connection.filter(|connection| connection.close_reason().is_none())
+        });
+        ours.or_else(|| self.incoming.connection(peer))
+    }
+}
+
 struct Link {
     state: Arc<Mutex<LinkView>>,
+    /// The latest one that worked. It may have closed since.
+    connection: Arc<Mutex<Option<Connection>>>,
     /// Dropping this ends the session.
     _stop: oneshot::Sender<()>,
 }
@@ -218,14 +238,21 @@ async fn revoke(app: State<'_, App>, fingerprint: String) -> Reply<()> {
 
 /// Open a session and keep it open, reconnecting as needed. Replaces an existing one.
 #[tauri::command]
-fn connect(app: State<'_, App>, address: String, fingerprint: String) {
+fn connect(handle: AppHandle, app: State<'_, App>, address: String, fingerprint: String) {
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let state = Arc::new(Mutex::new(LinkView::Connecting));
     let link = Link {
         state: state.clone(),
+        connection: Arc::default(),
         _stop: stop_tx,
     };
+    let current = link.connection.clone();
     app.links.lock().unwrap().insert(fingerprint.clone(), link);
+    let peer = fingerprint.clone();
+    let live = move |connection: &Connection| {
+        *current.lock().unwrap() = Some(connection.clone());
+        control::welcome(&handle, peer.clone(), connection.clone());
+    };
     tauri::async_runtime::spawn(async move {
         let find = || {
             let address = address.clone();
@@ -235,7 +262,7 @@ fn connect(app: State<'_, App>, address: String, fingerprint: String) {
             let _ = stop_rx.await;
         };
         let report = |next: LinkState| *state.lock().unwrap() = next.into();
-        if let Err(error) = stay_connected(&fingerprint, find, stopped, report).await {
+        if let Err(error) = stay_connected(&fingerprint, find, stopped, live, report).await {
             let reason = text(error);
             *state.lock().unwrap() = LinkView::Ended { reason };
         }
@@ -287,11 +314,13 @@ async fn set_visible(app: State<'_, App>, on: bool) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn set_listening(app: State<'_, App>, on: bool) -> Reply<()> {
+async fn set_listening(handle: AppHandle, app: State<'_, App>, on: bool) -> Reply<()> {
     let mut slot = app.session.lock().await;
     stop(slot.take()).await;
     if on {
-        let incoming = app.incoming.clone();
+        let incoming = app
+            .incoming
+            .on_open(move |peer, connection| control::welcome(&handle, peer, connection));
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         let task = tauri::async_runtime::spawn(async move {
@@ -667,6 +696,11 @@ fn main() {
             connect,
             disconnect,
             links,
+            control::control_status,
+            control::control_start,
+            control::control_leave,
+            control::control_answer,
+            control::control_stop,
             open_control_settings,
             reopen,
             phone_start,

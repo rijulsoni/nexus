@@ -1,5 +1,6 @@
 //! Long-lived authenticated sessions with heartbeats and automatic reconnection.
-//! They carry heartbeats only. Restoring a connection never restores remote control.
+//! Either side may ask for control over one, see `control`. Restoring a connection never
+//! restores remote control.
 use super::{
     any_address, client, identity::certificate_fingerprint, peer_certificate, read, trust, write,
     Identity, Result,
@@ -40,13 +41,28 @@ const PACE: Pace = Pace {
     stable: Duration::from_secs(10),
 };
 
+type OnOpen = Arc<dyn Fn(String, Connection) + Send + Sync>;
+
 /// Sessions opened by other devices. Each device has at most one; the newest wins.
 #[derive(Clone, Default)]
-pub struct Sessions(Arc<Mutex<HashMap<String, Connection>>>);
+pub struct Sessions {
+    open: Arc<Mutex<HashMap<String, Connection>>>,
+    on_open: Option<OnOpen>,
+}
 
 impl Sessions {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Connection>> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
+        self.open.lock().unwrap_or_else(|error| error.into_inner())
+    }
+    /// The same sessions, running `on_open` with the fingerprint and connection of each new one.
+    pub fn on_open(&self, on_open: impl Fn(String, Connection) + Send + Sync + 'static) -> Self {
+        Self {
+            open: self.open.clone(),
+            on_open: Some(Arc::new(on_open)),
+        }
+    }
+    pub fn connection(&self, peer: &str) -> Option<Connection> {
+        self.lock().get(peer).cloned()
     }
     /// Fingerprints of the devices connected right now.
     pub fn peers(&self) -> Vec<String> {
@@ -90,6 +106,10 @@ async fn serve_with(
     sessions.enter(&peer, &connection);
     let result: Result<()> = async {
         let (mut tx, mut rx) = timeout(pace.silence, connection.accept_bi()).await??;
+        // Only now, because the first stream is always the heartbeat.
+        if let Some(on_open) = &sessions.on_open {
+            on_open(peer.clone(), connection.clone());
+        }
         let mut session: Option<Session> = None;
         loop {
             let request = timeout(pace.silence, read(&mut rx)).await??;
@@ -162,6 +182,8 @@ struct Peer<T> {
     identity: Identity,
     roots: RootCertStore,
     trusted: T,
+    /// Runs once for every connection that works.
+    live: Box<dyn Fn(&Connection) + Send + Sync>,
     pace: Pace,
 }
 
@@ -234,7 +256,10 @@ impl<T: Fn() -> bool> Peer<T> {
             let start = Instant::now();
             write(&mut tx, session.request()).await?;
             session.confirm(&timeout(self.pace.silence, read(&mut rx)).await??)?;
-            since.get_or_insert_with(Instant::now);
+            if since.is_none() {
+                *since = Some(Instant::now());
+                (self.live)(connection);
+            }
             report(LinkState::Connected(start.elapsed()));
             sleep(self.pace.heartbeat).await;
         }
@@ -299,12 +324,13 @@ fn backoff(pace: Pace, failures: u32) -> Duration {
 }
 
 /// Stay connected to a trusted device until `stop` completes. `resolve` runs before every
-/// attempt so a changed address is picked up. Returns an error only when retrying is
-/// pointless, such as after trust was removed on either side.
+/// attempt so a changed address is picked up. `live` gets each connection that works. Returns
+/// an error only when retrying is pointless, such as after trust was removed on either side.
 pub async fn stay_connected<R: Future<Output = Result<SocketAddr>>>(
     fingerprint: &str,
     resolve: impl FnMut() -> R,
     stop: impl Future<Output = ()>,
+    live: impl Fn(&Connection) + Send + Sync + 'static,
     report: impl FnMut(LinkState),
 ) -> Result<()> {
     let mut roots = RootCertStore::empty();
@@ -313,6 +339,7 @@ pub async fn stay_connected<R: Future<Output = Result<SocketAddr>>>(
         identity: super::identity::stored_identity()?,
         roots,
         trusted: || trust::get(fingerprint).is_ok(),
+        live: Box::new(live),
         pace: PACE,
     };
     peer.supervise(resolve, stop, report).await
@@ -345,10 +372,18 @@ mod tests {
         trusted: Arc<AtomicBool>,
     }
     async fn host(identity: &Identity, guest: &Identity, port: u16) -> Result<Host> {
+        host_with(identity, guest, port, Sessions::default()).await
+    }
+    async fn host_with(
+        identity: &Identity,
+        guest: &Identity,
+        port: u16,
+        sessions: Sessions,
+    ) -> Result<Host> {
         let bind = ([127, 0, 0, 1], port).into();
         let host = Host {
             endpoint: crate::server(copy(identity), guest.roots()?, bind).await?,
-            sessions: Sessions::default(),
+            sessions,
             trusted: Arc::new(AtomicBool::new(true)),
         };
         let (endpoint, sessions, trusted) = (
@@ -375,6 +410,7 @@ mod tests {
         states: mpsc::UnboundedReceiver<LinkState>,
         stop: oneshot::Sender<()>,
         trusted: Arc<AtomicBool>,
+        connections: mpsc::UnboundedReceiver<Connection>,
         task: tokio::task::JoinHandle<Result<()>>,
     }
     fn guest(identity: &Identity, host: &Identity, address: SocketAddr) -> Result<Guest> {
@@ -382,12 +418,16 @@ mod tests {
         let (stop, stopped) = oneshot::channel::<()>();
         let trusted = Arc::new(AtomicBool::new(true));
         let flag = trusted.clone();
+        let (opened, connections) = mpsc::unbounded_channel();
         let (identity, roots) = (copy(identity), host.roots()?);
         let task = tokio::spawn(async move {
             let peer = Peer {
                 identity,
                 roots,
                 trusted: move || flag.load(Ordering::SeqCst),
+                live: Box::new(move |connection| {
+                    let _ = opened.send(connection.clone());
+                }),
                 pace: FAST,
             };
             let stopped = async {
@@ -403,6 +443,7 @@ mod tests {
             states,
             stop,
             trusted,
+            connections,
             task,
         })
     }
@@ -494,6 +535,54 @@ mod tests {
         new.until(connected).await?;
         assert_eq!(host.sessions.peers().len(), 1);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn either_side_can_ask_for_control_while_the_heartbeat_goes_on() -> Result<()> {
+        use crate::control::{drive, host as serve_control, Owner};
+        let (a, b) = (Identity::temporary()?, Identity::temporary()?);
+        let (opened, mut incoming) = mpsc::unbounded_channel();
+        let sessions = Sessions::default().on_open(move |peer, connection| {
+            let _ = opened.send((peer, connection));
+        });
+        let host = host_with(&a, &b, 0, sessions).await?;
+        let mut guest = guest(&b, &a, host.endpoint.local_addr()?)?;
+        guest.until(connected).await?;
+        let near = guest.connections.recv().await.unwrap();
+        let (peer, far) = incoming.recv().await.unwrap();
+        assert!(host.sessions.connection(&peer).is_some());
+        for (from, to) in [(&near, &far), (&far, &near), (&near, &far)] {
+            let (_events, inbox) = mpsc::channel(1);
+            let owner = Owner::default();
+            let forever = std::future::pending::<()>();
+            let deny = || Err::<Nobody, _>("asked and answered".to_owned());
+            let served = serve_control(to, &owner, async { true }, || true, forever, deny);
+            let (asked, served) = tokio::join!(drive(from, inbox, || {}), served);
+            assert!(served.is_err());
+            assert!(asked
+                .unwrap_err()
+                .to_string()
+                .contains("asked and answered"));
+        }
+        guest.until(connected).await?;
+        assert!(near.close_reason().is_none());
+        Ok(())
+    }
+
+    struct Nobody;
+    impl nexus_control::Injector for Nobody {
+        fn motion(&mut self, _: f64, _: f64) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn key(&mut self, _: u32, _: nexus_control::Press) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn button(&mut self, _: nexus_control::Button, _: bool) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn wheel(&mut self, _: f64, _: f64) -> std::result::Result<(), String> {
+            Ok(())
+        }
     }
 
     #[tokio::test]

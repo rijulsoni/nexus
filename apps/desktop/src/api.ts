@@ -21,6 +21,16 @@ export type Phone =
   | { kind: "on"; link: string; phone: string | null; received: string | null; sending: Sending | null; sent: Sent | null };
 export type Sending = { name: string; percent: number; waiting: number };
 export type Sent = { name: string; error: string | null };
+export type Permission = { limited: boolean; split: boolean };
+export type Control = {
+  supported: boolean;
+  /** A computer waiting for an answer here. */
+  asked: { id: number; peer: string } | null;
+  /** The computer that controls this one. */
+  hosted: string | null;
+  outgoing: { peer: string; driving: boolean } | null;
+  note: { peer: string; text: string } | null;
+};
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -46,6 +56,14 @@ export const api = {
     call<void>("connect", { address, fingerprint }),
   disconnect: (fingerprint: string) => call<void>("disconnect", { fingerprint }),
   links: () => call<Record<string, Link>>("links"),
+  controlStatus: () => call<Control>("control_status"),
+  /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
+  controlStart: (fingerprint: string, prompt: boolean) =>
+    call<Permission | null>("control_start", { fingerprint, prompt }),
+  controlLeave: () => call<void>("control_leave"),
+  controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
+    call<Permission | null>("control_answer", { id, allow, prompt }),
+  controlStop: () => call<void>("control_stop"),
   phoneStart: (prompt: boolean) => call<Phone>("phone_start", { prompt }),
   openControlSettings: () => call<void>("open_control_settings"),
   reopen: () => call<void>("reopen"),

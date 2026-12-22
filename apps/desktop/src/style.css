@@ -109,6 +109,12 @@ button.round:hover { background: var(--press); }
 [role="switch"]:checked::before { transform: translateX(16px); }
 [role="switch"]:disabled { opacity: 0.45; }
 
+.hosted {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 10px 12px 10px 18px;
+  border-radius: 14px; background: var(--accent); color: var(--on-accent);
+}
+.hosted button { background: var(--card); color: var(--ink); font-weight: 600; }
+
 /* Stage: always dark, so the two screens glow */
 .stage {
   overflow: hidden; border-radius: 18px; color: #eef4f6;
@@ -164,6 +170,8 @@ figcaption strong { font-size: 15px; }
   color: #c9d4dc; font-size: 15px; line-height: 1.45;
 }
 .allow b { color: #fff; font-weight: 600; }
+dialog .allow { margin-top: 14px; padding: 0 0 0 22px; color: inherit; font-size: 14px; }
+dialog .allow b { color: inherit; }
 .qr { width: 226px; border-radius: 14px; background: #fff; fill: #121c24; }
 .handset {
   display: grid; place-items: center; width: 116px; height: 206px; border-radius: 22px;

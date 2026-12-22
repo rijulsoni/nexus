@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { api, type Label, type Link, type Nearby, type Status } from "./api";
+import { useCallback, useState } from "react";
+import { api, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
+import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
 import { CopyButton, ErrorNote, Fingerprint, Icon, Laptop, Modal, Switch, Thumb } from "./ui";
@@ -16,6 +17,7 @@ type Props = {
   peers: string[];
   labels: Record<string, Label>;
   links: Record<string, Link>;
+  control?: Control;
   refreshLinks: () => Promise<void>;
   onLabel: (fingerprint: string, label: Label) => void;
   onIdentity: (create: boolean) => void;
@@ -170,8 +172,9 @@ export function Devices(props: Props) {
 
 /** Both computers and the link between them. */
 function Stage(props: Props & { focus?: string; code?: string; onOpen: () => void }) {
-  const { status, identity, focus } = props;
+  const { status, identity, focus, control, refreshLinks } = props;
   const [error, setError] = useState<string>();
+  const [permission, setPermission] = useState<{ peer: string; missing: Permission }>();
   const label = (focus && props.labels[focus]) || NO_LABEL;
   const link = focus ? props.links[focus] : undefined;
   const active = link !== undefined && link.kind !== "ended";
@@ -191,6 +194,28 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await props.refreshLinks();
   }
 
+  const target = permission?.peer ?? focus ?? "";
+  const ask = useCallback(
+    async (prompt: boolean) => {
+      const missing = await api.controlStart(target, prompt);
+      await refreshLinks();
+      return missing;
+    },
+    [target, refreshLinks],
+  );
+  async function takeControl() {
+    setError(undefined);
+    try {
+      const missing = await ask(false);
+      if (missing) setPermission({ peer: target, missing });
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+
+  const other = label.name || "the other computer";
+  const outgoing = control?.outgoing?.peer === focus ? control?.outgoing : undefined;
+  const note = control?.note?.peer === focus ? control?.note : undefined;
   let title: string;
   let detail: string;
   let action = null;
@@ -221,6 +246,17 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         Pair a computer
       </button>
     );
+  } else if (outgoing?.driving) {
+    title = `You are using ${other}`;
+    detail = "Press Control + Option + Command + Esc to come back to this computer.";
+  } else if (outgoing) {
+    title = `Asking ${other}`;
+    detail = "Press Allow there. The question stays open for a minute.";
+    action = (
+      <button className="quiet" onClick={() => void api.controlLeave().then(refreshLinks)}>
+        Cancel
+      </button>
+    );
   } else {
     title = linkName(link);
     detail = error
@@ -229,6 +265,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         ? `${sentence(link.reason)} Trying again within ${Math.max(1, Math.ceil(link.retry))} s.`
         : link?.kind === "ended"
           ? sentence(link.reason)
+          : live && note
+            ? sentence(note.text)
           : incoming
             ? "The other computer opened this connection."
             : link?.kind === "connected" && link.rtt !== null
@@ -238,17 +276,25 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
                 : label.address
                   ? "Both computers need NEXUS open."
                   : "Add its address to connect from here.";
-    if (!incoming) {
-      action = (
-        <button className={active ? "quiet" : "primary"} onClick={() => void toggle()}>
-          {active ? "Disconnect" : label.address.trim() ? "Connect" : "Add address"}
-        </button>
-      );
-    }
+    action = (
+      <>
+        {!incoming && (
+          <button className={active ? "quiet" : "primary"} onClick={() => void toggle()}>
+            {active ? "Disconnect" : label.address.trim() ? "Connect" : "Add address"}
+          </button>
+        )}
+        {live && control?.supported && !control.outgoing && !control.hosted && (
+          <button className="primary" onClick={() => void takeControl()}>
+            Control
+          </button>
+        )}
+      </>
+    );
   }
 
   const moving = live || link?.kind === "connecting";
   return (
+    <>
     <section className={live ? "stage live" : "stage"} aria-label="Connection">
       <div className="duo">
         <figure>
@@ -281,6 +327,14 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         {action}
       </div>
     </section>
+      {permission && (
+        <ControlPermission
+          permission={permission.missing}
+          retry={ask}
+          onClose={() => setPermission(undefined)}
+        />
+      )}
+    </>
   );
 }
 

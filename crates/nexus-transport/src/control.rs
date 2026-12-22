@@ -1,12 +1,12 @@
-//! Keyboard and mouse sharing over an authenticated connection. Nothing in the apps opens
-//! this yet: it waits for a way to ask the user first.
+//! Keyboard and mouse sharing over an authenticated connection.
 use super::{Error, Result};
 use nexus_control::{
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
     Event, Injector, Lease, Sender,
 };
 use prost::Message;
-use quinn::{Connection, RecvStream, SendStream};
+pub use quinn::Connection;
+use quinn::{RecvStream, SendStream};
 use std::{
     future::Future,
     sync::{
@@ -77,10 +77,15 @@ pub async fn drive(
     mut events: mpsc::Receiver<Event>,
     granted: impl FnOnce(),
 ) -> Result<()> {
-    let (mut tx, mut rx) = connection.open_bi().await?;
+    // A version without control allows no second stream, and would leave this waiting.
+    let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi())
+        .await
+        .map_err(|_| Error::other("the other computer needs a newer version of NEXUS"))??;
     write(&mut tx, &Request { version: VERSION }).await?;
     // A little longer than the other side waits, so that its answer arrives.
-    let answer: Answer = timeout(DECISION + SILENCE, read(&mut rx)).await??;
+    let answer: Answer = timeout(DECISION + SILENCE, read(&mut rx))
+        .await
+        .map_err(|_| Error::other("nobody answered on the other computer"))??;
     if answer.lease == 0 {
         return Err(Error::other(answer.reason).into());
     }
@@ -160,6 +165,8 @@ pub async fn host<I: Injector>(
         let agreed = tokio::select! {
             agreed = timeout(DECISION, approve) => agreed.unwrap_or(false),
             _ = connection.closed() => false,
+            // The other side stopped waiting, so a late yes must not start anything.
+            _ = tx.stopped() => false,
         };
         if !agreed || !allowed() {
             return Err("the other computer declined".to_owned());
@@ -169,9 +176,9 @@ pub async fn host<I: Injector>(
     let (_turn, injector) = match ready.await {
         Ok(ready) => ready,
         Err(reason) => {
-            write(&mut tx, &refuse(&reason)).await?;
-            tx.finish()?;
-            let _ = timeout(SILENCE, tx.stopped()).await;
+            if write(&mut tx, &refuse(&reason)).await.is_ok() && tx.finish().is_ok() {
+                let _ = timeout(SILENCE, tx.stopped()).await;
+            }
             return Err(Error::other(reason).into());
         }
     };
@@ -383,6 +390,19 @@ mod tests {
         timeout(Duration::from_secs(5), guest.task).await???;
         assert_eq!(host.seen.log()[log.len()..], ["key 5 Up", "Left false"]);
         timeout(Duration::from_secs(5), host.task).await???;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn giving_up_withdraws_the_question() -> Result<()> {
+        let (owner, pair) = (Owner::default(), pair().await?);
+        let host = serve(&pair.far, &owner);
+        let guest = control(&pair.near);
+        sleep(Duration::from_millis(100)).await;
+        guest.task.abort();
+        assert!(reason(host.task).await?.contains("declined"));
+        assert!(host.answer.unwrap().send(true).is_err());
+        assert!(owner.claim().is_some());
         Ok(())
     }
 

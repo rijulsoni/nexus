@@ -5,7 +5,7 @@
 | Plan item | State |
 | --- | --- |
 | Input interfaces and mock backend | Done: `nexus-control` |
-| Control request, approval, one active owner | Engine done and tested over loopback. No approval screen yet |
+| Control request, approval, one active owner | Done in the engine and the macOS app. Tested over loopback and with sample data in the browser |
 | Reliable keys and buttons, sequence and lease checks | Done |
 | Release everything on disconnect, silence, revocation, lock or stop | Done in the engine |
 | Pointer movement in datagrams, loss and stale state | Done |
@@ -13,10 +13,11 @@
 | macOS: capture input and an emergency shortcut | Written. Real macOS events are read in tests; the tap itself has not been switched on yet |
 | Screen edges and arrangement | Open |
 | Text clipboard between computers | Open |
-| Dashboard: approval, layout, stop, tray | Open |
+| Dashboard: ask, approve, stop, permission steps | Done for macOS |
+| Dashboard: layout, tray | Open |
 | Windows adapter | Open, needs the PC |
 
 ## Next
 
-1. Join control to the sessions of the desktop app, with an approval prompt on the controlled computer.
-2. Try typing, shortcuts, drags, double clicks and the escape shortcut for real, with permission.
+1. Write the Windows adapter, so that a Mac and a PC can control each other.
+2. On two computers, try typing, shortcuts, drags, double clicks and the escape shortcut for real, with permission.
