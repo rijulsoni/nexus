@@ -17,11 +17,13 @@ npm run tauri build -- --bundles app     # build NEXUS.app
 # APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build -- --bundles app
 ```
 
-`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and has only been run on macOS.
+`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and also runs on Windows.
 
-### Build on Windows
+### Windows
 
-Windows support is new. It passes type checks but has not been run yet. Install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the Visual Studio Build Tools with **Desktop development with C++**. Then, in Command Prompt:
+GitHub builds an installer after every change to the app: open **Actions**, **Windows app**, the newest run, and download **NEXUS-Windows** at the bottom. This needs a GitHub login. The installer is not signed, so Windows warns about it. Quit NEXUS in the tray before installing a newer one.
+
+To build it yourself, install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the Visual Studio Build Tools with **Desktop development with C++**. Then, in Command Prompt:
 
 ```bat
 cd apps\desktop

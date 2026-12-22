@@ -1,0 +1,40 @@
+name: Windows app
+# Makes the installer after every change, so that nobody has to build on the PC.
+on:
+  push:
+    branches: [main]
+    paths: ["apps/desktop/**", "crates/**", "Cargo.*", ".github/workflows/windows-app.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-app
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/src-tauri/target/release
+            !apps/desktop/src-tauri/target/release/bundle
+          key: windows-app-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-app-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}-
+      - run: npm ci
+      - run: npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NEXUS-Windows
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
