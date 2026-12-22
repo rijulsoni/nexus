@@ -16,7 +16,7 @@ let visible = false;
 let listening = false;
 let links: Record<string, unknown> = {};
 let allowed = 0;
-let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; received?: string | null } = { kind: "off" };
+let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -81,13 +81,22 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "phone_start":
       // Permission arrives a few seconds after opening settings, then a sample phone joins.
       if (!allowed || Date.now() < allowed) return { kind: "needsPermission", limited: true, split: true };
-      phone = { kind: "on", link: "nexus://phone?v=1&a=192.0.2.10:49050&k=sample", phone: null, received: null };
+      phone = { kind: "on", link: "nexus://phone?v=1&a=192.0.2.10:49050&k=sample", phone: null, received: null, sending: null, sent: null };
       setTimeout(() => (phone = { ...phone, phone: "Sample phone", received: "Holiday photo.jpg" }), 2500);
       return phone;
     case "open_control_settings":
       allowed = Date.now() + 3000;
       return;
     case "show_received":
+      return;
+    case "send_to_phone":
+      phone = { ...phone, sent: null, sending: { name: "Report.pdf", percent: 40, waiting: 2 } };
+      setTimeout(() => {
+        if (phone.sending) phone = { ...phone, sending: null, sent: { name: "Report.pdf", error: null } };
+      }, 4000);
+      return;
+    case "stop_sending":
+      phone = { ...phone, sending: null, sent: { name: "Report.pdf", error: "stopped" } };
       return;
     case "reopen":
       location.reload();

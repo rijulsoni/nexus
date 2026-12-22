@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Trackpad } from "../src/gestures.ts";
 import { Link, parseCode } from "../src/link.ts";
+import { safeName } from "../src/names.ts";
+import { edits } from "../src/typing.ts";
 
 // Gestures
 const sent = [];
@@ -107,6 +109,36 @@ pad.moved(at(...three(3)), 85_050);
 pad.end([], 85_100);
 assert.deepEqual(swipes(), []);
 
+// Live typing: replaying the edits must give the same text, as Backspace would leave it.
+for (const [before, after, erase, add] of [
+  ["", "h", 0, "h"],
+  ["hel", "hello", 0, "lo"],
+  ["teh", "the ", 2, "he "],
+  ["hello", "", 5, ""],
+  ["नमक", "नमकीन", 0, "ीन"],
+  ["की", "क", 1, ""],
+  ["ok 👍", "ok ", 1, ""],
+  ["👨‍👩‍👧", "", 1, ""],
+  ["👍🏽a", "👍a", 2, "👍a"],
+  ["🇮🇳🇬🇧", "🇮🇳", 1, ""],
+  ["❤️", "", 1, ""],
+  ["same", "same", 0, ""],
+])
+  assert.deepEqual(edits(before, after), { erase, add }, `${before} to ${after}`);
+
+// Names from the computer
+for (const [given, safe] of [
+  ["photo.jpg", "photo.jpg"],
+  ["../../a.txt", "a.txt"],
+  [".hidden", "hidden"],
+  ["..", "file"],
+  ["100% #1.pdf", "100_ _1.pdf"],
+  ["invoice\u202efdp.exe", "invoicefdp.exe"],
+  ["नमक 👋.png", "नमक 👋.png"],
+  ["x".repeat(300) + ".jpeg", "x".repeat(80) + ".jpeg"],
+])
+  assert.equal(safeName(given), safe);
+
 // Codes
 assert.equal(parseCode("https://example.com"), undefined);
 assert.equal(parseCode("nexus://phone?v=1&a=evil.example:1&k=" + "A".repeat(43)), undefined);
@@ -126,7 +158,7 @@ const program = built.stdout
   .find((item) => item.target?.name === "recorder" && item.executable)?.executable;
 assert.ok(program, "could not build the recorder");
 const folder = mkdtempSync(join(tmpdir(), "nexus-check-"));
-const server = spawn(program, [folder], { stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(program, [folder], { stdio: ["pipe", "pipe", "inherit"] });
 process.on("exit", () => {
   server.kill();
   rmSync(folder, { recursive: true, force: true });
@@ -147,7 +179,7 @@ const deadline = setTimeout(() => {
 const code = await line();
 const target = parseCode(code);
 assert.ok(target, code);
-const open = (where, onReply = () => {}) => {
+const open = (where, onReply = () => {}, save) => {
   let link;
   const state = new Promise((done) => {
     link = new Link(
@@ -156,6 +188,7 @@ const open = (where, onReply = () => {}) => {
       () => new Uint8Array(randomBytes(32)),
       (next) => (next.kind === "ready" || next.kind === "refused") && done(next),
       onReply,
+      save,
     );
   });
   return { link, state };
@@ -166,12 +199,29 @@ assert.deepEqual(await wrong.state, { kind: "refused" });
 
 let replied;
 const reply = new Promise((done) => (replied = done));
-const phone = open(target, replied);
+/** What came from the computer: one entry per file, with its pieces and how it ended. */
+const inbox = [];
+let failNext = "";
+const phone = open(target, replied, async (name, size) => {
+  if (failNext === "create") throw new Error("no space");
+  const file = { name, size, pieces: [], end: "" };
+  inbox.push(file);
+  return {
+    write: async (piece) => {
+      await new Promise((done) => setTimeout(done, 1));
+      if (failNext === "write") throw new Error("disk full");
+      file.pieces.push(piece);
+    },
+    finish: async () => void (file.end = "finished"),
+    cancel: () => (file.end = "cancelled"),
+  };
+});
 assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer" });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
   { t: "key", k: "enter" },
+  { t: "media", k: "louder" },
   { t: "setclip", s: "from the phone" },
   { t: "getclip" },
 ]) {
@@ -179,11 +229,12 @@ for (const message of [
 }
 assert.deepEqual(await reply, { t: "clip", s: "from the phone" });
 assert.deepEqual(
-  [await line(), await line(), await line(), await line()],
+  [await line(), await line(), await line(), await line(), await line()],
   [
     "Move { x: 3.25, y: -4.0 }",
     'Text { s: "नमक 👋" }',
     "Key { k: Enter }",
+    "Media { k: Louder }",
     'SetClip { s: "from the phone" }',
   ],
 );
@@ -206,6 +257,41 @@ await assert.rejects(phone.link.sendFile(gone, () => {}, () => false), /read the
 assert.equal(await phone.link.sendFile({ ...source, name: "last" }, () => {}, () => false), "last");
 assert.deepEqual(readdirSync(folder).sort(), ["clip 2.mov", "clip.mov", "last"]);
 
+// The other way: files from the computer, while the pointer keeps working.
+const order = (path) => server.stdin.write(path + "\n");
+const outgoing = join(folder, "clip.mov");
+order(outgoing);
+assert.ok(phone.link.send({ t: "click", b: "right" }));
+assert.deepEqual([await line(), await line()].sort(), ["Click { b: Right }", "sent clip.mov: None"]);
+assert.equal(inbox[0].end, "finished");
+assert.ok(Buffer.concat(inbox[0].pieces).equals(Buffer.from(body)));
+writeFileSync(join(folder, "empty.txt"), "");
+order(join(folder, "empty.txt"));
+assert.equal(await line(), "sent empty.txt: None");
+assert.deepEqual([inbox[1].size, inbox[1].end], [0, "finished"]);
+for (const [when, why] of [["create", "no space"], ["write", "disk full"]]) {
+  failNext = when;
+  order(outgoing);
+  assert.equal(await line(), `sent clip.mov: Some("${why}")`);
+}
+failNext = "";
+assert.equal(inbox[2].end, "cancelled");
+const some = async (count) => {
+  while ((inbox[count]?.pieces.length ?? 0) < 8) await new Promise((done) => setTimeout(done, 1));
+};
+order(outgoing);
+await some(3);
+phone.link.refuseFile();
+assert.equal(await line(), 'sent clip.mov: Some("stopped on the phone")');
+order(outgoing);
+await some(4);
+order("");
+assert.equal(await line(), 'sent clip.mov: Some("stopped")');
+order(outgoing);
+assert.equal(await line(), "sent clip.mov: None");
+assert.deepEqual(inbox.slice(3).map((file) => file.end), ["cancelled", "cancelled", "finished"]);
+assert.ok(Buffer.concat(inbox[5].pieces).equals(Buffer.from(body)));
+
 // Long enough for several heartbeats: the connection must survive being idle.
 await new Promise((done) => setTimeout(done, 7000));
 assert.ok(phone.link.send({ t: "click", b: "left" }));
@@ -213,5 +299,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, codes, encrypted link, wrong secret, files, idle, disconnect");
+console.log("PASS: gestures, typing, codes, encrypted link, wrong secret, files both ways, idle, disconnect");
 process.exit(0);

@@ -163,6 +163,39 @@ export function PhonePage(props: { phone: Phone; setPhone: (phone: Phone) => voi
         </div>
       </section>
       <section className="card">
+        {phone.kind === "on" && phone.phone && (
+          <div className="line">
+            {phone.sending ? (
+              <>
+                <span className="going">
+                  Sending <b>{phone.sending.name}</b>
+                  {phone.sending.waiting > 0 && `, ${phone.sending.waiting} more to go`}
+                  <progress max={100} value={phone.sending.percent} aria-label="Sent so far" />
+                </span>
+                <button onClick={() => void api.stopSending()}>Stop sending</button>
+              </>
+            ) : (
+              <>
+                <span role="status">
+                  {!phone.sent ? (
+                    "Send files to the phone, or drop them on this window."
+                  ) : phone.sent.error ? (
+                    <>
+                      <b>{phone.sent.name}</b> didn’t go: {phone.sent.error}
+                    </>
+                  ) : (
+                    <>
+                      <b>{phone.sent.name}</b> is on the phone
+                    </>
+                  )}
+                </span>
+                <button onClick={() => void api.sendToPhone().catch((e) => setError(String(e)))}>
+                  Send files
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {phone.kind === "on" && phone.received && (
           <div className="line">
             <span>

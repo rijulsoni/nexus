@@ -3,7 +3,14 @@ import { color } from "./theme";
 
 const PATHS = {
   keyboard: "M3 6.5h18v11H3zM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8",
-  share: "M12 15V4M8 7.5 12 3.5l4 4M5 13v6.5h14V13",
+  more: "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 14v5M14 16.5h5",
+  play: "M5 6.500v11l7.500-5.500zM15.500 7v10M19 7v10",
+  previous: "M18 6.500v11L9 12zM6 6.500v11",
+  next: "M6 6.500v11l9-5.500zM18 6.500v11",
+  back: "M11.500 7l-5 5 5 5M17.500 7l-5 5 5 5",
+  forward: "M6.500 7l5 5-5 5M12.500 7l5 5-5 5",
+  mute: "M4 9.500h3.500L12 6v12l-4.500-3.500H4zM15.500 10l4 4M19.500 10l-4 4",
+  media: "M4 5h16v14H4zM10 9v6l5-3z",
   close: "M6.5 6.5l11 11M17.5 6.5l-11 11",
   windows: "M4 5h7v6H4zM13.5 5H20v9h-6.5zM4 13.5h7V19H4zM13.5 16.5H20V19h-6.5z",
   left: "M14.5 6l-6 6 6 6",

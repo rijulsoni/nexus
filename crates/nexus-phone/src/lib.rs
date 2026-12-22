@@ -5,9 +5,11 @@
 //! the feature off, or restarting the app, makes every earlier code useless.
 mod files;
 mod input;
+mod outbox;
 mod server;
 
 pub use input::{system_control, Control, ControlError};
+pub use outbox::{Sending, Sent};
 pub use server::{start, Remote};
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,17 @@ pub enum NamedKey {
     Down,
     Left,
     Right,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKey {
+    Play,
+    Next,
+    Previous,
+    Louder,
+    Quieter,
+    Mute,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -82,6 +95,9 @@ pub enum FromPhone {
     Zoom {
         r#in: bool,
     },
+    Media {
+        k: MediaKey,
+    },
     /// Replace this computer's clipboard.
     SetClip {
         s: String,
@@ -93,6 +109,20 @@ pub enum FromPhone {
     },
     /// Give up on the file that is being sent.
     FileStop,
+    /// How much of file `id` from this computer has been written.
+    Got {
+        id: u32,
+        n: u64,
+    },
+    /// All of file `id` is on the phone.
+    Saved {
+        id: u32,
+    },
+    /// The phone gave up on file `id`.
+    FileError {
+        id: u32,
+        s: String,
+    },
     /// Ask for this computer's clipboard.
     GetClip,
 }
@@ -134,5 +164,15 @@ enum ToPhone {
     /// The file was given up.
     FileError {
         s: String,
+    },
+    /// A file for the phone follows, as sealed messages that start with a zero byte.
+    File {
+        id: u32,
+        name: String,
+        size: u64,
+    },
+    /// Give up on file `id`.
+    FileStop {
+        id: u32,
     },
 }

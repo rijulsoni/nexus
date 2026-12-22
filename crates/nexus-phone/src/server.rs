@@ -1,6 +1,7 @@
 use crate::{
     files::Incoming,
     input::{self, Control, Job},
+    outbox::{name_of, Outgoing, Queue, Sending, Sent},
     FromPhone, ToPhone, NOISE, PROLOGUE,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -15,7 +16,7 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, Notify},
     task::JoinSet,
     time::{interval, timeout},
 };
@@ -46,6 +47,7 @@ struct Active {
 struct Shared {
     active: Option<Active>,
     received: Option<PathBuf>,
+    queue: Queue,
     next: u64,
 }
 
@@ -57,6 +59,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 pub struct Remote {
     link: String,
     shared: Arc<Mutex<Shared>>,
+    changed: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -74,6 +77,32 @@ impl Remote {
     pub fn received(&self) -> Option<PathBuf> {
         lock(&self.shared).received.clone()
     }
+    /// Send files to the connected phone, one after another. False when there is no phone.
+    pub fn send_files(&self, paths: Vec<PathBuf>) -> bool {
+        let mut shared = lock(&self.shared);
+        if shared.active.is_none() {
+            return false;
+        }
+        shared.queue.sent = None;
+        shared.queue.paths.extend(paths);
+        self.changed.notify_one();
+        true
+    }
+    /// Give up on the file being sent and those behind it.
+    pub fn stop_sending(&self) {
+        lock(&self.shared).queue.stop = true;
+        self.changed.notify_one();
+    }
+    pub fn sending(&self) -> Option<Sending> {
+        let shared = lock(&self.shared);
+        let mut sending = shared.queue.sending.clone()?;
+        sending.waiting = shared.queue.paths.len();
+        Some(sending)
+    }
+    /// How the last file to the phone ended.
+    pub fn sent(&self) -> Option<Sent> {
+        lock(&self.shared).queue.sent.clone()
+    }
 }
 
 impl Drop for Remote {
@@ -89,6 +118,7 @@ struct Context {
     secret: [u8; 32],
     jobs: mpsc::Sender<Job>,
     shared: Arc<Mutex<Shared>>,
+    changed: Arc<Notify>,
     locked: fn() -> bool,
     folder: Arc<Path>,
 }
@@ -123,11 +153,13 @@ pub async fn start(
         URL_SAFE_NO_PAD.encode(secret)
     );
     let shared = Arc::<Mutex<Shared>>::default();
+    let changed = Arc::<Notify>::default();
     let context = Context {
         name: name.to_owned(),
         secret,
         jobs: input::run(control),
         shared: shared.clone(),
+        changed: changed.clone(),
         locked,
         folder: folder.into(),
     };
@@ -148,7 +180,12 @@ pub async fn start(
             }
         }
     });
-    Ok(Remote { link, shared, task })
+    Ok(Remote {
+        link,
+        shared,
+        changed,
+        task,
+    })
 }
 
 async fn receive(socket: &mut Socket) -> Result<Vec<u8>> {
@@ -160,9 +197,12 @@ async fn receive(socket: &mut Socket) -> Result<Vec<u8>> {
 }
 
 async fn send(socket: &mut Socket, noise: &mut TransportState, message: &ToPhone) -> Result<()> {
-    let plain = serde_json::to_vec(message)?;
+    pass(socket, noise, &serde_json::to_vec(message)?).await
+}
+
+async fn pass(socket: &mut Socket, noise: &mut TransportState, plain: &[u8]) -> Result<()> {
     let mut sealed = vec![0; plain.len() + 16];
-    let size = noise.write_message(&plain, &mut sealed)?;
+    let size = noise.write_message(plain, &mut sealed)?;
     sealed.truncate(size);
     timeout(HANDSHAKE, socket.send(Message::Binary(sealed.into()))).await??;
     Ok(())
@@ -231,6 +271,7 @@ async fn serve(stream: TcpStream, context: Context) {
     let id = {
         let mut shared = lock(&context.shared);
         shared.next += 1;
+        shared.queue.clear("another phone connected");
         // Replacing the previous phone drops its sender, which disconnects it.
         shared.active = Some(Active {
             id: shared.next,
@@ -244,6 +285,7 @@ async fn serve(stream: TcpStream, context: Context) {
         context: context.clone(),
     };
     tokio::select! {
+        biased;
         _ = ended => {}
         _ = converse(&mut socket, &mut noise, &context) => {}
     }
@@ -314,6 +356,103 @@ impl Step {
     }
 }
 
+/// Sends the queued files on one connection.
+#[derive(Default)]
+struct Outbox {
+    current: Option<Outgoing>,
+    last: u32,
+}
+impl Outbox {
+    /// Send as much as the phone has room for.
+    async fn pump(
+        &mut self,
+        socket: &mut Socket,
+        noise: &mut TransportState,
+        context: &Context,
+    ) -> Result<()> {
+        let shared = &context.shared;
+        loop {
+            let stop = std::mem::take(&mut lock(shared).queue.stop);
+            if stop {
+                lock(shared).queue.clear("stopped");
+                if let Some(Outgoing { id, .. }) = self.current.take() {
+                    send(socket, noise, &ToPhone::FileStop { id }).await?;
+                }
+            }
+            let Some(current) = &mut self.current else {
+                let path = {
+                    let mut shared = lock(shared);
+                    let Some(path) = shared.queue.paths.pop_front() else {
+                        return Ok(());
+                    };
+                    shared.queue.sending = Some(Sending {
+                        name: name_of(&path),
+                        done: 0,
+                        size: 0,
+                        waiting: 0,
+                    });
+                    path
+                };
+                self.last += 1;
+                let (id, name) = (self.last, name_of(&path));
+                match tokio::task::spawn_blocking(move || Outgoing::open(&path, id)).await? {
+                    Ok(file) => {
+                        let size = file.size;
+                        if let Some(sending) = &mut lock(shared).queue.sending {
+                            sending.size = size;
+                        }
+                        self.current = Some(file);
+                        send(socket, noise, &ToPhone::File { id, name, size }).await?;
+                    }
+                    Err(error) => lock(shared).queue.end(Some(error.to_string())),
+                }
+                continue;
+            };
+            if !current.has_room() {
+                return Ok(());
+            }
+            match current.read().await {
+                Ok(piece) => pass(socket, noise, &piece).await?,
+                Err(error) => {
+                    let id = current.id;
+                    self.current = None;
+                    lock(shared).queue.end(Some(error.to_string()));
+                    send(socket, noise, &ToPhone::FileStop { id }).await?;
+                }
+            }
+        }
+    }
+
+    /// What the phone says about a file. Answers about an earlier file are ignored.
+    fn heard(&mut self, id: u32, news: News, context: &Context) -> Result<()> {
+        let Some(current) = self.current.as_mut().filter(|file| file.id == id) else {
+            return Ok(());
+        };
+        let queue = &mut lock(&context.shared).queue;
+        match news {
+            News::Took(n) if current.took(n) => {
+                if let Some(sending) = &mut queue.sending {
+                    sending.done = n;
+                }
+                return Ok(());
+            }
+            News::Saved if current.took(current.size) && current.is_taken() => queue.end(None),
+            News::Failed(reason) => {
+                let reason = reason.chars().filter(|c| !c.is_control()).take(200);
+                queue.end(Some(reason.collect()));
+            }
+            _ => return Err(Error::new(ErrorKind::InvalidData, "impossible progress").into()),
+        }
+        self.current = None;
+        Ok(())
+    }
+}
+enum News {
+    Took(u64),
+    Saved,
+    Failed(String),
+}
+
 /// Runs even when the connection task is aborted.
 struct Leave {
     id: u64,
@@ -324,6 +463,7 @@ impl Drop for Leave {
         let mut shared = lock(&self.context.shared);
         if shared.active.as_ref().is_some_and(|a| a.id == self.id) {
             shared.active = None;
+            shared.queue.clear("the phone disconnected");
         }
         // When this fails the queue is full or closed, and the input thread also lets go
         // of everything once the feature stops.
@@ -341,9 +481,12 @@ async fn converse(
     let mut check = interval(Duration::from_millis(500));
     let mut last = tokio::time::Instant::now();
     let mut inbox = Inbox::default();
+    let mut outbox = Outbox::default();
     loop {
+        outbox.pump(socket, noise, context).await?;
         let sealed = tokio::select! {
             sealed = receive(socket) => sealed?,
+            _ = context.changed.notified() => continue,
             _ = check.tick() => {
                 if (context.locked)() {
                     let s = "The computer is locked.".into();
@@ -373,6 +516,18 @@ async fn converse(
             }
             FromPhone::FileStop => {
                 inbox = Inbox::default();
+                None
+            }
+            FromPhone::Got { id, n } => {
+                outbox.heard(id, News::Took(n), context)?;
+                None
+            }
+            FromPhone::Saved { id } => {
+                outbox.heard(id, News::Saved, context)?;
+                None
+            }
+            FromPhone::FileError { id, s } => {
+                outbox.heard(id, News::Failed(s), context)?;
                 None
             }
             FromPhone::Ping => Some(ToPhone::Pong),
@@ -468,13 +623,17 @@ mod tests {
             Ok(())
         }
         async fn hear(&mut self) -> Result<String> {
+            Ok(String::from_utf8(self.hear_bytes().await?)?)
+        }
+        async fn hear_bytes(&mut self) -> Result<Vec<u8>> {
             let next = timeout(Duration::from_secs(5), self.socket.next()).await?;
             let Some(Ok(Message::Binary(sealed))) = next else {
                 return Err(Error::other("closed").into());
             };
             let mut plain = vec![0; sealed.len()];
             let size = self.noise.read_message(&sealed, &mut plain)?;
-            Ok(String::from_utf8(plain[..size].to_vec())?)
+            plain.truncate(size);
+            Ok(plain)
         }
     }
     async fn eventually(check: impl Fn() -> bool) {
@@ -594,6 +753,97 @@ mod tests {
         assert_eq!(names().len(), 4);
         drop(phone);
         eventually(|| names().len() == 3).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_files_as_fast_as_the_phone_takes_them() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        let body: Vec<u8> = (0..200_000u32).map(|n| n as u8).collect();
+        std::fs::write(path("big.bin"), &body)?;
+        std::fs::write(path("empty"), "")?;
+        let (remote, _log) = host(|| false).await?;
+        assert!(!remote.send_files(vec![path("empty")]));
+        let (url, secret) = parts(remote.link());
+        let mut phone = Phone::dial(&url, &secret).await?;
+        phone.hear().await?;
+
+        // Only four pieces come before the phone answers.
+        assert!(remote.send_files(vec![path("big.bin"), path("empty")]));
+        let file = r#"{"t":"file","id":1,"name":"big.bin","size":200000}"#;
+        assert_eq!(phone.hear().await?, file);
+        let mut got = Vec::new();
+        for _ in 0..4 {
+            let piece = phone.hear_bytes().await?;
+            assert_eq!(piece[0], 0);
+            got.extend_from_slice(&piece[1..]);
+        }
+        assert_eq!(got.len(), 128 * 1024);
+        phone.say(r#"{"t":"ping"}"#).await?;
+        assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
+        assert_eq!(remote.sending().unwrap().waiting, 1);
+        phone.say(r#"{"t":"got","id":1,"n":131072}"#).await?;
+        while got.len() < body.len() {
+            got.extend_from_slice(&phone.hear_bytes().await?[1..]);
+        }
+        assert!(got == body);
+        assert_eq!(remote.sending().unwrap().done, 131_072);
+        phone.say(r#"{"t":"saved","id":1}"#).await?;
+        let empty = r#"{"t":"file","id":2,"name":"empty","size":0}"#;
+        assert_eq!(phone.hear().await?, empty);
+        phone.say(r#"{"t":"saved","id":2}"#).await?;
+        let sent = |name: &str, error: Option<&str>| {
+            let (name, error) = (name.into(), error.map(Into::into));
+            Some(Sent { name, error })
+        };
+        eventually(|| remote.sent() == sent("empty", None)).await;
+        assert!(remote.sending().is_none());
+
+        // A folder is refused here. The phone can refuse a file, and late answers do nothing.
+        remote.send_files(vec![folder.path().into()]);
+        eventually(|| {
+            remote
+                .sent()
+                .is_some_and(|s| s.error.unwrap().contains("folders"))
+        })
+        .await;
+        remote.send_files(vec![path("big.bin")]);
+        assert!(phone.hear().await?.contains(r#""id":4"#));
+        phone
+            .say(r#"{"t":"fileerror","id":4,"s":"no\u001b space"}"#)
+            .await?;
+        eventually(|| remote.sent() == sent("big.bin", Some("no space"))).await;
+        phone.say(r#"{"t":"got","id":4,"n":9}"#).await?;
+        for _ in 0..4 {
+            phone.hear_bytes().await?;
+        }
+
+        // Stopping here tells the phone, and leaving ends what was on its way.
+        remote.send_files(vec![path("big.bin"), path("empty")]);
+        phone.hear().await?;
+        for _ in 0..4 {
+            phone.hear_bytes().await?;
+        }
+        remote.stop_sending();
+        assert_eq!(phone.hear().await?, r#"{"t":"filestop","id":5}"#);
+        assert_eq!(remote.sent(), sent("big.bin", Some("stopped")));
+        remote.send_files(vec![path("big.bin")]);
+        phone.hear().await?;
+        drop(phone);
+        eventually(|| remote.phone().is_none()).await;
+        assert_eq!(
+            remote.sent(),
+            sent("big.bin", Some("the phone disconnected"))
+        );
+
+        // Claiming more than was sent ends the connection.
+        let mut phone = Phone::dial(&url, &secret).await?;
+        phone.hear().await?;
+        remote.send_files(vec![path("big.bin")]);
+        phone.hear().await?;
+        phone.say(r#"{"t":"got","id":1,"n":200000}"#).await?;
+        eventually(|| remote.phone().is_none()).await;
         Ok(())
     }
 

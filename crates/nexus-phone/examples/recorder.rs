@@ -1,6 +1,7 @@
 //! A stand-in computer for testing the mobile app. It prints what a phone sends and never
 //! touches the real pointer, keyboard or clipboard. Files go into the folder given as the
-//! first argument, or the temporary folder.
+//! first argument, or the temporary folder. A path on standard input is sent to the phone,
+//! and an empty line stops sending.
 use nexus_phone::{start, Control, FromPhone};
 
 struct Print(String);
@@ -30,5 +31,32 @@ async fn main() {
         .await
         .expect("could not start");
     println!("{}", remote.link());
-    std::future::pending::<()>().await;
+    let watch = async {
+        let mut last = None;
+        loop {
+            let sent = remote.sent();
+            if let Some(sent) = sent.as_ref().filter(|_| sent != last) {
+                println!("sent {}: {:?}", sent.name, sent.error);
+            }
+            last = sent;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let orders = async {
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let _ = tell.send(line);
+            }
+        });
+        while let Some(line) = told.recv().await {
+            if line.is_empty() {
+                remote.stop_sending();
+            } else if !remote.send_files(vec![line.into()]) {
+                println!("no phone");
+            }
+        }
+        std::future::pending::<()>().await;
+    };
+    tokio::join!(watch, orders);
 }

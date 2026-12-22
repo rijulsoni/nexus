@@ -3,6 +3,7 @@ import { Handshake, type Session } from "./noise.ts";
 type Bytes = Uint8Array<ArrayBuffer>;
 export type Target = { address: string; secret: Bytes };
 export type Key = "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right";
+export type MediaKey = "play" | "next" | "previous" | "louder" | "quieter" | "mute";
 export type Message =
   | { t: "move" | "scroll"; x: number; y: number }
   | { t: "click"; b: "left" | "right" }
@@ -11,6 +12,7 @@ export type Message =
   | { t: "key"; k: Key }
   | { t: "swipe"; d: "left" | "right" | "up" | "down" }
   | { t: "zoom"; in: boolean }
+  | { t: "media"; k: MediaKey }
   | { t: "getclip" };
 /** Something to send, read piece by piece. */
 export type Source = {
@@ -18,7 +20,25 @@ export type Source = {
   size: number;
   read: (from: number, length: number) => Promise<Bytes>;
 };
+/** Where a file from the computer goes. `cancel` may follow any of the others. */
+export type Sink = {
+  write: (piece: Bytes) => Promise<void>;
+  finish: () => Promise<void>;
+  cancel: () => void;
+};
+type Inbound = {
+  id: number;
+  size: number;
+  received: number;
+  over: boolean;
+  session: Session;
+  sink?: Sink;
+  /** Pieces are written one after another. */
+  work: Promise<void>;
+};
 type Reply =
+  | { t: "file"; id: number; name: string; size: number }
+  | { t: "filestop"; id: number }
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
@@ -76,6 +96,7 @@ export class Link {
   private closed = false;
   private ready = false;
   private transfer?: { got: (n: number) => void; end: (error?: Error, name?: string) => void };
+  private inbound?: Inbound;
   private retry?: ReturnType<typeof setTimeout>;
   private beat?: ReturnType<typeof setInterval>;
   private target: Target;
@@ -83,6 +104,7 @@ export class Link {
   private random: () => Bytes;
   private onState: (state: State) => void;
   private onReply: (reply: { t: "clip" | "error"; s: string }) => void;
+  private save?: (name: string, size: number) => Promise<Sink>;
 
   constructor(
     target: Target,
@@ -90,12 +112,14 @@ export class Link {
     random: () => Bytes,
     onState: (state: State) => void,
     onReply: (reply: { t: "clip" | "error"; s: string }) => void,
+    save?: (name: string, size: number) => Promise<Sink>,
   ) {
     this.target = target;
     this.name = name;
     this.random = random;
     this.onState = onState;
     this.onReply = onReply;
+    this.save = save;
     this.open();
   }
 
@@ -167,6 +191,57 @@ export class Link {
     return finished;
   }
 
+  /** Turn down the file that the computer is sending. */
+  refuseFile() {
+    const file = this.inbound;
+    if (!file) return;
+    this.giveUp(file);
+    this.write({ t: "fileerror", id: file.id, s: "stopped on the phone" });
+  }
+
+  private accept(id: number, name: string, size: number) {
+    if (this.inbound) this.giveUp(this.inbound);
+    const session = this.session!;
+    const file: Inbound = { id, size, received: 0, over: false, session, work: Promise.resolve() };
+    this.inbound = file;
+    this.then(file, async () => {
+      if (!this.save) throw new Error("this phone does not take files");
+      file.sink = await this.save(name, size);
+    });
+  }
+
+  private then(file: Inbound, step: () => Promise<void>) {
+    const answer = (message: object) => {
+      // Ids start again with each connection.
+      if (this.session === file.session) this.write(message);
+    };
+    file.work = file.work.then(async () => {
+      if (file.over) return;
+      try {
+        await step();
+        if (file.over) return;
+        if (file.received < file.size) return answer({ t: "got", id: file.id, n: file.received });
+        await file.sink?.finish();
+        if (file.over) return;
+        file.over = true;
+        this.inbound = undefined;
+        answer({ t: "saved", id: file.id });
+      } catch (reason) {
+        if (file.over) return;
+        this.giveUp(file);
+        const s = reason instanceof Error ? reason.message.slice(0, 200) : "could not save";
+        answer({ t: "fileerror", id: file.id, s });
+      }
+    });
+  }
+
+  private giveUp(file: Inbound) {
+    file.over = true;
+    if (this.inbound === file) this.inbound = undefined;
+    // After the step that is still running, which may be creating the file.
+    file.work = file.work.then(() => file.sink?.cancel()).catch(() => {});
+  }
+
   /** Reconnect now instead of waiting, such as when the app returns to the front. */
   wake() {
     if (this.closed || this.socket) return;
@@ -197,6 +272,7 @@ export class Link {
     this.session = undefined;
     this.ready = false;
     this.transfer?.end(new Error("The connection dropped."));
+    if (this.inbound) this.giveUp(this.inbound);
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
       socket.close();
@@ -240,12 +316,29 @@ export class Link {
           this.write({ t: "hello", name: this.name });
           return;
         }
-        const text = new TextDecoder().decode(this.session.receive.open(data));
+        const plain = this.session.receive.open(data);
+        if (plain[0] === 0) {
+          // The rest of a file that was turned down is still on its way.
+          const file = this.inbound;
+          if (!file) return;
+          const piece = new Uint8Array(plain.subarray(1));
+          this.then(file, async () => {
+            if (file.received + piece.length > file.size) throw new Error("too much data");
+            await file.sink?.write(piece);
+            file.received += piece.length;
+          });
+          return;
+        }
+        const text = new TextDecoder().decode(plain);
         const reply = JSON.parse(text) as Reply;
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = 0;
           this.onState({ kind: "ready", computer: reply.name });
+        } else if (reply.t === "file") {
+          this.accept(reply.id, reply.name, reply.size);
+        } else if (reply.t === "filestop") {
+          if (this.inbound?.id === reply.id) this.giveUp(this.inbound);
         } else if (reply.t === "got") {
           this.transfer?.got(reply.n);
         } else if (reply.t === "saved") {

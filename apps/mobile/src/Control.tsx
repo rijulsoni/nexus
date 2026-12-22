@@ -14,14 +14,17 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { discard, openArrivals, receive, saveArrivals, type Arrival } from "./arrivals";
 import { openFile, pick } from "./files";
-import { Dock, ShareSheet } from "./Dock";
+import { Dock, MoreSheet, type Choice } from "./Dock";
 import { Trackpad } from "./gestures";
 import { Icon } from "./icons";
+import { Media } from "./Media";
 import { felt, Pad } from "./Pad";
 import { Link, type Key, type Message, type State, type Target } from "./link";
 import { randomSecret } from "./random";
 import { Button, color } from "./theme";
+import { edits } from "./typing";
 
 const KEYS: [Key, string, string][] = [
   ["escape", "esc", "Escape"],
@@ -34,6 +37,9 @@ const KEYS: [Key, string, string][] = [
   ["enter", "↵", "Return"],
 ];
 
+/** How typing reaches the computer. Kept while the app is open, across connections. */
+let lastLive = true;
+
 export function Control(props: { target: Target; onLeave: (reason?: string) => void }) {
   useKeepAwake();
   const insets = useSafeAreaInsets();
@@ -41,24 +47,43 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   const [state, setState] = useState<State>({ kind: "connecting" });
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState("");
+  const [live, setLive] = useState(lastLive);
+  /** The same as `live`, for callbacks made before it changed. */
+  const isLive = useRef(live);
+  /** What the computer has been given of the text in the field. */
+  const typed = useRef("");
   const [note, setNote] = useState<string>();
-  const [sharing, setSharing] = useState(false);
+  const [more, setMore] = useState(false);
+  const [media, setMedia] = useState(false);
+  const skipped = useRef(false);
   const [hints, setHints] = useState(true);
   const [sending, setSending] = useState<{ title: string; part: number }>();
   const stopSending = useRef(false);
+  const [receiving, setReceiving] = useState<{ title: string; part: number }>();
+  const [arrivals, setArrivals] = useState<Arrival[]>([]);
+  const [saving, setSaving] = useState(false);
   const link = useRef<Link>(null);
   const leave = useRef(onLeave);
   leave.current = onLeave;
   const ready = state.kind === "ready";
 
+  const forget = () => {
+    // A draft that waits for Send stays until it is sent.
+    if (!isLive.current) return;
+    typed.current = "";
+    setText("");
+  };
   const pad = useRef(
     new Trackpad((message) => {
       link.current?.send(message);
       felt(message);
+      // After a click the cursor is somewhere else, so nothing typed before can be corrected.
+      if (message.t === "click" || message.t === "hold") forget();
     }),
   ).current;
   const send = (message: Message) => {
     pad.stop();
+    if (message.t === "key" || message.t === "swipe" || message.t === "click") forget();
     return link.current?.send(message) ?? false;
   };
 
@@ -78,6 +103,37 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           () => setNote("Copied the computer’s text to this phone."),
           () => setNote("Couldn’t copy to this phone."),
         );
+      },
+      async (title, size) => {
+        setReceiving({ title, part: 0 });
+        try {
+          const sink = await receive(title, size, (arrival) =>
+            setArrivals((now) => [...now, arrival]),
+          );
+          let received = 0;
+          let shown = 0;
+          return {
+            write: async (piece) => {
+              await sink.write(piece);
+              received += piece.length;
+              const percent = Math.floor((received * 100) / size);
+              if (percent !== shown) setReceiving({ title, part: received / size });
+              shown = percent;
+            },
+            finish: async () => {
+              await sink.finish();
+              setReceiving(undefined);
+            },
+            cancel: () => {
+              setReceiving(undefined);
+              sink.cancel();
+            },
+          };
+        } catch (reason) {
+          setReceiving(undefined);
+          setNote(`Couldn’t take ${title}.`);
+          throw reason;
+        }
       },
     );
     link.current = active;
@@ -100,14 +156,22 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   // The phone's back gesture closes what is open instead of leaving the app.
   useEffect(() => {
-    if (!sharing && !typing) return;
+    if (!more && !typing && !media) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      setSharing(false);
-      setTyping(false);
+      if (more) setMore(false);
+      else {
+        setTyping(false);
+        setMedia(false);
+      }
       return true;
     });
     return () => back.remove();
-  }, [sharing, typing]);
+  }, [more, typing, media]);
+
+  // Text from before a dropped connection may or may not have arrived.
+  useEffect(() => {
+    if (!ready) forget();
+  }, [ready]);
 
   useEffect(() => {
     if (!note) return;
@@ -155,13 +219,56 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
     setSending(undefined);
   }
 
-  function sendText() {
-    if (send({ t: "text", s: text })) setText("");
+  async function keep(how: "open" | "save") {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (how === "open") await openArrivals(arrivals);
+      else if (await saveArrivals(arrivals)) {
+        const saved = arrivals;
+        setArrivals((now) => now.filter((file) => !saved.includes(file)));
+        // In a browser the download may still be reading it.
+        if (Platform.OS !== "web") discard(saved);
+        setNote(saved.length > 1 ? `Saved ${saved.length} files.` : `Saved ${saved[0].name}.`);
+      }
+    } catch {
+      setNote(
+        how === "open"
+          ? "No app on this phone opens that. Save it instead."
+          : "Couldn’t save there. Pick another folder.",
+      );
+    }
+    setSaving(false);
   }
 
-  function share(what: "photo" | "file" | "copy" | "fetch") {
-    setSharing(false);
-    if (what === "copy") void sendClipboard();
+  function changeLive(next: boolean) {
+    if (next === live) return;
+    // What was typed live is already on the computer, so it must not be sent again.
+    forget();
+    lastLive = isLive.current = next;
+    setLive(next);
+    // Going live shows the draft on the computer, like everything typed from now on.
+    if (next) type(text);
+  }
+
+  function submit() {
+    if (live) send({ t: "key", k: "enter" });
+    else if (text && send({ t: "text", s: text })) setText("");
+  }
+
+  function type(next: string) {
+    if (!isLive.current) return setText(next);
+    const { erase, add } = edits(typed.current, next);
+    typed.current = next;
+    setText(next);
+    for (let i = 0; i < erase; i++) link.current?.send({ t: "key", k: "backspace" });
+    if (add) link.current?.send({ t: "text", s: add });
+  }
+
+  function choose(what: Choice) {
+    setMore(false);
+    if (what === "media") setMedia(true);
+    else if (what === "copy") void sendClipboard();
     else if (what === "fetch") send({ t: "getclip" });
     else if (sending) setNote("Wait for the last file to finish.");
     else void sendFiles(what);
@@ -229,8 +336,111 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           </View>
         )}
 
+        {receiving && (
+          <View style={styles.sending}>
+            <View style={styles.sendingWords}>
+              <Text style={styles.sendingName} numberOfLines={1}>
+                Receiving {receiving.title}
+              </Text>
+              <View style={styles.track}>
+                <View style={[styles.done, { width: `${Math.round(receiving.part * 100)}%` }]} />
+              </View>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Stop receiving"
+              hitSlop={8}
+              onPress={() => link.current?.refuseFile()}
+              style={({ pressed }) => [styles.leave, pressed && styles.pressed]}
+            >
+              <Icon name="close" size={20} tint={color.soft} />
+            </Pressable>
+          </View>
+        )}
+
+        {arrivals.length > 0 && !receiving && (
+          <View style={styles.arrived}>
+            <View style={styles.arrivedWords}>
+              <Icon name="toPhone" size={24} tint={color.mint} />
+              <Text style={styles.arrivedName} numberOfLines={2} accessibilityLiveRegion="polite">
+                {arrivals.length > 1
+                  ? `${arrivals.length} files arrived`
+                  : `${arrivals[0].name} arrived`}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Don’t keep"
+                hitSlop={8}
+                disabled={saving}
+                onPress={() => {
+                  discard(arrivals);
+                  setArrivals([]);
+                }}
+                style={({ pressed }) => [styles.leave, pressed && styles.pressed]}
+              >
+                <Icon name="close" size={20} tint={color.soft} />
+              </Pressable>
+            </View>
+            <View style={styles.row}>
+              {(arrivals.length === 1 || Platform.OS === "ios") && (
+                <Button
+                  label={Platform.OS === "ios" ? "Open or save" : "Open"}
+                  primary={Platform.OS === "ios"}
+                  disabled={saving}
+                  onPress={() => void keep("open")}
+                  style={styles.half}
+                />
+              )}
+              {Platform.OS !== "ios" && (
+                <Button
+                  primary
+                  label={arrivals.length > 1 ? "Save all" : "Save"}
+                  disabled={saving}
+                  onPress={() => void keep("save")}
+                  style={styles.half}
+                />
+              )}
+            </View>
+          </View>
+        )}
+
         {typing ? (
           <>
+            <View style={styles.modes}>
+              <View style={styles.switch} accessibilityRole="radiogroup">
+                {(
+                  [
+                    [true, "Live"],
+                    [false, "Send"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Pressable
+                    key={label}
+                    accessibilityRole="radio"
+                    accessibilityLabel={value ? "Type live" : "Type, then send"}
+                    accessibilityState={{ checked: live === value }}
+                    aria-checked={live === value}
+                    onPress={() => changeLive(value)}
+                    style={[styles.mode, live === value && styles.modeOn]}
+                  >
+                    <Text style={[styles.modeText, live === value && styles.modeTextOn]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.modeHint} numberOfLines={2}>
+                {live ? "Appears as you type" : "Goes when you press send"}
+              </Text>
+              <Button
+                label="Done"
+                style={styles.small}
+                onPress={() => {
+                  forget();
+                  setTyping(false);
+                }}
+              />
+            </View>
             <View style={styles.row}>
               {KEYS.map(([k, label, name]) => (
                 <Button
@@ -247,34 +457,44 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
               <TextInput
                 style={styles.input}
                 value={text}
-                onChangeText={setText}
-                placeholder="Type, then send"
+                onChangeText={type}
+                editable={ready}
+                placeholder={live ? "Type here, it appears there" : "Write your text"}
                 placeholderTextColor={color.soft}
                 accessibilityLabel="Text for the computer"
-                maxLength={4000}
+                autoCapitalize="none"
                 autoFocus
-                returnKeyType="send"
+                returnKeyType={live ? "go" : "send"}
                 submitBehavior="submit"
-                onSubmitEditing={() => text && sendText()}
+                onSubmitEditing={submit}
               />
-              {text ? (
-                <Button primary label="Send" disabled={!ready} onPress={sendText} />
-              ) : (
-                <Button label="Done" onPress={() => setTyping(false)} />
+              {!live && (
+                <Button primary label="Send" disabled={!ready || !text} onPress={submit} />
               )}
             </View>
           </>
+        ) : media ? (
+          <Media
+            ready={ready}
+            send={send}
+            onClose={() => setMedia(false)}
+            onSkip={() => {
+              if (skipped.current) return;
+              skipped.current = true;
+              setNote("Nothing moved? Bring the video to the front on the computer and click it once.");
+            }}
+          />
         ) : (
           <Dock
             ready={ready}
             send={send}
             onKeyboard={() => setTyping(true)}
-            onShare={() => setSharing(true)}
+            onMore={() => setMore(true)}
           />
         )}
       </KeyboardAvoidingView>
-      {sharing && (
-        <ShareSheet bottom={insets.bottom} onClose={() => setSharing(false)} onPick={share} />
+      {more && (
+        <MoreSheet bottom={insets.bottom} onClose={() => setMore(false)} onPick={choose} />
       )}
     </View>
   );
@@ -304,9 +524,21 @@ const styles = StyleSheet.create({
   sending: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8 },
   sendingWords: { flex: 1, gap: 8 },
   sendingName: { color: color.text, fontSize: 14 },
+  arrived: { gap: 10, padding: 14, borderRadius: 22, backgroundColor: color.panel },
+  arrivedWords: { flexDirection: "row", alignItems: "center", gap: 10 },
+  arrivedName: { flex: 1, color: color.text, fontSize: 15, lineHeight: 20 },
+  half: { flex: 1 },
   track: { height: 5, borderRadius: 3, overflow: "hidden", backgroundColor: color.raised },
   done: { height: 5, borderRadius: 3, backgroundColor: color.mint },
   row: { flexDirection: "row", gap: 8 },
+  modes: { flexDirection: "row", alignItems: "center", gap: 12 },
+  switch: { flexDirection: "row", padding: 4, borderRadius: 22, backgroundColor: color.panel },
+  mode: { minWidth: 64, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 18 },
+  modeOn: { backgroundColor: color.mint },
+  modeText: { color: color.soft, fontSize: 15, fontWeight: "600" },
+  modeTextOn: { color: color.onMint },
+  modeHint: { flex: 1, color: color.soft, fontSize: 13, lineHeight: 17 },
+  small: { minHeight: 44 },
   key: { flex: 1, minHeight: 46, paddingHorizontal: 0 },
   input: {
     flex: 1,

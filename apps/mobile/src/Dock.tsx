@@ -33,12 +33,12 @@ function Round(props: { icon: IconName; label: string; disabled?: boolean; onPre
   );
 }
 
-/** One row: keyboard, a slider for desktops and windows, and sharing. */
+/** One row: keyboard, a slider for desktops and windows, and everything else. */
 export function Dock(props: {
   ready: boolean;
   send: (message: Message) => void;
   onKeyboard: () => void;
-  onShare: () => void;
+  onMore: () => void;
 }) {
   const slide = useRef(new Animated.Value(0)).current;
   const from = useRef<{ x: number; y: number }>(undefined);
@@ -96,16 +96,18 @@ export function Dock(props: {
         </Animated.View>
         <Icon name="right" size={18} tint={color.soft} />
       </View>
-      <Round icon="share" label="Share" disabled={!props.ready} onPress={props.onShare} />
+      <Round icon="more" label="More" disabled={!props.ready} onPress={props.onMore} />
     </View>
   );
 }
 
-/** What can be shared, shown only when asked for. */
-export function ShareSheet(props: {
+export type Choice = "media" | "photo" | "file" | "copy" | "fetch";
+
+/** The things used now and then, shown only when asked for. */
+export function MoreSheet(props: {
   bottom: number;
   onClose: () => void;
-  onPick: (what: "photo" | "file" | "copy" | "fetch") => void;
+  onPick: (what: Choice) => void;
 }) {
   const items = [
     ["photo", "photo", "Photo or video", "to computer"],
@@ -118,11 +120,23 @@ export function ShareSheet(props: {
       <Pressable
         style={styles.shade}
         accessibilityRole="button"
-        accessibilityLabel="Close sharing"
+        accessibilityLabel="Close menu"
         onPress={props.onClose}
       />
       <View style={[styles.sheet, { paddingBottom: props.bottom + 18 }]}>
         <View style={styles.grip} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Media control"
+          onPress={() => props.onPick("media")}
+          style={({ pressed }) => [styles.tile, styles.wide, pressed && styles.pressed]}
+        >
+          <Icon name="media" size={28} tint={color.mint} />
+          <View>
+            <Text style={styles.title}>Media control</Text>
+            <Text style={styles.where}>play, skip and volume</Text>
+          </View>
+        </Pressable>
         <View style={styles.tiles}>
           {items.map(([what, icon, title, where]) => (
             <Pressable
@@ -179,14 +193,14 @@ const styles = StyleSheet.create({
   cover: { ...StyleSheet.absoluteFill, justifyContent: "flex-end" },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: "#060b0fb3" },
   sheet: {
-    gap: 16,
+    gap: 10,
     paddingTop: 10,
     paddingHorizontal: 16,
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
     backgroundColor: color.panel,
   },
-  grip: { alignSelf: "center", width: 38, height: 5, borderRadius: 3, backgroundColor: color.line },
+  grip: { alignSelf: "center", marginBottom: 6, width: 38, height: 5, borderRadius: 3, backgroundColor: color.line },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   tile: {
     flexGrow: 1,
@@ -198,6 +212,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: color.raised,
   },
+  wide: { flexGrow: 0, flexBasis: "auto", minHeight: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-start" },
   title: { color: color.text, fontSize: 17, fontWeight: "600" },
   where: { color: color.soft, fontSize: 14, lineHeight: 19 },
 });

@@ -11,6 +11,8 @@ cd apps/desktop
 npm ci
 npm run tauri dev                        # run with live reload
 npm run tauri build -- --bundles app     # build NEXUS.app
+# macOS forgets permissions when an unsigned app changes. With a code-signing certificate:
+# APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build -- --bundles app
 ```
 
 `npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and has only been run on macOS.
@@ -30,7 +32,7 @@ If Windows Firewall asks, allow access on private networks only.
 
 ## Phone app
 
-`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, copies text both ways, and sends photos and files to the computer’s Downloads folder. The phone and the computer must be on the same network.
+`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, types live, controls media playback and volume, copies text both ways, sends photos and files to the computer’s Downloads folder, and receives files from the computer. The phone and the computer must be on the same network.
 
 1. Install **Expo Go** on the phone from the App Store or Play Store.
 2. On the computer:

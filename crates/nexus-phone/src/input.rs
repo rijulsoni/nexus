@@ -1,6 +1,6 @@
 //! Applies phone input on one dedicated thread, so events stay in order and slow system
 //! calls never block the network.
-use crate::{FromPhone, MouseButton, NamedKey, Way, MAX_TEXT};
+use crate::{FromPhone, MediaKey, MouseButton, NamedKey, Way, MAX_TEXT};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use std::{
     fmt,
@@ -257,6 +257,17 @@ impl Control for System {
                 };
                 self.enigo.key(key, Direction::Click)
             }
+            FromPhone::Media { k } => {
+                let key = match k {
+                    MediaKey::Play => Key::MediaPlayPause,
+                    MediaKey::Next => Key::MediaNextTrack,
+                    MediaKey::Previous => Key::MediaPrevTrack,
+                    MediaKey::Louder => Key::VolumeUp,
+                    MediaKey::Quieter => Key::VolumeDown,
+                    MediaKey::Mute => Key::VolumeMute,
+                };
+                self.enigo.key(key, Direction::Click)
+            }
             FromPhone::SetClip { s } => {
                 return arboard::Clipboard::new()
                     .and_then(|mut clipboard| clipboard.set_text(s.as_str()))
@@ -266,7 +277,10 @@ impl Control for System {
             | FromPhone::Ping
             | FromPhone::GetClip
             | FromPhone::File { .. }
-            | FromPhone::FileStop => Ok(()),
+            | FromPhone::FileStop
+            | FromPhone::Got { .. }
+            | FromPhone::Saved { .. }
+            | FromPhone::FileError { .. } => Ok(()),
         };
         result.map_err(|error| error.to_string())
     }

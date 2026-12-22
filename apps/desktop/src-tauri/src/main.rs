@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 const SESSION_PORT: u16 = 49048;
@@ -391,7 +392,24 @@ enum PhoneView {
         phone: Option<String>,
         /// The name of the last file it sent.
         received: Option<String>,
+        /// The file on its way to the phone.
+        sending: Option<SendingView>,
+        /// How the last file to the phone ended.
+        sent: Option<SentView>,
     },
+}
+
+#[derive(Serialize)]
+struct SendingView {
+    name: String,
+    percent: u8,
+    waiting: usize,
+}
+
+#[derive(Serialize)]
+struct SentView {
+    name: String,
+    error: Option<String>,
 }
 
 fn phone_view(remote: &Option<nexus_phone::Remote>) -> PhoneView {
@@ -403,6 +421,15 @@ fn phone_view(remote: &Option<nexus_phone::Remote>) -> PhoneView {
             received: remote
                 .received()
                 .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
+            sending: remote.sending().map(|file| SendingView {
+                percent: (file.done.saturating_mul(100) / file.size.max(1)).min(100) as u8,
+                name: file.name,
+                waiting: file.waiting,
+            }),
+            sent: remote.sent().map(|file| SentView {
+                name: file.name,
+                error: file.error,
+            }),
         },
     }
 }
@@ -480,6 +507,54 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
 async fn phone_stop(app: State<'_, App>) -> Reply<()> {
     *app.phone.lock().await = None;
     Ok(())
+}
+
+/// Ask which files to send to the phone. The paths never reach the WebView.
+#[tauri::command]
+async fn send_to_phone(window: tauri::WebviewWindow, app: State<'_, App>) -> Reply<()> {
+    let (done, chosen) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Send to phone")
+        .pick_files(move |files| {
+            let _ = done.send(files);
+        });
+    let Ok(Some(files)) = chosen.await else {
+        return Ok(());
+    };
+    let paths = files
+        .into_iter()
+        .map(|file| file.into_path().map_err(text))
+        .collect::<Reply<Vec<_>>>()?;
+    let slot = app.phone.lock().await;
+    if slot.as_ref().is_some_and(|remote| remote.send_files(paths)) {
+        Ok(())
+    } else {
+        Err("The phone is not connected any more.".into())
+    }
+}
+
+#[tauri::command]
+async fn stop_sending(app: State<'_, App>) -> Reply<()> {
+    if let Some(remote) = app.phone.lock().await.as_ref() {
+        remote.stop_sending();
+    }
+    Ok(())
+}
+
+/// Files dropped on the window go to the phone while one is connected.
+fn dropped(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event else {
+        return;
+    };
+    let (handle, paths) = (window.app_handle().clone(), paths.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Some(remote) = handle.state::<App>().phone.lock().await.as_ref() {
+            remote.send_files(paths);
+        }
+    });
 }
 
 /// Show the last file from the phone in its folder, without opening it.
@@ -575,7 +650,9 @@ fn cancel_pair(app: State<'_, App>) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
+        .on_window_event(dropped)
         .invoke_handler(tauri::generate_handler![
             status,
             identity,
@@ -596,6 +673,8 @@ fn main() {
             phone_stop,
             phone_status,
             show_received,
+            send_to_phone,
+            stop_sending,
             pair,
             answer_pair,
             cancel_pair

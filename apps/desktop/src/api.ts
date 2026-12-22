@@ -18,7 +18,9 @@ export type Link =
 export type Phone =
   | { kind: "off" }
   | { kind: "needsPermission"; limited: boolean; split: boolean }
-  | { kind: "on"; link: string; phone: string | null; received: string | null };
+  | { kind: "on"; link: string; phone: string | null; received: string | null; sending: Sending | null; sent: Sent | null };
+export type Sending = { name: string; percent: number; waiting: number };
+export type Sent = { name: string; error: string | null };
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -48,6 +50,8 @@ export const api = {
   openControlSettings: () => call<void>("open_control_settings"),
   reopen: () => call<void>("reopen"),
   showReceived: () => call<void>("show_received"),
+  sendToPhone: () => call<void>("send_to_phone"),
+  stopSending: () => call<void>("stop_sending"),
   phoneStop: () => call<void>("phone_stop"),
   phoneStatus: () => call<Phone>("phone_status"),
   pair: (address: string | null, fingerprint: string) =>
