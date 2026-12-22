@@ -87,6 +87,9 @@ export const api = {
     pictures.onmessage = onPicture;
     await call<void>("screen_start", { fingerprint, pictures });
   },
+  /** Lets the other computer send as many pictures more. */
+  screenTaken: (count: number) => call<void>("screen_taken", { count }),
+  fullScreen: (on: boolean) => call<void>("full_screen", { on }),
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
   controlLeave: () => call<void>("control_leave"),

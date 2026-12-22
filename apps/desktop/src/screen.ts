@@ -28,26 +28,73 @@ export class Player {
   private decoder?: VideoDecoder;
   private codec = "";
   private count = 0;
+  /** Everything since the last whole picture, to start again with another decoder. */
+  private since: { key: boolean; data: Uint8Array }[] = [];
+  private unanswered = 0;
+  private software = false;
+  private owed = 0;
+  received = 0;
+  shown = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
     private onShown: () => void,
+    private onTaken: (count: number) => void,
     private onError: (reason: string) => void,
   ) {}
 
   add(message: ArrayBuffer) {
     const bytes = new Uint8Array(message);
     const key = bytes[0] === 1;
-    const data = bytes.subarray(1);
+    this.received++;
+    this.owed++;
+    this.accept(key, bytes.subarray(1));
+    this.settle();
+  }
+
+  /** Reports what the decoder has begun with. The rest still waits, so more would come late. */
+  private settle() {
+    const count = this.owed - (this.decoder?.decodeQueueSize ?? 0);
+    if (count <= 0) return;
+    this.owed -= count;
+    this.onTaken(count);
+  }
+
+  private accept(key: boolean, data: Uint8Array) {
+    if (key) this.since = [];
+    // Without the first whole picture there is nothing to build on.
+    else if (!this.since.length) return;
+    this.since.push({ key, data });
     try {
-      if (key) this.prepare(data);
-      // Without the first whole picture there is nothing to build on.
-      if (this.decoder?.state !== "configured") return;
-      this.decoder.decode(
-        new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: this.count++, data }),
-      );
+      this.decode(key, data);
+      // Some video chips take pictures and give none back.
+      if (++this.unanswered > 20 && !this.software) this.useSoftware();
     } catch (reason) {
-      this.onError(String(reason));
+      this.fail(String(reason));
+    }
+  }
+
+  private decode(key: boolean, data: Uint8Array) {
+    if (key) this.prepare(data);
+    if (this.decoder?.state !== "configured") return;
+    this.decoder.decode(
+      new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: this.count++ * 33_333, data }),
+    );
+  }
+
+  private useSoftware() {
+    this.software = true;
+    this.close();
+    this.unanswered = 0;
+    for (const { key, data } of this.since) this.decode(key, data);
+  }
+
+  private fail(reason: string) {
+    if (this.software) return this.onError(reason);
+    try {
+      this.useSoftware();
+    } catch (again) {
+      this.onError(String(again));
     }
   }
 
@@ -58,7 +105,7 @@ export class Player {
     if (codec === this.codec) return;
     this.close();
     const draw = this.canvas.getContext("2d");
-    this.decoder = new VideoDecoder({
+    const decoder = new VideoDecoder({
       output: (picture) => {
         const { displayWidth: width, displayHeight: height } = picture;
         if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -68,11 +115,20 @@ export class Player {
         }
         draw?.drawImage(picture, 0, 0);
         picture.close();
+        if (decoder !== this.decoder) return;
+        this.unanswered = 0;
+        this.shown++;
         this.onShown();
       },
-      error: (reason) => this.onError(reason.message),
+      error: (reason) => decoder === this.decoder && this.fail(reason.message),
     });
-    this.decoder.configure({ codec, optimizeForLatency: true });
+    this.decoder = decoder;
+    decoder.ondequeue = () => decoder === this.decoder && this.settle();
+    decoder.configure({
+      codec,
+      optimizeForLatency: true,
+      hardwareAcceleration: this.software ? "prefer-software" : "no-preference",
+    });
     this.codec = codec;
   }
 
@@ -83,6 +139,7 @@ export class Player {
   }
 }
 
+export const FULL_SCREEN = "F11";
 const BUTTONS = ["left", "middle", "right"] as const;
 
 /** Sends what is done on the canvas. Returns what ends it. */
@@ -172,6 +229,8 @@ export function follow(canvas: HTMLCanvasElement): () => void {
     "keydown",
     (event) => {
       event.preventDefault();
+      // Goes on to the viewer, which makes it full screen.
+      if (event.code === FULL_SCREEN) return;
       event.stopPropagation();
       const usage = usageOf(event.code);
       if (usage === undefined) return;

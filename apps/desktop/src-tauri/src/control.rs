@@ -47,6 +47,8 @@ struct Outgoing {
     driving: bool,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
+    /// Where to report that pictures were dealt with, once there was one.
+    taken: Option<nexus_transport::control::Taken>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -262,6 +264,17 @@ pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
     }
 }
 
+/// The page has dealt with that many pictures.
+#[tauri::command]
+pub fn screen_taken(app: State<'_, App>, count: u8) {
+    let state = app.control.lock().unwrap();
+    if let Some(taken) = state.outgoing.as_ref().and_then(|now| now.taken.as_ref()) {
+        for _ in 0..count {
+            taken.tell();
+        }
+    }
+}
+
 /// Give up asking, or take the keyboard and mouse back.
 #[tauri::command]
 pub fn control_leave(app: State<'_, App>) {
@@ -377,7 +390,13 @@ mod live {
         spawn(async move {
             let show = |turn| match turn {
                 Turn::Granted => mark(&handle, id, true),
-                Turn::Picture(frame) => {
+                Turn::Picture(frame, taken) => {
+                    let app = handle.state::<App>();
+                    if let Some(now) = app.control.lock().unwrap().outgoing.as_mut() {
+                        if now.id == id {
+                            now.taken = Some(taken);
+                        }
+                    }
                     let mut message = vec![frame.key.into()];
                     message.extend(frame.data);
                     let _ = pictures.send(InvokeResponseBody::Raw(message));
@@ -418,6 +437,7 @@ mod live {
             granted: false,
             driving: false,
             input,
+            taken: None,
             stop,
         });
         Ok((state.last, stopped))
@@ -542,7 +562,7 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
-                News::Turn(Turn::Picture(_)) => {}
+                News::Turn(Turn::Picture(..)) => {}
                 News::Ended(why) => return why,
             }
             mark(handle, id, captured.is_some());

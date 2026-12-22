@@ -272,3 +272,7 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer .wait p { color: #a9bac5; }
 .viewer .view > * { grid-area: 1 / 1; }
 .viewer .unseen { opacity: 0; }
+/* A small tab at the top, because the other screen may have a menu there. */
+.viewer.full { grid-template-rows: minmax(0, 1fr); }
+.viewer.full header { position: absolute; z-index: 1; top: 0; left: 50%; padding: 6px 10px; border-radius: 0 0 10px 10px; transform: translate(-50%, calc(-100% + 6px)); transition: transform 0.15s; }
+.viewer.full header:hover, .viewer.full header:focus-within { transform: translate(-50%, 0); }

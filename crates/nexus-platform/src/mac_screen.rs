@@ -31,7 +31,7 @@ use std::{
     ffi::c_void,
     ptr::{null_mut, NonNull},
     sync::{mpsc, Arc, Condvar, Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The longer side of the video at most. Text stays readable, and a home upload can carry it.
@@ -41,6 +41,10 @@ const BITS: i32 = 8_000_000;
 const H264: u32 = u32::from_be_bytes(*b"avc1");
 /// Brightness and colour apart, as encoders want it.
 const NV12: u32 = u32::from_be_bytes(*b"420v");
+/// How often the last picture is sent again once the screen rests. It gets sharp that way, and
+/// decoders that hold pictures back until more follow let go of it.
+const AGAIN: u32 = 15;
+const PAUSE: Duration = Duration::from_millis(1000 / RATE as u64);
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -72,6 +76,12 @@ struct Waiting {
     failed: Option<String>,
     stop: bool,
 }
+enum Next {
+    Picture(Picture),
+    /// Nothing changed for a while.
+    Same,
+    Stop,
+}
 impl Slot {
     fn state(&self) -> MutexGuard<'_, Waiting> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
@@ -80,23 +90,36 @@ impl Slot {
         how(&mut self.state());
         self.changed.notify_all();
     }
-    /// Waits for the next picture. Absent when sharing was stopped.
-    fn next(&self) -> Result<Option<Picture>, String> {
+    /// Waits for the next picture, but no longer than `patience` if there is one.
+    fn next(&self, patience: Option<Duration>) -> Result<Next, String> {
+        let until = patience.map(|patience| Instant::now() + patience);
         let mut state = self.state();
         loop {
             if state.stop {
-                return Ok(None);
+                return Ok(Next::Stop);
             }
             if let Some(reason) = state.failed.take() {
                 return Err(reason);
             }
             if let Some(picture) = state.picture.take() {
-                return Ok(Some(picture));
+                return Ok(Next::Picture(picture));
+            }
+            let Some(until) = until else {
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(|error| error.into_inner());
+                continue;
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(Next::Same);
             }
             state = self
                 .changed
-                .wait(state)
-                .unwrap_or_else(|error| error.into_inner());
+                .wait_timeout(state, left)
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
         }
     }
 }
@@ -161,17 +184,37 @@ fn share(
     // SAFETY: reads plain values.
     let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
     let (width, height) = fit(width, height);
-    let mut encoder = Encoder::new(width, height)?;
+    let encoder = Encoder::new(width, height)?;
     let stream = Stream::start(&display, width, height, slot)?;
-    while let Some(picture) = slot.next()? {
+    let result = pump(slot, encoder, give);
+    drop(stream);
+    result
+}
+
+/// Encodes what arrives until sharing stops or nobody watches.
+fn pump(
+    slot: &Slot,
+    mut encoder: Encoder,
+    give: &mut dyn FnMut(Result<Frame, String>) -> bool,
+) -> Result<(), String> {
+    let mut last = None;
+    let mut again = 0;
+    loop {
+        match slot.next((again > 0).then_some(PAUSE))? {
+            Next::Picture(picture) => {
+                last = Some(picture);
+                again = AGAIN;
+            }
+            Next::Same => again -= 1,
+            Next::Stop => return Ok(()),
+        }
+        let Some(picture) = &last else { continue };
         if let Some(frame) = encoder.encode(&picture.0)? {
             if !give(Ok(frame)) {
-                break;
+                return Ok(());
             }
         }
     }
-    drop(stream);
-    Ok(())
 }
 
 /// The size of the video. Displays count points, of which most have two pixels. Encoders want
@@ -235,7 +278,8 @@ impl Stream {
             settings.setPixelFormat(NV12);
             // The viewer shows its own pointer, which is never late.
             settings.setShowsCursor(false);
-            settings.setQueueDepth(4);
+            // One waits, one is kept to be sent again, and the rest is for macOS to fill.
+            settings.setQueueDepth(6);
             let stream = SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
                 &filter,
@@ -278,7 +322,9 @@ type Encoded = Result<Frame, String>;
 
 struct Encoder {
     session: CFRetained<VTCompressionSession>,
-    count: i64,
+    begun: Instant,
+    /// When the last picture was encoded, in milliseconds.
+    time: i64,
     /// Boxed, because the encoder keeps its address.
     tell: *mut mpsc::Sender<Encoded>,
     done: mpsc::Receiver<Encoded>,
@@ -340,7 +386,8 @@ impl Encoder {
         let encoder = Self {
             // SAFETY: the session was created for us.
             session: unsafe { CFRetained::from_raw(session) },
-            count: 0,
+            begun: Instant::now(),
+            time: -1,
             tell,
             done,
         };
@@ -353,8 +400,9 @@ impl Encoder {
             for (key, value) in [
                 (kVTCompressionPropertyKey_AverageBitRate, BITS),
                 (kVTCompressionPropertyKey_ExpectedFrameRate, RATE),
-                // Nothing gets lost on the way, so whole pictures are hardly needed.
-                (kVTCompressionPropertyKey_MaxKeyFrameInterval, RATE * 60),
+                // Nothing gets lost on the way. The viewer keeps what came since the last whole
+                // picture, so that should not grow for ever.
+                (kVTCompressionPropertyKey_MaxKeyFrameInterval, RATE * 10),
             ] {
                 encoder.set(key, &CFNumber::new_i32(value))?;
             }
@@ -374,10 +422,12 @@ impl Encoder {
 
     /// Absent when the encoder left the picture out.
     fn encode(&mut self, picture: &CVPixelBuffer) -> Result<Option<Frame>, String> {
-        self.count += 1;
+        // The true time. Otherwise a picture after a rest gets no more data than one in motion.
+        let now = self.begun.elapsed().as_millis() as i64;
+        self.time = now.max(self.time + 1);
         // SAFETY: valid objects. Finishing at once keeps the video from running behind.
         let status = unsafe {
-            let time = CMTime::new(self.count, RATE);
+            let time = CMTime::new(self.time, 1000);
             match self.session.encode_frame(
                 picture,
                 time,
@@ -529,6 +579,28 @@ mod tests {
     }
 
     #[test]
+    fn the_last_picture_is_sent_again_until_it_is_settled() {
+        if Encoder::new(640, 400).is_err() {
+            return;
+        }
+        let slot = Arc::new(Slot::default());
+        slot.change(|state| state.picture = Some(Picture(drawn(640, 400, 0))));
+        let (tell, told) = mpsc::channel();
+        let shared = slot.clone();
+        let pumping = std::thread::spawn(move || {
+            let encoder = Encoder::new(640, 400)?;
+            pump(&shared, encoder, &mut |frame| tell.send(frame).is_ok())
+        });
+        for _ in 0..=AGAIN {
+            told.recv_timeout(PATIENCE).unwrap().unwrap();
+        }
+        // Then a screen at rest costs nothing.
+        assert!(told.recv_timeout(PAUSE * 5).is_err());
+        slot.change(|state| state.stop = true);
+        pumping.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn units_get_start_codes_and_broken_ones_are_refused() {
         let data = [0, 0, 0, 2, 0x06, 9, 0, 0, 0, 1, 0x65];
         let (key, units) = with_start_codes(&data).unwrap();
@@ -553,10 +625,11 @@ mod tests {
         for x in [0, 100] {
             slot.change(|state| state.picture = Some(Picture(drawn(640, 400, x))));
         }
-        assert!(slot.next().unwrap().is_some());
+        assert!(matches!(slot.next(None), Ok(Next::Picture(_))));
         assert!(slot.state().picture.is_none());
+        assert!(matches!(slot.next(Some(PAUSE)), Ok(Next::Same)));
         let share = ScreenShare(slot.clone());
-        let waiting = std::thread::spawn(move || slot.next().unwrap().is_none());
+        let waiting = std::thread::spawn(move || matches!(slot.next(None), Ok(Next::Stop)));
         drop(share);
         assert!(waiting.join().unwrap());
     }

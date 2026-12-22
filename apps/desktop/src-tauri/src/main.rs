@@ -503,6 +503,12 @@ async fn open_control_settings() -> Reply<()> {
     })
 }
 
+/// Let the screen of another computer fill this one.
+#[tauri::command]
+async fn full_screen(window: tauri::WebviewWindow, on: bool) -> Reply<()> {
+    window.set_fullscreen(on).map_err(text)
+}
+
 /// Open the macOS settings page where the user lets NEXUS show the screen.
 #[tauri::command]
 async fn open_screen_settings() -> Reply<()> {
@@ -770,6 +776,8 @@ fn main() {
             control::control_stop,
             control::screen_start,
             control::screen_input,
+            control::screen_taken,
+            full_screen,
             open_screen_settings,
             open_control_settings,
             reopen,

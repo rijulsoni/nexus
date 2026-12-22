@@ -21,8 +21,11 @@ use tokio::{
     time::{interval, timeout, MissedTickBehavior},
 };
 
-/// 2 added the way back over an edge, and 3 the screen.
-const VERSION: u32 = 3;
+/// 2 added the way back over an edge, 3 the screen, and 4 the word that a picture was taken.
+const VERSION: u32 = 4;
+/// How many pictures may be on their way. More would pile up at a viewer that is too slow, and
+/// it would show what happened long ago. Fewer would wait for a distant one.
+const UNTAKEN: usize = 4;
 /// Far more than one picture takes.
 const LARGEST_FRAME: usize = 8 * 1024 * 1024;
 const BEAT: Duration = Duration::from_millis(250);
@@ -91,8 +94,22 @@ pub enum Turn {
     /// It came back over the edge at this height, from 0 to 1. Control goes on: after an
     /// `Event::Enter`, the pointer is on the other computer again.
     Back { height: f64 },
-    /// The next piece of its screen.
-    Picture(Frame),
+    /// The next piece of its screen. Only a few come until some are reported as taken.
+    Picture(Frame, Taken),
+}
+
+/// Reports that a picture was dealt with, so that the other computer sends another.
+#[derive(Clone, Debug)]
+pub struct Taken(mpsc::UnboundedSender<()>);
+impl Taken {
+    pub fn tell(&self) {
+        let _ = self.0.send(());
+    }
+}
+impl PartialEq for Taken {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_channel(&other.0)
+    }
 }
 
 /// Control the computer at the other end until `events` closes. `turn` runs once its user has
@@ -135,10 +152,12 @@ pub async fn drive(
     let over = follow(&mut rx, left);
     // One waits while one is shown. The rest waits at the other end, or is left out there.
     let (show, mut pictures) = mpsc::channel(1);
+    let (tell, taken) = mpsc::unbounded_channel();
+    let tell = Taken(tell);
     let watch = async {
         match way {
             Way::Beside(_) => std::future::pending().await,
-            Way::Screen => watch(connection, show).await,
+            Way::Screen => watch(connection, show, taken).await,
         }
     };
     tokio::pin!(watch);
@@ -157,7 +176,7 @@ pub async fn drive(
                     Error::other("the other computer stopped showing its screen").into()
                 }));
             }
-            Some(frame) = pictures.recv() => turn(Turn::Picture(frame)),
+            Some(frame) = pictures.recv() => turn(Turn::Picture(frame, tell.clone())),
             Some(height) = leaving.recv() => {
                 resting = true;
                 sender.left();
@@ -227,10 +246,27 @@ async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result
 }
 
 /// Gets the screen of the other computer.
-async fn watch(connection: &Connection, show: mpsc::Sender<Frame>) -> Result<()> {
+async fn watch(
+    connection: &Connection,
+    show: mpsc::Sender<Frame>,
+    mut taken: mpsc::UnboundedReceiver<()>,
+) -> Result<()> {
     let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi()).await??;
     // The other side only learns of the stream when something arrives on it.
     tx.write_all(&[1]).await?;
+    let report = async {
+        while taken.recv().await.is_some() {
+            tx.write_all(&[1]).await?;
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = receive(&mut rx, show) => result,
+        result = report => result,
+    }
+}
+
+async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Frame>) -> Result<()> {
     loop {
         let mut header = [0; 5];
         rx.read_exact(&mut header).await?;
@@ -258,19 +294,37 @@ pub struct Pictures {
     pub keep: Box<dyn std::any::Any + Send>,
 }
 
+fn gone() -> String {
+    "the screen could not be sent".into()
+}
+
 /// Sends the screen of this computer. Returns only when that is not possible any more.
 async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::Result<(), String> {
-    let gone = |_| "the screen could not be sent".to_owned();
     let opened = timeout(SILENCE, connection.accept_bi()).await;
-    let (mut tx, _rx) = opened
+    let (mut tx, mut rx) = opened
         .map_err(|_| "nobody looked at the screen".to_owned())?
         .map_err(|_| "the screen could not be sent".to_owned())?;
-    while let Some(frame) = pictures.frames.recv().await {
+    // The byte that opened the stream.
+    rx.read_exact(&mut [0]).await.map_err(|_| gone())?;
+    let mut untaken = 0;
+    let mut reports = [0; 64];
+    loop {
+        let frame = tokio::select! {
+            count = rx.read(&mut reports) => {
+                let count = count.ok().flatten().ok_or_else(gone)?;
+                untaken -= count.min(untaken);
+                continue;
+            }
+            // Meanwhile the encoder waits, and leaves out what is no longer new.
+            frame = pictures.frames.recv(), if untaken < UNTAKEN => frame,
+        };
+        let Some(frame) = frame else { break };
+        untaken += 1;
         let frame = frame.map_err(|reason| format!("the screen cannot be shown: {reason}"))?;
         let mut header = [frame.key.into(), 0, 0, 0, 0];
         header[1..].copy_from_slice(&(frame.data.len() as u32).to_be_bytes());
-        tx.write_all(&header).await.map_err(gone)?;
-        tx.write_all(&frame.data).await.map_err(gone)?;
+        tx.write_all(&header).await.map_err(|_| gone())?;
+        tx.write_all(&frame.data).await.map_err(|_| gone())?;
     }
     Err("the screen is not shown any more".into())
 }
@@ -557,7 +611,7 @@ mod tests {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
-                Turn::Picture(_) => panic!("nobody asked for pictures"),
+                Turn::Picture(..) => panic!("nobody asked for pictures"),
             })
             .await
         });
@@ -690,8 +744,33 @@ mod tests {
             picture(0, false),
         ] {
             give.send(Ok(frame.clone())).await?;
-            assert_eq!(shown.recv().await, Some(Turn::Picture(frame)));
+            let Some(Turn::Picture(got, taken)) = shown.recv().await else {
+                panic!("no picture");
+            };
+            assert_eq!(got, frame);
+            taken.tell();
         }
+        // A viewer that takes nothing gets a few, and then the newest once it does.
+        let mut late = None;
+        let mut sent = 0;
+        while let Ok(result) =
+            timeout(Duration::from_millis(200), give.send(Ok(picture(1, false)))).await
+        {
+            result?;
+            sent += 1;
+            assert!(sent < 10, "nothing holds the pictures back");
+        }
+        for _ in 0..UNTAKEN {
+            let Some(Turn::Picture(_, taken)) = shown.recv().await else {
+                panic!("no picture");
+            };
+            late = Some(taken);
+        }
+        assert!(timeout(Duration::from_millis(100), shown.recv())
+            .await
+            .is_err());
+        late.unwrap().tell();
+        assert!(matches!(shown.recv().await, Some(Turn::Picture(..))));
         for step in 1..=100 {
             let x = f64::from(step) / 100.;
             events.send(Event::Point { x, y: 0.5 }).await?;

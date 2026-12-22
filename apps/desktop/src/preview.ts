@@ -141,6 +141,8 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "screen_input":
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;
+    case "screen_taken":
+    case "full_screen":
     case "open_screen_settings":
       return;
     case "control_leave":

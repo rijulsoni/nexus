@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { follow, Player } from "./screen";
+import { follow, FULL_SCREEN, Player } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
 export function Viewer(props: { peer: string; name: string; onClose: () => void }) {
@@ -8,6 +8,26 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"asking" | "starting" | "shown" | "over">("asking");
   const [reason, setReason] = useState<string>();
+  const [full, setFull] = useState(false);
+  const [flow, setFlow] = useState("");
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== FULL_SCREEN || event.repeat) return;
+      event.preventDefault();
+      setFull((now) => !now);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!full) return;
+    void api.fullScreen(true).catch(() => setFull(false));
+    return () => void api.fullScreen(false).catch(() => {});
+  }, [full]);
+  useEffect(() => {
+    if (state === "over") setFull(false);
+  }, [state]);
 
   useEffect(() => {
     if (!canvas.current) return;
@@ -28,6 +48,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         setState("shown");
         release = follow(canvas.current);
       },
+      (count) => current && void api.screenTaken(count).catch(() => {}),
       (why) => {
         void api.controlLeave();
         over(`the picture could not be shown: ${why}`);
@@ -40,6 +61,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     });
     const timer = setInterval(() => {
       if (!started) return;
+      setFlow(`${player.received} pictures received, ${player.shown} shown`);
       void api.controlStatus().then(({ outgoing, note }) => {
         if (outgoing?.peer === peer && outgoing.screen) {
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
@@ -72,11 +94,22 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   }[state];
 
   return (
-    <div className="viewer" role="dialog" aria-label={`Screen of ${name}`}>
+    <div className={full ? "viewer full" : "viewer"} role="dialog" aria-label={`Screen of ${name}`}>
       <header data-tauri-drag-region>
-        <strong className="grow" data-tauri-drag-region>
+        <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
         </strong>
+        {state === "shown" && (
+          <button
+            title="F11"
+            onClick={() => {
+              setFull(!full);
+              canvas.current?.focus();
+            }}
+          >
+            {full ? "Exit full screen" : "Full screen"}
+          </button>
+        )}
         <button onClick={props.onClose}>{state === "shown" ? "End" : "Close"}</button>
       </header>
       <div className="view">

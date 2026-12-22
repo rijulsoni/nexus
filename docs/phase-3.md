@@ -1,16 +1,16 @@
 # Phase 3 · Seeing the screen of another computer
 
-**Status** Started on 2026-12-22, before the two-computer gates of [Phase 1](phase-1.md) and [Phase 2](phase-2.md) were passed, because the user needs a computer at home from the office. Nothing here has run between two computers, and the real screen of a Mac has not been captured yet.
+**Status** Started on 2026-12-22, before the two-computer gates of [Phase 1](phase-1.md) and [Phase 2](phase-2.md) were passed, because the user needs a computer at home from the office. On 2026-12-22 a Windows PC showed and used the screen of a Mac over Wi-Fi, but the picture came minutes late. Since then the viewer reports each picture it has taken, and the last picture is sent again until it is sharp. That has not been tried on two computers yet.
 
 **View screen** asks a connected computer to show its main display and to be used through that picture.
 
 | Part | State |
 | --- | --- |
-| Mac: capture the main display | Written with ScreenCaptureKit, up to 1920 pixels and 30 pictures a second. Not yet run on a real screen |
+| Mac: capture the main display | Written with ScreenCaptureKit, up to 1920 pixels and 30 pictures a second. Runs on a real screen |
 | Mac: encode | Done: H.264 with VideoToolbox in low-latency mode. Drawn pictures come out of a browser decoder unchanged and with no picture held back |
-| Send | Done over the session. Tested over loopback. Pictures are left out before encoding when the network is slow |
-| Show and use | Done: WebCodecs in the app window. Tested with a drawn sample screen in Chrome. The Mac web view reports that it can decode the same video |
-| Windows: watch and use a Mac | The app code is shared, not yet run there |
+| Send | Done over the session. Tested over loopback. Pictures are left out before encoding when the network or the viewer is slow |
+| Show and use | Done: WebCodecs in the app window. Tested with a drawn sample screen in Chrome. Falls back to decoding in software when the video chip gives nothing back, and can fill the screen (F11). The Mac web view reports that it can decode the same video |
+| Windows: watch and use a Mac | Runs. The delay is to be checked again |
 | Windows: show its own screen | Open |
 | Second display, sound, sharper text, adapting the bit rate | Open |
 
