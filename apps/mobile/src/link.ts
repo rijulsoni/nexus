@@ -13,7 +13,10 @@ export type Message =
   | { t: "swipe"; d: "left" | "right" | "up" | "down" }
   | { t: "zoom"; in: boolean }
   | { t: "media"; k: MediaKey }
-  | { t: "getclip" };
+  | { t: "getclip" | "apps" | "lock" }
+  | { t: "launch"; name: string };
+/** Answers meant for the screen. */
+export type Answer = { t: "clip" | "error"; s: string } | { t: "apps"; names: string[] };
 /** Something to send, read piece by piece. */
 export type Source = {
   name: string;
@@ -44,7 +47,7 @@ type Reply =
   | { t: "fileerror"; s: string }
   | { t: "hello"; name: string }
   | { t: "pong" }
-  | { t: "clip" | "error"; s: string };
+  | Answer;
 
 export type State =
   | { kind: "connecting" }
@@ -103,7 +106,7 @@ export class Link {
   private name: string;
   private random: () => Bytes;
   private onState: (state: State) => void;
-  private onReply: (reply: { t: "clip" | "error"; s: string }) => void;
+  private onReply: (reply: Answer) => void;
   private save?: (name: string, size: number) => Promise<Sink>;
 
   constructor(
@@ -111,7 +114,7 @@ export class Link {
     name: string,
     random: () => Bytes,
     onState: (state: State) => void,
-    onReply: (reply: { t: "clip" | "error"; s: string }) => void,
+    onReply: (reply: Answer) => void,
     save?: (name: string, size: number) => Promise<Sink>,
   ) {
     this.target = target;
@@ -204,13 +207,13 @@ export class Link {
     const session = this.session!;
     const file: Inbound = { id, size, received: 0, over: false, session, work: Promise.resolve() };
     this.inbound = file;
-    this.then(file, async () => {
+    this.queue(file, async () => {
       if (!this.save) throw new Error("this phone does not take files");
       file.sink = await this.save(name, size);
     });
   }
 
-  private then(file: Inbound, step: () => Promise<void>) {
+  private queue(file: Inbound, step: () => Promise<void>) {
     const answer = (message: object) => {
       // Ids start again with each connection.
       if (this.session === file.session) this.write(message);
@@ -322,7 +325,7 @@ export class Link {
           const file = this.inbound;
           if (!file) return;
           const piece = new Uint8Array(plain.subarray(1));
-          this.then(file, async () => {
+          this.queue(file, async () => {
             if (file.received + piece.length > file.size) throw new Error("too much data");
             await file.sink?.write(piece);
             file.received += piece.length;
@@ -346,7 +349,7 @@ export class Link {
         } else if (reply.t === "fileerror") {
           this.transfer?.end(new Error(`Couldn’t save on the computer: ${reply.s}`));
         } else if (reply.t !== "pong") {
-          if (!ready) trouble = reply.s;
+          if (!ready && reply.t === "error") trouble = reply.s;
           this.onReply(reply);
         }
       } catch {

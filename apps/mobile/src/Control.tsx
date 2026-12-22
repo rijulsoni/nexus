@@ -16,10 +16,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discard, openArrivals, receive, saveArrivals, type Arrival } from "./arrivals";
 import { openFile, pick } from "./files";
+import { Apps } from "./Apps";
 import { Dock, MoreSheet, type Choice } from "./Dock";
 import { Trackpad } from "./gestures";
 import { Icon } from "./icons";
 import { Media } from "./Media";
+import { Slides } from "./Slides";
 import { felt, Pad } from "./Pad";
 import { Link, type Key, type Message, type State, type Target } from "./link";
 import { randomSecret } from "./random";
@@ -54,7 +56,10 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   const typed = useRef("");
   const [note, setNote] = useState<string>();
   const [more, setMore] = useState(false);
-  const [media, setMedia] = useState(false);
+  /** The computer's apps, once they were asked for. */
+  const [apps, setApps] = useState<string[]>();
+  const [choosing, setChoosing] = useState(false);
+  const [panel, setPanel] = useState<"media" | "slides">();
   const skipped = useRef(false);
   const [hints, setHints] = useState(true);
   const [sending, setSending] = useState<{ title: string; part: number }>();
@@ -99,6 +104,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       },
       (reply) => {
         if (reply.t === "error") return setNote(reply.s);
+        if (reply.t === "apps") return setApps(reply.names);
         Clipboard.setStringAsync(reply.s).then(
           () => setNote("Copied the computer’s text to this phone."),
           () => setNote("Couldn’t copy to this phone."),
@@ -131,6 +137,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           };
         } catch (reason) {
           setReceiving(undefined);
+          if (__DEV__) console.log("[receive] failed:", reason);
           setNote(`Couldn’t take ${title}.`);
           throw reason;
         }
@@ -156,17 +163,18 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   // The phone's back gesture closes what is open instead of leaving the app.
   useEffect(() => {
-    if (!more && !typing && !media) return;
+    if (!more && !typing && !panel && !choosing) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (more) setMore(false);
+      if (choosing) setChoosing(false);
+      else if (more) setMore(false);
       else {
         setTyping(false);
-        setMedia(false);
+        setPanel(undefined);
       }
       return true;
     });
     return () => back.remove();
-  }, [more, typing, media]);
+  }, [more, typing, panel, choosing]);
 
   // Text from before a dropped connection may or may not have arrived.
   useEffect(() => {
@@ -231,7 +239,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         if (Platform.OS !== "web") discard(saved);
         setNote(saved.length > 1 ? `Saved ${saved.length} files.` : `Saved ${saved[0].name}.`);
       }
-    } catch {
+    } catch (reason) {
+      if (__DEV__) console.log(`[receive] ${how} failed:`, reason);
       setNote(
         how === "open"
           ? "No app on this phone opens that. Save it instead."
@@ -267,7 +276,11 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   function choose(what: Choice) {
     setMore(false);
-    if (what === "media") setMedia(true);
+    if (what === "apps") {
+      setChoosing(true);
+      // Asked again each time, because apps come and go. The last list shows meanwhile.
+      send({ t: "apps" });
+    } else if (what === "media" || what === "slides") setPanel(what);
     else if (what === "copy") void sendClipboard();
     else if (what === "fetch") send({ t: "getclip" });
     else if (sending) setNote("Wait for the last file to finish.");
@@ -473,11 +486,13 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
               )}
             </View>
           </>
-        ) : media ? (
+        ) : panel === "slides" ? (
+          <Slides ready={ready} send={send} onClose={() => setPanel(undefined)} />
+        ) : panel === "media" ? (
           <Media
             ready={ready}
             send={send}
-            onClose={() => setMedia(false)}
+            onClose={() => setPanel(undefined)}
             onSkip={() => {
               if (skipped.current) return;
               skipped.current = true;
@@ -493,6 +508,22 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           />
         )}
       </KeyboardAvoidingView>
+      {choosing && (
+        <Apps
+          names={apps}
+          ready={ready}
+          insets={insets}
+          onClose={() => setChoosing(false)}
+          onOpen={(name) => {
+            setChoosing(false);
+            if (send({ t: "launch", name })) setNote(`Opening ${name}.`);
+          }}
+          onLock={() => {
+            setChoosing(false);
+            send({ t: "lock" });
+          }}
+        />
+      )}
       {more && (
         <MoreSheet bottom={insets.bottom} onClose={() => setMore(false)} onPick={choose} />
       )}

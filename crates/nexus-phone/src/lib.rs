@@ -3,6 +3,7 @@
 //! The phone scans a QR code holding a random secret that lives only in memory. Both sides
 //! prove they know it in a Noise handshake, and everything after that is encrypted. Turning
 //! the feature off, or restarting the app, makes every earlier code useless.
+mod apps;
 mod files;
 mod input;
 mod outbox;
@@ -125,6 +126,14 @@ pub enum FromPhone {
     },
     /// Ask for this computer's clipboard.
     GetClip,
+    /// Ask which apps are installed.
+    Apps,
+    /// Open an installed app by the name in that list.
+    Launch {
+        name: String,
+    },
+    /// Lock the screen, which also disconnects the phone.
+    Lock,
 }
 
 impl FromPhone {
@@ -134,6 +143,7 @@ impl FromPhone {
             Self::Move { x, y } | Self::Scroll { x, y } => near(x) && near(y),
             Self::Text { s } | Self::SetClip { s } => s.len() <= MAX_TEXT,
             Self::Hello { name } => name.len() <= 256,
+            Self::Launch { name } => name.len() <= 512,
             Self::File { name, .. } => name.len() <= 1024,
             _ => true,
         }
@@ -149,6 +159,9 @@ enum ToPhone {
     Pong,
     Clip {
         s: String,
+    },
+    Apps {
+        names: Vec<String>,
     },
     Error {
         s: String,

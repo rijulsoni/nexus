@@ -19,6 +19,11 @@ impl Control for Print {
     fn clipboard(&mut self) -> Result<String, String> {
         Ok(self.0.clone())
     }
+    fn apps(&mut self) -> Vec<String> {
+        ["Google Chrome", "Notes", "Safari", "Visual Studio Code"]
+            .map(Into::into)
+            .to_vec()
+    }
 }
 
 #[tokio::main(flavor = "multi_thread")]

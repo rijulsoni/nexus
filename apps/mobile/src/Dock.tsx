@@ -101,7 +101,7 @@ export function Dock(props: {
   );
 }
 
-export type Choice = "media" | "photo" | "file" | "copy" | "fetch";
+export type Choice = "apps" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
 
 /** The things used now and then, shown only when asked for. */
 export function MoreSheet(props: {
@@ -110,10 +110,13 @@ export function MoreSheet(props: {
   onPick: (what: Choice) => void;
 }) {
   const items = [
+    ["media", "media", "Media control", "play, skip and volume"],
+    ["slides", "slides", "Slides", "next, back, timer"],
     ["photo", "photo", "Photo or video", "to computer"],
     ["file", "file", "File", "to computer"],
     ["copy", "toComputer", "Copied text", "to computer"],
     ["fetch", "toPhone", "Copied text", "to this phone"],
+    ["apps", "apps", "Apps", "open one, or lock the computer"],
   ] as const;
   return (
     <View style={styles.cover} accessibilityViewIsModal>
@@ -125,24 +128,12 @@ export function MoreSheet(props: {
       />
       <View style={[styles.sheet, { paddingBottom: props.bottom + 18 }]}>
         <View style={styles.grip} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Media control"
-          onPress={() => props.onPick("media")}
-          style={({ pressed }) => [styles.tile, styles.wide, pressed && styles.pressed]}
-        >
-          <Icon name="media" size={28} tint={color.mint} />
-          <View>
-            <Text style={styles.title}>Media control</Text>
-            <Text style={styles.where}>play, skip and volume</Text>
-          </View>
-        </Pressable>
         <View style={styles.tiles}>
           {items.map(([what, icon, title, where]) => (
             <Pressable
               key={what}
               accessibilityRole="button"
-              accessibilityLabel={`${title} ${where}`}
+              accessibilityLabel={what === "media" || what === "slides" || what === "apps" ? title : `${title} ${where}`}
               onPress={() => props.onPick(what)}
               style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
             >
@@ -205,14 +196,13 @@ const styles = StyleSheet.create({
   tile: {
     flexGrow: 1,
     flexBasis: "45%",
-    minHeight: 112,
+    minHeight: 96,
     justifyContent: "space-between",
     gap: 14,
     padding: 16,
     borderRadius: 22,
     backgroundColor: color.raised,
   },
-  wide: { flexGrow: 0, flexBasis: "auto", minHeight: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-start" },
   title: { color: color.text, fontSize: 17, fontWeight: "600" },
   where: { color: color.soft, fontSize: 14, lineHeight: 19 },
 });

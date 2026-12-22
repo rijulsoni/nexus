@@ -2,10 +2,7 @@
 //! calls never block the network.
 use crate::{FromPhone, MediaKey, MouseButton, NamedKey, Way, MAX_TEXT};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
-use std::{
-    fmt,
-    time::{Duration, Instant},
-};
+use std::{fmt, time::Instant};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug)]
@@ -33,6 +30,8 @@ pub trait Control: Send + 'static {
     /// Let go of anything still held. Runs whenever a phone disconnects.
     fn release(&mut self);
     fn clipboard(&mut self) -> Result<String, String>;
+    /// The names of the installed apps.
+    fn apps(&mut self) -> Vec<String>;
 }
 
 struct System {
@@ -41,11 +40,13 @@ struct System {
     /// Fractions left over from rounding, so slow movement is not lost.
     rest: [f64; 4],
     /// Where the last movement sent the pointer.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     sent: Option<(i32, i32, Instant)>,
 }
 
 /// How long the system may still report where the pointer was before our last movement.
-const SETTLE: Duration = Duration::from_millis(60);
+#[cfg(target_os = "macos")]
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(60);
 
 /// The area covering every display: left, top, right, bottom.
 #[cfg(target_os = "macos")]
@@ -192,6 +193,26 @@ impl System {
         self.shortcut(&[with], key)
     }
 
+    fn lock(&mut self) -> Result<(), String> {
+        // The menu shortcut, with the number of the Q key for the same reason as above.
+        #[cfg(target_os = "macos")]
+        let done = self
+            .shortcut(&[Key::Control, Key::Meta], Key::Other(12))
+            .map_err(|error| error.to_string());
+        #[cfg(not(target_os = "macos"))]
+        let done = {
+            #[cfg(target_os = "windows")]
+            let (program, arguments) = ("rundll32", ["user32.dll,LockWorkStation"]);
+            #[cfg(not(target_os = "windows"))]
+            let (program, arguments) = ("loginctl", ["lock-session"]);
+            match std::process::Command::new(program).args(arguments).status() {
+                Ok(status) if status.success() => Ok(()),
+                _ => Err("Couldn’t lock the computer.".to_owned()),
+            }
+        };
+        done
+    }
+
     fn hold(&mut self, on: bool) -> enigo::InputResult<()> {
         if self.holding != on {
             let direction = if on {
@@ -273,9 +294,12 @@ impl Control for System {
                     .and_then(|mut clipboard| clipboard.set_text(s.as_str()))
                     .map_err(|error| error.to_string());
             }
+            FromPhone::Launch { name } => return crate::apps::launch(name),
+            FromPhone::Lock => return self.lock(),
             FromPhone::Hello { .. }
             | FromPhone::Ping
             | FromPhone::GetClip
+            | FromPhone::Apps
             | FromPhone::File { .. }
             | FromPhone::FileStop
             | FromPhone::Got { .. }
@@ -299,11 +323,16 @@ impl Control for System {
         }
         Ok(text)
     }
+
+    fn apps(&mut self) -> Vec<String> {
+        crate::apps::names()
+    }
 }
 
 pub(crate) enum Job {
     Apply(FromPhone, oneshot::Sender<Result<(), String>>),
     Clipboard(oneshot::Sender<Result<String, String>>),
+    Apps(oneshot::Sender<Vec<String>>),
     Release,
 }
 
@@ -318,6 +347,9 @@ pub(crate) fn run(mut control: impl Control) -> mpsc::Sender<Job> {
                 }
                 Job::Clipboard(done) => {
                     let _ = done.send(control.clipboard());
+                }
+                Job::Apps(done) => {
+                    let _ = done.send(control.apps());
                 }
                 Job::Release => control.release(),
             }

@@ -540,6 +540,13 @@ async fn converse(
                     Err(s) => ToPhone::Error { s },
                 })
             }
+            FromPhone::Apps => {
+                let (done, result) = oneshot::channel();
+                let job = Job::Apps(done);
+                context.jobs.send(job).await.map_err(|_| gone())?;
+                let names = result.await?;
+                Some(ToPhone::Apps { names })
+            }
             input => {
                 let (done, result) = oneshot::channel();
                 let job = Job::Apply(input, done);
@@ -571,6 +578,9 @@ mod tests {
         }
         fn clipboard(&mut self) -> std::result::Result<String, String> {
             Ok("copied".into())
+        }
+        fn apps(&mut self) -> Vec<String> {
+            vec!["Notes".into()]
         }
     }
     async fn host(locked: fn() -> bool) -> Result<(Remote, Log)> {
@@ -657,6 +667,8 @@ mod tests {
         phone.say(r#"{"t":"move","x":1.5,"y":-2}"#).await?;
         phone.say(r#"{"t":"getclip"}"#).await?;
         assert_eq!(phone.hear().await?, r#"{"t":"clip","s":"copied"}"#);
+        phone.say(r#"{"t":"apps"}"#).await?;
+        assert_eq!(phone.hear().await?, r#"{"t":"apps","names":["Notes"]}"#);
         phone.say(r#"{"t":"ping"}"#).await?;
         assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
         drop(phone);

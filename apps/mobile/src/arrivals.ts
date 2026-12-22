@@ -6,6 +6,11 @@ import { safeName } from "./names";
 /** A file from the computer. It stays inside the app until the user saves or opens it. */
 export type Arrival = { name: string; uri: string };
 
+/** Steps shown in the `npm start` terminal, to find where a phone fails. Never names or contents. */
+const step = (what: string) => {
+  if (__DEV__) console.log(`[receive] ${what}`);
+};
+
 const COPY = 256 * 1024;
 let count = 0;
 /** Where the user chose to save, kept while the app is open. */
@@ -37,16 +42,26 @@ export async function receive(
       cancel: () => {},
     };
   }
+  step(`start, ${size} bytes`);
   if (size > Paths.availableDiskSpace) throw new Error("not enough space on the phone");
   const file = newFile(name);
+  step("created");
   const handle = file.open(FileMode.WriteOnly);
+  step("opened");
+  let first = true;
   return {
-    write: (piece) => handle.writeBytes(piece),
+    write: async (piece) => {
+      await handle.writeBytes(piece);
+      if (first) step("first piece written");
+      first = false;
+    },
     finish: async () => {
       handle.close();
+      step("closed");
       onDone({ name, uri: file.uri });
     },
     cancel: () => {
+      step("cancelled");
       handle.close();
       if (file.exists) file.delete();
     },
@@ -56,6 +71,7 @@ export async function receive(
 /** Hands the files to the phone's own viewer. On an iPhone that is also where to save them. */
 export async function openArrivals(files: Arrival[]) {
   if (Platform.OS === "web") return void window.open(files[0].uri);
+  step("opening in another app");
   await File.preview(files.map((file) => new File(file.uri)));
 }
 
@@ -69,6 +85,7 @@ export async function saveArrivals(files: Arrival[]): Promise<boolean> {
     return true;
   }
   if (!chosen) {
+    step("asking for a folder");
     try {
       chosen = await Directory.pickDirectoryAsync();
     } catch {
@@ -77,6 +94,7 @@ export async function saveArrivals(files: Arrival[]): Promise<boolean> {
   }
   try {
     for (const { name, uri } of files) await copy(new File(uri), name, chosen);
+    step("saved");
   } catch (reason) {
     // The folder may be gone or read-only, so ask again next time.
     chosen = undefined;
