@@ -1,21 +1,25 @@
 //! Carries out shared keyboard and mouse input on Windows. Windows keeps input away from
 //! programs that run as administrator, unless NEXUS does too, and from its own prompts.
+use crate::edge::{touching, way_in, Screen};
 use crate::pc::{scan_of, Area, STEP_PER_PIXEL};
-use nexus_control::{Button, Injector, Press};
+use nexus_control::{Button, Injector, Press, Side};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
-    Foundation::POINT,
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Foundation::{LPARAM, POINT, RECT},
+    Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
+    },
     UI::{
         Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
             KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
             MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
             MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
             MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+            GetCursorPos, GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
             SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
         },
     },
@@ -118,6 +122,46 @@ pub(crate) fn pointer() -> Result<(f64, f64), String> {
     Ok((at.x.into(), at.y.into()))
 }
 
+/// Where the pointer is, and whether a mouse button is down.
+pub(crate) fn pointer_now() -> (Option<(f64, f64)>, bool) {
+    // SAFETY: plain values: the left, right and middle button. The top bit says it is down.
+    let down = [1, 2, 4]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(key) } < 0);
+    (pointer().ok(), down)
+}
+
+pub(crate) fn place_pointer(x: f64, y: f64) {
+    // SAFETY: plain values.
+    unsafe { SetCursorPos(x as i32, y as i32) };
+}
+
+pub(crate) fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn add(_: HMONITOR, _: HDC, area: *mut RECT, list: LPARAM) -> i32 {
+        // SAFETY: Windows passes a valid area, and `list` is the vector below, which nothing
+        // else uses meanwhile.
+        let (area, list) = unsafe { (&*area, &mut *(list as *mut Vec<Screen>)) };
+        list.push(Screen {
+            left: area.left.into(),
+            top: area.top.into(),
+            right: area.right.into(),
+            bottom: area.bottom.into(),
+        });
+        1
+    }
+    let mut list: Vec<Screen> = Vec::new();
+    // SAFETY: no device or area limits the search, and the callback runs before this returns.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(add),
+            &raw mut list as LPARAM,
+        )
+    };
+    list
+}
+
 fn all_displays() -> Area {
     // SAFETY: takes plain values and only reads settings.
     let metric = |which| unsafe { GetSystemMetrics(which) };
@@ -130,20 +174,35 @@ fn all_displays() -> Area {
     ])
 }
 
-impl Injector for WindowsInjector {
-    fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
-        let from = match self.sent {
-            Some((at, time)) if time.elapsed() < SETTLE => at,
-            _ => pointer()?,
-        };
-        let (x, y) = (from.0 + x, from.1 + y);
-        let at = display_at(x, y).map_or((x, y), |display| display.nearest(x, y));
+impl WindowsInjector {
+    fn place(&mut self, at: (f64, f64)) -> Result<(), String> {
         // Relative movement would be accelerated a second time, on top of the other computer.
         let (dx, dy) = all_displays().absolute(at.0, at.1);
         let flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         send(mouse(flags, dx, dy, 0))?;
         self.sent = Some((at, Instant::now()));
         Ok(())
+    }
+    fn at(&self) -> Result<(f64, f64), String> {
+        match self.sent {
+            Some((at, time)) if time.elapsed() < SETTLE => Ok(at),
+            _ => pointer(),
+        }
+    }
+}
+
+impl Injector for WindowsInjector {
+    fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
+        let from = self.at()?;
+        let (x, y) = (from.0 + x, from.1 + y);
+        let at = display_at(x, y).map_or((x, y), |display| display.nearest(x, y));
+        self.place(at)
+    }
+    fn edge(&mut self, side: Side) -> Option<f64> {
+        touching(side, self.at().ok()?, &screens())
+    }
+    fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
+        self.place(way_in(side, height, &screens()).ok_or("no display is on")?)
     }
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         keyboard(usage, press != Press::Up).map_or(Ok(()), send)

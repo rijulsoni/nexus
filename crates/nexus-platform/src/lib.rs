@@ -4,6 +4,8 @@ use std::fmt;
 
 #[cfg(any(target_os = "macos", windows))]
 pub mod clip;
+#[cfg(any(target_os = "macos", windows))]
+mod edge;
 pub mod keys;
 #[cfg(target_os = "macos")]
 mod mac_capture;
@@ -18,9 +20,21 @@ mod win_capture;
 #[cfg(windows)]
 mod win_input;
 #[cfg(target_os = "macos")]
-pub use {mac_capture::Capture, mac_input::MacInjector as SystemInjector};
+use mac_input::{place_pointer, pointer_now, screens};
 #[cfg(windows)]
-pub use {win_capture::Capture, win_input::WindowsInjector as SystemInjector};
+use win_input::{place_pointer, pointer_now, screens};
+#[cfg(target_os = "macos")]
+pub use {
+    edge::{come_back, EdgeWatch},
+    mac_capture::Capture,
+    mac_input::MacInjector as SystemInjector,
+};
+#[cfg(windows)]
+pub use {
+    edge::{come_back, EdgeWatch},
+    win_capture::Capture,
+    win_input::WindowsInjector as SystemInjector,
+};
 
 /// How often capture asks the system whether it should end. Asking takes time during which
 /// input waits, so it must not happen for every event.

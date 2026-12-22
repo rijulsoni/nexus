@@ -28,7 +28,8 @@ export type Control = {
   asked: { id: number; peer: string } | null;
   /** The computer that controls this one. */
   hosted: string | null;
-  outgoing: { peer: string; driving: boolean } | null;
+  /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
+  outgoing: { peer: string; granted: boolean; driving: boolean } | null;
   note: { peer: string; text: string } | null;
 };
 export type Clip = {
@@ -66,8 +67,8 @@ export const api = {
   links: () => call<Record<string, Link>>("links"),
   controlStatus: () => call<Control>("control_status"),
   /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
-  controlStart: (fingerprint: string, prompt: boolean) =>
-    call<Permission | null>("control_start", { fingerprint, prompt }),
+  controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>
+    call<Permission | null>("control_start", { fingerprint, onLeft, prompt }),
   controlLeave: () => call<void>("control_leave"),
   controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
     call<Permission | null>("control_answer", { id, allow, prompt }),
@@ -105,7 +106,12 @@ export const compact = (value: string) => value.replace(/[\s:]/g, "").toUpperCas
 export const isFingerprint = (value: string) => /^[0-9A-F]{64}$/.test(compact(value));
 
 /** Labels are local conveniences. Trust itself is keyed only by fingerprint, in Rust. */
-export type Label = { name: string; address: string };
+export type Label = {
+  name: string;
+  address: string;
+  /** Where the computer stands, seen from this one. Without it, on the right. */
+  onLeft?: boolean;
+};
 const LABELS = "nexus.labels";
 export function readLabels(): Record<string, Label> {
   try {

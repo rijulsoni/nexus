@@ -2336,6 +2336,7 @@ name = "nexus-desktop"
 version = "0.1.0"
 dependencies = [
  "gethostname",
+ "nexus-control",
  "nexus-core",
  "nexus-phone",
  "nexus-platform",

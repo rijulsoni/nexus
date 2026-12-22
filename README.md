@@ -4,7 +4,7 @@ NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboar
 
 ## Desktop app
 
-The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, keeps them connected and removes trust. On a connected computer, **Control** uses this keyboard and mouse there once someone presses **Allow** on it. Control + Option + Command + Esc comes back, or Control + Alt + Windows + Esc on a PC. **Share copied text** passes copied text between connected computers while it is on at both; it is off at every launch. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
+The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, keeps them connected and removes trust. On a connected computer, **Control** uses this keyboard and mouse there once someone presses **Allow** on it. The pointer comes back over the edge between the two and can go there again, until control ends. Control + Option + Command + Esc ends it, or Control + Alt + Windows + Esc on a PC. **Share copied text** passes copied text between connected computers while it is on at both; it is off at every launch. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
 
 ```sh
 cd apps/desktop

@@ -33,6 +33,9 @@ struct Outgoing {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
     peer: String,
+    /// The other computer agreed.
+    granted: bool,
+    /// The keyboard and mouse are there now, and not here.
     driving: bool,
     stop: oneshot::Sender<()>,
 }
@@ -50,6 +53,7 @@ struct Question {
 #[derive(Serialize)]
 struct Target {
     peer: String,
+    granted: bool,
     driving: bool,
 }
 #[derive(Serialize)]
@@ -74,6 +78,7 @@ impl Control {
             hosted: self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
             outgoing: self.outgoing.as_ref().map(|outgoing| Target {
                 peer: outgoing.peer.clone(),
+                granted: outgoing.granted,
                 driving: outgoing.driving,
             }),
             note: self.note.clone(),
@@ -115,13 +120,15 @@ pub fn control_status(app: State<'_, App>) -> View {
     app.control.lock().unwrap().view()
 }
 
-/// Ask a connected computer for control. Returns the missing permission instead of asking
+/// Ask a connected computer for control. It lies to the right of this one, or to the left with
+/// `on_left`, and the pointer goes over that edge. Returns the missing permission instead of asking
 /// when this one could not follow through.
 #[tauri::command]
 pub async fn control_start(
     handle: AppHandle,
     app: State<'_, App>,
     fingerprint: String,
+    on_left: bool,
     prompt: bool,
 ) -> Reply<Option<Permission>> {
     if !cfg!(any(target_os = "macos", windows)) {
@@ -133,7 +140,7 @@ pub async fn control_start(
     if let Some(permission) = missing(prompt)? {
         return Ok(Some(permission));
     }
-    start(handle, fingerprint, connection)?;
+    start(handle, fingerprint, on_left, connection)?;
     Ok(None)
 }
 
@@ -175,7 +182,7 @@ pub fn control_stop(app: State<'_, App>) {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn start(_: AppHandle, _: String, _: Connection) -> Reply<()> {
+fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
@@ -190,19 +197,26 @@ pub use live::welcome;
 #[cfg(any(target_os = "macos", windows))]
 mod live {
     use super::*;
-    use nexus_platform::{screen_locked, Capture, SystemInjector};
-    use nexus_transport::{control, trust};
-    use std::{
-        sync::{Arc, Mutex},
-        time::Duration,
+    use nexus_control::{Event, Side};
+    use nexus_platform::{come_back, screen_locked, Capture, EdgeWatch, SystemInjector};
+    use nexus_transport::{
+        control::{self, Turn},
+        trust,
     };
+    use std::time::Duration;
     use tauri::{async_runtime::spawn, Manager};
     use tokio::sync::mpsc;
 
     /// About a second of the fastest mice. More than this waiting means the other side hangs.
     const QUEUE: usize = 1024;
 
-    pub fn start(handle: AppHandle, peer: String, connection: Connection) -> Reply<()> {
+    pub fn start(
+        handle: AppHandle,
+        peer: String,
+        on_left: bool,
+        connection: Connection,
+    ) -> Reply<()> {
+        let side = if on_left { Side::Left } else { Side::Right };
         let app = handle.state::<App>();
         let (stop, stopped) = oneshot::channel::<()>();
         let id = {
@@ -218,6 +232,7 @@ mod live {
             state.outgoing = Some(Outgoing {
                 id: state.last,
                 peer: peer.clone(),
+                granted: false,
                 driving: false,
                 stop,
             });
@@ -227,7 +242,7 @@ mod live {
             let handle = handle.clone();
             async move {
                 let result = tokio::select! {
-                    result = drive(&handle, id, &connection) => Some(result),
+                    result = drive(&handle, id, side, &connection) => Some(result),
                     _ = stopped => None,
                 };
                 let app = handle.state::<App>();
@@ -242,38 +257,108 @@ mod live {
         Ok(())
     }
 
+    /// What moves the keyboard and mouse from one computer to the other.
+    enum News {
+        Turn(Turn),
+        /// The pointer here went over the edge.
+        Reached(f64),
+        Ended(String),
+    }
+
     /// Returns why it ended. Dropping it at any point gives the keyboard and mouse back.
-    async fn drive(handle: &AppHandle, id: u64, connection: &Connection) -> Reply<String> {
+    async fn drive(
+        handle: &AppHandle,
+        id: u64,
+        side: Side,
+        connection: &Connection,
+    ) -> Reply<String> {
         let (events, inbox) = mpsc::channel(QUEUE);
-        let capture = Mutex::new(None);
-        let why = Arc::new(Mutex::new(None));
-        let granted = || {
-            let report = why.clone();
-            // The capture owns `events`, so its end is also the end of `control::drive`.
-            let started = Capture::start(
+        let (tell, news) = mpsc::unbounded_channel();
+        let turned = tell.clone();
+        let link = control::drive(connection, side, inbox, move |turn| {
+            let _ = turned.send(News::Turn(turn));
+        });
+        tokio::pin!(link);
+        // Owns every sender of events, so its end is also the end of `link`.
+        let desk = follow(handle, id, side, events, tell, news);
+        tokio::select! {
+            result = &mut link => match result {
+                Ok(()) => Ok("control ended".into()),
+                Err(error) => Err(text(error)),
+            },
+            why = desk => {
+                // Waits until the other side has let go of everything.
+                let _ = link.await;
+                Ok(why)
+            }
+        }
+    }
+
+    /// Reads the keyboard and mouse while the pointer is there, and watches the edge while it
+    /// is here. Never both.
+    async fn follow(
+        handle: &AppHandle,
+        id: u64,
+        side: Side,
+        events: mpsc::Sender<Event>,
+        tell: mpsc::UnboundedSender<News>,
+        mut news: mpsc::UnboundedReceiver<News>,
+    ) -> String {
+        let capture = || {
+            let (events, ended) = (events.clone(), tell.clone());
+            Capture::start(
                 move |event| events.try_send(event).is_ok(),
-                move |ended| *report.lock().unwrap() = Some(ended.to_string()),
-            );
-            match started {
-                Ok(started) => {
-                    *capture.lock().unwrap() = Some(started);
-                    let app = handle.state::<App>();
-                    let mut state = app.control.lock().unwrap();
-                    if let Some(outgoing) = state.outgoing.as_mut().filter(|now| now.id == id) {
-                        outgoing.driving = true;
-                    }
-                }
-                Err(error) => *why.lock().unwrap() = Some(error),
+                move |why| {
+                    let _ = ended.send(News::Ended(why.to_string()));
+                },
+            )
+        };
+        let watch = || {
+            let tell = tell.clone();
+            EdgeWatch::start(side, move |height| {
+                let _ = tell.send(News::Reached(height));
+            })
+        };
+        let show_driving = |driving| {
+            let app = handle.state::<App>();
+            let mut state = app.control.lock().unwrap();
+            if let Some(outgoing) = state.outgoing.as_mut().filter(|now| now.id == id) {
+                outgoing.granted = true;
+                outgoing.driving = driving;
             }
         };
-        let result = control::drive(connection, inbox, granted).await;
-        drop(capture.lock().unwrap().take());
-        let ended = why.lock().unwrap().take();
-        match (ended, result) {
-            (Some(ended), _) => Ok(ended),
-            (None, Err(error)) => Err(text(error)),
-            (None, Ok(())) => Ok("control ended".into()),
+        let mut captured = None;
+        let mut watching = None;
+        while let Some(next) = news.recv().await {
+            match next {
+                News::Turn(Turn::Granted) => match capture() {
+                    Ok(started) => captured = Some(started),
+                    Err(error) => return error,
+                },
+                News::Turn(Turn::Back { height }) => {
+                    // Before the pointer is placed, because capture holds it in place.
+                    drop(captured.take());
+                    come_back(side, height);
+                    watching = Some(watch());
+                }
+                News::Reached(height) => {
+                    drop(watching.take());
+                    // Fails while a password is typed here, for example. Then the pointer stays.
+                    match capture() {
+                        Ok(started) => {
+                            captured = Some(started);
+                            if events.send(Event::Enter { height }).await.is_err() {
+                                return "control ended".into();
+                            }
+                        }
+                        Err(_) => watching = Some(watch()),
+                    }
+                }
+                News::Ended(why) => return why,
+            }
+            show_driving(captured.is_some());
         }
+        "control ended".into()
     }
 
     /// Let the computer at the other end ask for control for as long as it stays connected.

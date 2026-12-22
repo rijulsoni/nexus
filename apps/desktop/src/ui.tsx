@@ -9,6 +9,7 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.2 16.2 21 21",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  swap: "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4",
   close: "M6 6l12 12M18 6 6 18",
 };
 export type IconName = keyof typeof ICONS;

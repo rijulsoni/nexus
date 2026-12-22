@@ -208,11 +208,12 @@ export function Devices(props: Props) {
 
 /** Both computers and the link between them. */
 function Stage(props: Props & { focus?: string; code?: string; onOpen: () => void }) {
-  const { status, identity, focus, control, refreshLinks } = props;
+  const { status, identity, labels, focus, control, refreshLinks } = props;
   const [error, setError] = useState<string>();
   const [permission, setPermission] = useState<{ peer: string; missing: Permission }>();
   const label = (focus && props.labels[focus]) || NO_LABEL;
   const link = focus ? props.links[focus] : undefined;
+  const onLeft = Boolean(label.onLeft);
   const active = link !== undefined && link.kind !== "ended";
   const live = link?.kind === "connected";
   // Only the computer that opened a session can close it.
@@ -233,11 +234,11 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const target = permission?.peer ?? focus ?? "";
   const ask = useCallback(
     async (prompt: boolean) => {
-      const missing = await api.controlStart(target, prompt);
+      const missing = await api.controlStart(target, Boolean(labels[target]?.onLeft), prompt);
       await refreshLinks();
       return missing;
     },
-    [target, refreshLinks],
+    [target, labels, refreshLinks],
   );
   async function takeControl() {
     setError(undefined);
@@ -284,11 +285,19 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     );
   } else if (outgoing?.driving) {
     title = `You are using ${other}`;
-    detail = `Press ${
+    detail = `Push the pointer past its ${onLeft ? "right" : "left"} edge to come back, or press ${
       status.platform.startsWith("windows")
         ? "Control + Alt + Windows + Esc"
         : "Control + Option + Command + Esc"
-    } to come back to this computer.`;
+    } to end.`;
+  } else if (outgoing?.granted) {
+    title = `${sentence(other).slice(0, -1)} is ready`;
+    detail = `Hold the pointer at the ${onLeft ? "left" : "right"} edge of this screen to go there.`;
+    action = (
+      <button className="quiet" onClick={() => void api.controlLeave().then(refreshLinks)}>
+        End
+      </button>
+    );
   } else if (outgoing) {
     title = `Asking ${other}`;
     detail = "Press Allow there. The question stays open for a minute.";
@@ -336,7 +345,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   return (
     <>
     <section className={live ? "stage live" : "stage"} aria-label="Connection">
-      <div className="duo">
+      <div className={onLeft ? "duo swapped" : "duo"}>
         <figure>
           <Laptop fingerprint={props.code} />
           <figcaption>
@@ -344,7 +353,19 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
             <small>{status.ip ?? "No network"}</small>
           </figcaption>
         </figure>
-        <span className={moving ? "flow moving" : "flow"} />
+        <div className="between">
+          <span className={moving ? "flow moving" : "flow"} />
+          {focus && !control?.outgoing && (
+            <button
+              className="round"
+              title="Swap sides, to match your desk"
+              aria-label={`Move ${other} to the ${onLeft ? "right" : "left"}`}
+              onClick={() => props.onLabel(focus, { ...label, onLeft: !onLeft })}
+            >
+              <Icon name="swap" />
+            </button>
+          )}
+        </div>
         <figure>
           {focus ? (
             <Laptop fingerprint={focus} dim={!live} />

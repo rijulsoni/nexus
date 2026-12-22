@@ -152,6 +152,13 @@ figcaption strong { font-size: 15px; }
   background: repeating-linear-gradient(90deg, #5ff0be 0 8px, transparent 8px 14px) 0 0 / 14px 100%;
   animation: flow 0.7s linear infinite;
 }
+.duo.swapped { flex-direction: row-reverse; }
+.between { flex: 1; display: grid; justify-items: center; max-width: 232px; margin-bottom: 44px; }
+.between > * { grid-area: 1 / 1; align-self: center; }
+.between .flow { width: calc(100% - 12px); margin: 0; }
+.swapped .flow.moving { animation-direction: reverse; }
+.stage .between button.round { width: 34px; min-height: 34px; padding: 0; border-radius: 50%; background: #2b3a44; color: #cfe0e8; }
+.stage .between button.round:hover { background: #3d505c; }
 .live .flow { box-shadow: 0 0 18px #5ff0be66; }
 @keyframes flow { to { background-position-x: 14px; } }
 .stage-foot {

@@ -14,9 +14,10 @@ The desktop WebView loads bundled content under a strict CSP and may call only t
 
 ### Keyboard and mouse sharing
 
-The engine exists but no app starts it. When it is connected to one, these rules already hold and are tested.
+These rules hold in the engine and the desktop app. They are tested over loopback, not yet between two computers.
 
 - Nothing is carried out before the user of the controlled computer agrees. An unanswered request expires after 60 seconds, and one computer controls it at a time.
+- One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time.
 - Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
 - While the keyboard and mouse are used on another computer, Control, Option, Command and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.

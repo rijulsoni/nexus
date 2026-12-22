@@ -1,6 +1,7 @@
 //! Carries out shared keyboard and mouse input on macOS.
+use crate::edge::{touching, way_in, Screen};
 use crate::keys::{extra, mac_code, modifier};
-use nexus_control::{Button, Injector, Press};
+use nexus_control::{Button, Injector, Press, Side};
 use std::{
     collections::BTreeSet,
     ffi::c_void,
@@ -43,6 +44,9 @@ extern "C" {
     fn CGEventPost(tap: u32, event: Event);
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> Rect;
+    fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
+    fn CGWarpMouseCursorPosition(at: Point) -> i32;
+    fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -147,9 +151,7 @@ impl MacInjector {
                 return Ok(at);
             }
         }
-        // SAFETY: a null source is allowed, and the result is checked and released.
-        let now = Made::new(unsafe { CGEventCreate(std::ptr::null()) })?;
-        Ok(unsafe { CGEventGetLocation(now.0) })
+        location()
     }
 
     fn mouse(&self, kind: u32, at: Point, number: u32) -> Result<Made, String> {
@@ -167,7 +169,16 @@ impl MacInjector {
             x: from.x + x,
             y: from.y + y,
         };
-        let at = nearest(wanted, &displays());
+        let event = self.make_place(nearest(wanted, &displays()))?;
+        // SAFETY: the event is valid. Games and 3D programs read these instead of the place.
+        unsafe {
+            CGEventSetIntegerValueField(event.0, DELTA_X, x.round() as i64);
+            CGEventSetIntegerValueField(event.0, DELTA_Y, y.round() as i64);
+        }
+        Ok(event)
+    }
+
+    fn make_place(&mut self, at: Point) -> Result<Made, String> {
         // Programs only follow a drag when it is announced as one.
         let (kind, number) = match self.buttons.first() {
             None => (5, 0),
@@ -176,11 +187,6 @@ impl MacInjector {
             Some(Button::Middle) => (27, 2),
         };
         let event = self.mouse(kind, at, number)?;
-        // SAFETY: the event is valid. Games and 3D programs read these instead of the place.
-        unsafe {
-            CGEventSetIntegerValueField(event.0, DELTA_X, x.round() as i64);
-            CGEventSetIntegerValueField(event.0, DELTA_Y, y.round() as i64);
-        }
         self.sent = Some((at, Instant::now()));
         Ok(event)
     }
@@ -285,6 +291,48 @@ impl Injector for MacInjector {
         }
         Ok(())
     }
+    fn edge(&mut self, side: Side) -> Option<f64> {
+        let at = self.pointer().ok()?;
+        touching(side, (at.x, at.y), &screens())
+    }
+    fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
+        let (x, y) = way_in(side, height, &screens()).ok_or("no display is on")?;
+        let event = self.make_place(Point { x, y })?;
+        self.send(&event);
+        Ok(())
+    }
+}
+
+fn location() -> Result<Point, String> {
+    // SAFETY: a null source is allowed, and the result is checked and released.
+    let now = Made::new(unsafe { CGEventCreate(std::ptr::null()) })?;
+    Ok(unsafe { CGEventGetLocation(now.0) })
+}
+
+/// Where the pointer is, and whether a mouse button is down.
+pub(crate) fn pointer_now() -> (Option<(f64, f64)>, bool) {
+    // SAFETY: plain values. 0 is the state of this login session.
+    let down = (0..3).any(|button| unsafe { CGEventSourceButtonState(0, button) });
+    (location().ok().map(|at| (at.x, at.y)), down)
+}
+
+pub(crate) fn place_pointer(x: f64, y: f64) {
+    // SAFETY: plain values. macOS ignores the mouse for a moment after the first call, unless
+    // the second one follows.
+    unsafe {
+        CGWarpMouseCursorPosition(Point { x, y });
+        CGAssociateMouseAndMouseCursorPosition(1);
+    }
+}
+
+pub(crate) fn screens() -> Vec<Screen> {
+    let screen = |area: Rect| Screen {
+        left: area.origin.x,
+        top: area.origin.y,
+        right: area.origin.x + area.width,
+        bottom: area.origin.y + area.height,
+    };
+    displays().into_iter().map(screen).collect()
 }
 
 fn displays() -> Vec<Rect> {
@@ -413,6 +461,21 @@ mod tests {
         mac.button(Button::Left, true).unwrap();
         mac.wheel(1., 1.).unwrap();
         assert_eq!(SENT.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn the_pointer_comes_in_on_a_real_display() {
+        let mut mac = MacInjector::for_tests();
+        for side in [Side::Left, Side::Right] {
+            // Without a display, as on a build server, there is no way in.
+            let Some((x, y)) = way_in(side, 0.5, &screens()) else {
+                return;
+            };
+            let event = mac.make_place(Point { x, y }).unwrap();
+            assert_eq!(kind(&event), 5);
+            assert_eq!(mac.pointer().unwrap(), Point { x, y });
+            assert_eq!(mac.edge(side), None);
+        }
     }
 
     #[test]

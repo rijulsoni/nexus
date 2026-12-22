@@ -30,6 +30,36 @@ impl Button {
     }
 }
 
+/// An edge of a computer's displays, behind which another computer is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+impl Side {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+    pub fn number(self) -> u32 {
+        self as u32 + 1
+    }
+    pub fn from_number(number: u32) -> Option<Self> {
+        [Self::Left, Self::Right]
+            .into_iter()
+            .find(|side| side.number() == number)
+    }
+    /// How far a movement goes towards this side. Negative when it goes away from it.
+    fn towards(self, x: f64) -> f64 {
+        match self {
+            Self::Left => -x,
+            Self::Right => x,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Down,
@@ -41,10 +71,26 @@ pub enum Press {
 /// What happened on the computer whose keyboard and mouse are used.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    Move { x: f64, y: f64 },
-    Key { usage: u32, down: bool },
-    Button { button: Button, down: bool },
-    Wheel { x: f64, y: f64 },
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Key {
+        usage: u32,
+        down: bool,
+    },
+    Button {
+        button: Button,
+        down: bool,
+    },
+    Wheel {
+        x: f64,
+        y: f64,
+    },
+    /// The pointer went over the edge to the other computer, at this height from 0 to 1.
+    Enter {
+        height: f64,
+    },
 }
 
 /// Acts on the computer being controlled. Tests use a recorder.
@@ -53,6 +99,10 @@ pub trait Injector: Send {
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String>;
     fn button(&mut self, button: Button, down: bool) -> Result<(), String>;
     fn wheel(&mut self, x: f64, y: f64) -> Result<(), String>;
+    /// How high the pointer is, from 0 to 1, if it touches the outer edge on that side.
+    fn edge(&mut self, side: Side) -> Option<f64>;
+    /// Put the pointer just inside the edge on that side.
+    fn enter(&mut self, side: Side, height: f64) -> Result<(), String>;
 }
 
 /// The controlling side. Numbers every input and remembers how far the pointer went.
@@ -118,8 +168,13 @@ impl Sender {
                 What::Button(wire::Button { number, down })
             }
             Event::Wheel { x, y } => What::Wheel(wire::Wheel { x, y }),
+            Event::Enter { height } => What::Enter(wire::Enter { height }),
         };
         Some(self.number(what))
+    }
+    /// The pointer left the other computer. What is still held here was let go of there.
+    pub fn left(&mut self) {
+        self.held = Held::default();
     }
     /// Shows that this side is alive, and repeats the position in case a motion was lost.
     pub fn beat(&mut self) -> Action {
@@ -144,6 +199,21 @@ pub struct Lease<I: Injector> {
     held: Held,
     injector: I,
     over: bool,
+    way_back: Option<WayBack>,
+}
+
+/// How far the pointer must be pushed against the edge before it leaves, so that reaching
+/// for something at the edge does not end up on the other computer.
+const PUSH: f64 = 30.;
+
+struct WayBack {
+    side: Side,
+    /// How far it was pushed so far. Absent while the pointer is not at the edge.
+    pushed: Option<f64>,
+    /// The pointer is on the controlling computer. Nothing is carried out here meanwhile.
+    away: bool,
+    /// Where it left, until the controlling computer is told.
+    news: Option<f64>,
 }
 
 impl<I: Injector> Lease<I> {
@@ -155,7 +225,25 @@ impl<I: Injector> Lease<I> {
             held: Held::default(),
             injector,
             over: false,
+            way_back: None,
         }
+    }
+    /// Let the pointer leave over that edge, back to the controlling computer.
+    pub fn with_way_back(mut self, side: Option<Side>) -> Self {
+        self.way_back = side.map(|side| WayBack {
+            side,
+            pushed: None,
+            away: false,
+            news: None,
+        });
+        self
+    }
+    /// The height at which the pointer has just left, once.
+    pub fn take_leaving(&mut self) -> Option<f64> {
+        self.way_back.as_mut()?.news.take()
+    }
+    fn away(&self) -> bool {
+        self.way_back.as_ref().is_some_and(|way| way.away)
     }
 
     /// Any error is final: the lease has ended and nothing is held any more.
@@ -180,6 +268,9 @@ impl<I: Injector> Lease<I> {
         self.go(at)?;
         match what {
             What::Beat(_) => Ok(()),
+            What::Enter(enter) => self.enter(enter),
+            // Sent before the other side knew that the pointer had left.
+            _ if self.away() => Ok(()),
             What::Key(key) => self.key(key),
             What::Button(button) => self.button(button),
             What::Wheel(wheel) => {
@@ -214,10 +305,47 @@ impl<I: Injector> Lease<I> {
         }
         let (x, y) = (at.x - self.at.x, at.y - self.at.y);
         self.at = at;
-        if (x, y) == (0., 0.) {
+        if (x, y) == (0., 0.) || self.away() {
             return Ok(());
         }
-        self.injector.motion(x, y)
+        self.injector.motion(x, y)?;
+        self.push(x);
+        Ok(())
+    }
+
+    /// Notice a pointer that is pushed over the edge leading back.
+    fn push(&mut self, x: f64) {
+        let Some(way) = &mut self.way_back else {
+            return;
+        };
+        let force = way.side.towards(x);
+        // A drag or a held key stays on the computer where it began.
+        let busy = !self.held.keys.is_empty() || !self.held.buttons.is_empty();
+        if busy || force < 0. {
+            way.pushed = None;
+            return;
+        }
+        let Some(height) = self.injector.edge(way.side) else {
+            way.pushed = None;
+            return;
+        };
+        // The movement that arrives at the edge does not count yet.
+        let pushed = way.pushed.map_or(0., |pushed| pushed + force);
+        way.pushed = Some(pushed);
+        if pushed >= PUSH {
+            way.pushed = None;
+            way.away = true;
+            way.news = Some(height);
+        }
+    }
+
+    fn enter(&mut self, wire::Enter { height }: wire::Enter) -> Result<(), String> {
+        let (true, Some(way)) = ((0. ..=1.).contains(&height), &mut self.way_back) else {
+            return Err("impossible way in".into());
+        };
+        way.away = false;
+        way.pushed = None;
+        self.injector.enter(way.side, height)
     }
 
     fn key(&mut self, wire::Key { usage, down }: wire::Key) -> Result<(), String> {
@@ -287,6 +415,7 @@ mod tests {
     struct Recorder {
         log: Arc<Mutex<Vec<String>>>,
         broken: bool,
+        at_edge: Arc<Mutex<Option<f64>>>,
     }
     impl Recorder {
         fn add(&self, entry: String) -> Result<(), String> {
@@ -313,6 +442,13 @@ mod tests {
         }
         fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
             self.add(format!("wheel {x} {y}"))
+        }
+        fn edge(&mut self, side: Side) -> Option<f64> {
+            assert_eq!(side, Side::Left);
+            *self.at_edge.lock().unwrap()
+        }
+        fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
+            self.add(format!("enter {side:?} {height}"))
         }
     }
     fn pair() -> (Sender, Lease<Recorder>, Recorder) {
@@ -396,6 +532,79 @@ mod tests {
             sender.moved(1., 1.);
             lease.motion(sender.motion()).unwrap();
             assert!(recorder.take().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_pointer_leaves_when_pushed_and_nothing_acts_until_it_returns() {
+        let (mut sender, lease, recorder) = pair();
+        let mut lease = lease.with_way_back(Some(Side::Left));
+        let mut go = |lease: &mut Lease<Recorder>, x: f64| {
+            sender.moved(x, 0.);
+            lease.motion(sender.motion()).unwrap();
+            lease.take_leaving()
+        };
+        // Anywhere else on the screen, no movement leaves.
+        assert_eq!(go(&mut lease, -500.), None);
+        *recorder.at_edge.lock().unwrap() = Some(0.25);
+        // Arriving is not pushing, and turning round starts again.
+        assert_eq!(go(&mut lease, -500.), None);
+        assert_eq!(go(&mut lease, -20.), None);
+        assert_eq!(go(&mut lease, 1.), None);
+        assert_eq!(go(&mut lease, -20.), None);
+        assert_eq!(go(&mut lease, -20.), None);
+        assert_eq!(go(&mut lease, -20.), Some(0.25));
+        recorder.take();
+        assert_eq!(go(&mut lease, -50.), None);
+        for event in [key(4, true), CLICK] {
+            lease.apply(sender.action(event).unwrap()).unwrap();
+        }
+        lease.apply(sender.beat()).unwrap();
+        assert!(recorder.take().is_empty());
+
+        // Back in, with the releases of keys that were pressed in between.
+        lease
+            .apply(sender.action(Event::Enter { height: 0.5 }).unwrap())
+            .unwrap();
+        lease.apply(sender.action(key(4, false)).unwrap()).unwrap();
+        lease.apply(sender.action(key(5, true)).unwrap()).unwrap();
+        sender.moved(3., 0.);
+        lease.motion(sender.motion()).unwrap();
+        assert_eq!(
+            recorder.take(),
+            ["enter Left 0.5", "key 5 Down", "move 3 0"]
+        );
+        let bad = sender.action(Event::Enter { height: 1.5 }).unwrap();
+        assert!(lease.apply(bad).is_err());
+        assert_eq!(recorder.take(), ["key 5 Up"]);
+    }
+
+    #[test]
+    fn a_drag_or_held_key_keeps_the_pointer_from_leaving() {
+        for (press, release) in [
+            (key(0xE1, true), key(0xE1, false)),
+            (
+                CLICK,
+                Event::Button {
+                    button: Button::Left,
+                    down: false,
+                },
+            ),
+        ] {
+            let (mut sender, lease, recorder) = pair();
+            let mut lease = lease.with_way_back(Some(Side::Left));
+            *recorder.at_edge.lock().unwrap() = Some(0.);
+            lease.apply(sender.action(press).unwrap()).unwrap();
+            for left in [None, Some(0.)] {
+                for _ in 0..3 {
+                    sender.moved(-20., 0.);
+                    lease.motion(sender.motion()).unwrap();
+                }
+                assert_eq!(lease.take_leaving(), left);
+                lease
+                    .apply(sender.action(release).unwrap_or_else(|| sender.beat()))
+                    .unwrap();
+            }
         }
     }
 

@@ -83,6 +83,7 @@ export function App() {
   async function paired(fingerprint: string, name: string, address: string) {
     const known = labels[fingerprint];
     saveLabel(fingerprint, {
+      ...known,
       name: name || known?.name || "",
       address: address || known?.address || "",
     });

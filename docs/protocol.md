@@ -22,11 +22,12 @@ Each WebSocket binary frame is one Noise message. The phone sends the first hand
 
 ## Keyboard and mouse sharing
 
-`nexus-control/1` runs over a session, in either direction, whichever side opened it. The controlling computer opens one bidirectional stream on an authenticated connection and sends `Request`. The other computer asks its user, then answers with a lease number, or with zero and a reason. Frames are length-prefixed protobuf of at most 1 KiB. The Rust types in `crates/nexus-control/src/wire.rs` are authoritative.
+`nexus-control/2` runs over a session, in either direction, whichever side opened it. The controlling computer opens one bidirectional stream on an authenticated connection and sends `Request`. The other computer asks its user, then answers with a lease number, or with zero and a reason. Frames are length-prefixed protobuf of at most 1 KiB. The Rust types in `crates/nexus-control/src/wire.rs` are authoritative.
 
 - Keys, buttons and scrolling travel on the stream. Each carries the lease and a sequence number that counts up by one. A gap or a foreign lease ends control.
 - Pointer movement travels in datagrams that hold the total movement since the lease began, so a lost one is made up for by the next. Every stream message repeats that total, so a click lands where the pointer was.
 - Keys are USB HID usages, which name the physical key. A repeated key-down means the key is still held.
+- `Request` names the edge of the controlled computer that leads back. When the pointer is pushed over it, the controlled computer sends the lease again with the height, from 0 to 1, and carries out nothing until `Enter`, which says at what height the pointer comes in again. The lease and the beats go on meanwhile. The pointer does not leave while a key or button is held.
 - A beat goes out every 250 ms. After 1.5 seconds without a message the controlled computer ends the lease.
 
 ## Long-lived sessions

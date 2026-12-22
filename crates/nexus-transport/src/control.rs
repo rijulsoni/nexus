@@ -2,7 +2,7 @@
 use super::{Error, Result};
 use nexus_control::{
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
-    Event, Injector, Lease, Sender,
+    Event, Injector, Lease, Sender, Side,
 };
 use prost::Message;
 pub use quinn::Connection;
@@ -20,7 +20,8 @@ use tokio::{
     time::{interval, timeout, MissedTickBehavior},
 };
 
-const VERSION: u32 = 1;
+/// 2 added the way back over an edge.
+const VERSION: u32 = 2;
 const BEAT: Duration = Duration::from_millis(250);
 /// How long keys can stay pressed after the controlling computer vanishes.
 const SILENCE: Duration = Duration::from_millis(1500);
@@ -54,34 +55,50 @@ struct Slot {
     taken: AtomicBool,
     leases: AtomicU64,
 }
-struct Turn(Owner);
+struct Claim(Owner);
 impl Owner {
-    fn claim(&self) -> Option<Turn> {
+    fn claim(&self) -> Option<Claim> {
         let free = !self.0.taken.swap(true, Ordering::SeqCst);
-        free.then(|| Turn(self.clone()))
+        free.then(|| Claim(self.clone()))
     }
     fn next_lease(&self) -> u64 {
         self.0.leases.fetch_add(1, Ordering::SeqCst) + 1
     }
 }
-impl Drop for Turn {
+impl Drop for Claim {
     fn drop(&mut self) {
         self.0 .0.taken.store(false, Ordering::SeqCst);
     }
 }
 
-/// Control the computer at the other end until `events` closes. `granted` runs once its user
-/// has agreed. Returns an error with the reason when the other side refuses or stops it.
+/// Where the pointer is now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// The other user agreed, so the pointer is there.
+    Granted,
+    /// It came back over the edge at this height, from 0 to 1. Control goes on: after an
+    /// `Event::Enter`, the pointer is on the other computer again.
+    Back { height: f64 },
+}
+
+/// Control the computer at the other end until `events` closes. It lies on that `side` of this
+/// one. `turn` runs once its user has agreed, and whenever the pointer comes back. Returns an
+/// error with the reason when the other side refuses or stops it.
 pub async fn drive(
     connection: &Connection,
+    side: Side,
     mut events: mpsc::Receiver<Event>,
-    granted: impl FnOnce(),
+    mut turn: impl FnMut(Turn),
 ) -> Result<()> {
     // A version without control allows no second stream, and would leave this waiting.
     let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi())
         .await
         .map_err(|_| Error::other("the other computer needs a newer version of NEXUS"))??;
-    write(&mut tx, &Request { version: VERSION }).await?;
+    let request = Request {
+        version: VERSION,
+        back: side.opposite().number(),
+    };
+    write(&mut tx, &request).await?;
     // A little longer than the other side waits, so that its answer arrives.
     let answer: Answer = timeout(DECISION + SILENCE, read(&mut rx))
         .await
@@ -91,15 +108,23 @@ pub async fn drive(
     }
     // Whatever happened while waiting was not meant for the other computer.
     while events.try_recv().is_ok() {}
-    granted();
+    turn(Turn::Granted);
     let mut sender = Sender::new(answer.lease);
     let mut beat = interval(BEAT);
     beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let over = read::<Answer>(&mut rx);
+    let (left, mut leaving) = mpsc::unbounded_channel();
+    let over = follow(&mut rx, left);
     tokio::pin!(over);
+    // The pointer is on this computer, so what happens here is not for the other one.
+    let mut resting = false;
     loop {
         tokio::select! {
-            answer = &mut over => return Err(Error::other(answer?.reason).into()),
+            reason = &mut over => return Err(Error::other(reason?).into()),
+            Some(height) = leaving.recv() => {
+                resting = true;
+                sender.left();
+                turn(Turn::Back { height });
+            }
             _ = beat.tick() => write(&mut tx, &sender.beat()).await?,
             event = events.recv() => {
                 let Some(mut event) = event else {
@@ -108,6 +133,13 @@ pub async fn drive(
                     let _ = timeout(SILENCE, over).await;
                     return Ok(());
                 };
+                if resting {
+                    // Until then, only what was captured before this side knew.
+                    if !matches!(event, Event::Enter { .. }) {
+                        continue;
+                    }
+                    resting = false;
+                }
                 // Join movements that piled up, so that the pointer never lags behind.
                 let mut moved = false;
                 let rest = loop {
@@ -137,6 +169,17 @@ pub async fn drive(
     }
 }
 
+/// Hands on where the pointer leaves the other computer. Returns the reason once control is over.
+async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result<String> {
+    loop {
+        let answer: Answer = read(rx).await?;
+        if answer.lease == 0 {
+            return Ok(answer.reason);
+        }
+        let _ = left.send(answer.height.clamp(0., 1.));
+    }
+}
+
 /// Wait for the other computer to ask for control, let the user decide with `approve`, and
 /// carry its input out until it stops, goes silent, or `stop` completes. `allowed` is checked
 /// all the time, and covers trust and the screen lock.
@@ -153,6 +196,7 @@ pub async fn host<I: Injector>(
     let refuse = |reason: &str| Answer {
         lease: 0,
         reason: reason.to_owned(),
+        height: 0.,
     };
     let ready = async {
         if request.version != VERSION {
@@ -183,20 +227,44 @@ pub async fn host<I: Injector>(
         }
     };
     let id = owner.next_lease();
-    let lease = Mutex::new(Lease::new(id, injector));
+    let way_back = Side::from_number(request.back);
+    let lease = Mutex::new(Lease::new(id, injector).with_way_back(way_back));
     let lock =
         || -> MutexGuard<'_, Lease<I>> { lease.lock().unwrap_or_else(|error| error.into_inner()) };
     let granted = Answer {
         lease: id,
         reason: String::new(),
+        height: 0.,
     };
     write(&mut tx, &granted).await?;
 
+    let (left, mut leaving) = mpsc::unbounded_channel();
+    let check_edge = |lease: &mut Lease<I>| {
+        if let Some(height) = lease.take_leaving() {
+            let _ = left.send(height);
+        }
+    };
+    let tell = async {
+        while let Some(height) = leaving.recv().await {
+            let answer = Answer {
+                height,
+                ..granted.clone()
+            };
+            if write(&mut tx, &answer).await.is_err() {
+                break;
+            }
+        }
+        Ok(())
+    };
     let actions = async {
         loop {
             match timeout(SILENCE, read::<Action>(&mut rx)).await {
                 Err(_) => return Err("the controlling computer stopped answering".to_owned()),
-                Ok(Ok(action)) => lock().apply(action)?,
+                Ok(Ok(action)) => {
+                    let mut lease = lock();
+                    lease.apply(action)?;
+                    check_edge(&mut lease);
+                }
                 // It finished, or left without a word. Either way control is over.
                 Ok(Err(_)) => return Ok(()),
             }
@@ -205,7 +273,9 @@ pub async fn host<I: Injector>(
     let motions = async {
         while let Ok(datagram) = connection.read_datagram().await {
             if let Ok(motion) = Motion::decode(datagram) {
-                lock().motion(motion)?;
+                let mut lease = lock();
+                lease.motion(motion)?;
+                check_edge(&mut lease);
             }
         }
         Ok(())
@@ -223,6 +293,7 @@ pub async fn host<I: Injector>(
         result = actions => result,
         result = motions => result,
         result = watch => result,
+        result = tell => result,
         _ = stop => Err("control was stopped on the other computer".to_owned()),
     };
     // Before telling the other side, so that it never sees keys still held.
@@ -243,7 +314,7 @@ mod tests {
     use tokio::{sync::oneshot, task::JoinHandle, time::sleep};
 
     #[derive(Clone, Default)]
-    struct Recorder(Arc<Mutex<Vec<String>>>);
+    struct Recorder(Arc<Mutex<Vec<String>>>, Arc<AtomicBool>);
     impl Recorder {
         fn add(&self, entry: String) -> std::result::Result<(), String> {
             self.0.lock().unwrap().push(entry);
@@ -274,6 +345,13 @@ mod tests {
         }
         fn wheel(&mut self, x: f64, y: f64) -> std::result::Result<(), String> {
             self.add(format!("wheel {x} {y}"))
+        }
+        fn edge(&mut self, side: Side) -> Option<f64> {
+            assert_eq!(side, Side::Left);
+            self.1.load(Ordering::SeqCst).then_some(0.75)
+        }
+        fn enter(&mut self, side: Side, height: f64) -> std::result::Result<(), String> {
+            self.add(format!("enter {side:?} {height}"))
         }
     }
 
@@ -330,21 +408,26 @@ mod tests {
     struct Guest {
         events: mpsc::Sender<Event>,
         granted: oneshot::Receiver<()>,
+        back: mpsc::UnboundedReceiver<f64>,
         task: JoinHandle<Result<()>>,
     }
     fn control(near: &Connection) -> Guest {
         let (events, inbox) = mpsc::channel(1000);
         let (tell, granted) = oneshot::channel();
+        let (came, back) = mpsc::unbounded_channel();
+        let mut tell = Some(tell);
         let near = near.clone();
         let task = tokio::spawn(async move {
-            drive(&near, inbox, || {
-                let _ = tell.send(());
+            drive(&near, Side::Right, inbox, |turn| match turn {
+                Turn::Granted => tell.take().unwrap().send(()).unwrap(),
+                Turn::Back { height } => came.send(height).unwrap(),
             })
             .await
         });
         Guest {
             events,
             granted,
+            back,
             task,
         }
     }
@@ -390,6 +473,44 @@ mod tests {
         timeout(Duration::from_secs(5), guest.task).await???;
         assert_eq!(host.seen.log()[log.len()..], ["key 5 Up", "Left false"]);
         timeout(Duration::from_secs(5), host.task).await???;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_pointer_goes_back_and_forth_on_one_approval() -> Result<()> {
+        let pair = pair().await?;
+        let mut host = serve(&pair.far, &Owner::default());
+        host.answer.take().unwrap().send(true).unwrap();
+        let mut guest = control(&pair.near);
+        (&mut guest.granted).await?;
+        for round in 0..3 {
+            host.seen.1.store(true, Ordering::SeqCst);
+            let height = loop {
+                guest.events.send(Event::Move { x: -20., y: 0. }).await?;
+                tokio::select! {
+                    height = guest.back.recv() => break height,
+                    _ = sleep(Duration::from_millis(5)) => {}
+                }
+            };
+            assert_eq!(height, Some(0.75));
+            host.seen.1.store(false, Ordering::SeqCst);
+            let before = host.seen.log().len();
+            // Typed here, not there. Longer than a silent computer would keep control.
+            guest.events.send(key(4, true)).await?;
+            guest.events.send(key(4, false)).await?;
+            if round == 0 {
+                sleep(SILENCE + Duration::from_millis(300)).await;
+            }
+            guest.events.send(Event::Enter { height: 0.5 }).await?;
+            guest.events.send(key(5, true)).await?;
+            guest.events.send(key(5, false)).await?;
+            host.seen.until("key 5 Up").await;
+            let expected = ["enter Left 0.5", "key 5 Down", "key 5 Up"];
+            assert_eq!(host.seen.log()[before..], expected);
+        }
+        host.stop.take().unwrap().send(()).unwrap();
+        assert!(reason(guest.task).await?.contains("stopped"));
+        reason(host.task).await?;
         Ok(())
     }
 
@@ -484,7 +605,11 @@ mod tests {
         host.answer.take().unwrap().send(true).unwrap();
         // Connected and well behaved, except that it never sends a beat.
         let (mut tx, mut rx) = pair.near.open_bi().await?;
-        write(&mut tx, &Request { version: VERSION }).await?;
+        let request = Request {
+            version: VERSION,
+            back: 0,
+        };
+        write(&mut tx, &request).await?;
         let lease = read::<Answer>(&mut rx).await?.lease;
         let press = Sender::new(lease).action(key(4, true)).unwrap();
         write(&mut tx, &press).await?;

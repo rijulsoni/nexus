@@ -89,10 +89,15 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "control_start": {
       if (!allowed || Date.now() < allowed) return { limited: false, split: true };
       const peer = args.fingerprint;
-      control = { ...control, note: null, outgoing: { peer, driving: false } };
+      control = { ...control, note: null, outgoing: { peer, granted: false, driving: false } };
       setTimeout(() => {
         if (!control.outgoing) return;
-        control = { ...control, outgoing: { peer, driving: true } };
+        control = { ...control, outgoing: { peer, granted: true, driving: true } };
+        if (new URLSearchParams(location.search).has("edge")) {
+          // Comes back over the edge and stays ready.
+          setTimeout(() => (control = { ...control, outgoing: { peer, granted: true, driving: false } }), 3000);
+          return;
+        }
         setTimeout(() => (control = { ...control, outgoing: null, note: { peer, text: "control returned to this computer" } }), 3000);
       }, 2500);
       return null;

@@ -557,7 +557,10 @@ mod tests {
             let forever = std::future::pending::<()>();
             let deny = || Err::<Nobody, _>("asked and answered".to_owned());
             let served = serve_control(to, &owner, async { true }, || true, forever, deny);
-            let (asked, served) = tokio::join!(drive(from, inbox, || {}), served);
+            let (asked, served) = tokio::join!(
+                drive(from, nexus_control::Side::Right, inbox, |_| {}),
+                served
+            );
             assert!(served.is_err());
             assert!(asked
                 .unwrap_err()
@@ -581,6 +584,12 @@ mod tests {
             Ok(())
         }
         fn wheel(&mut self, _: f64, _: f64) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn edge(&mut self, _: nexus_control::Side) -> Option<f64> {
+            None
+        }
+        fn enter(&mut self, _: nexus_control::Side, _: f64) -> std::result::Result<(), String> {
             Ok(())
         }
     }

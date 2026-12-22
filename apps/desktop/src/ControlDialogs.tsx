@@ -104,8 +104,8 @@ export function ControlQuestion(props: { id: number; name: string; onAnswered: (
   return (
     <Modal title={`Let ${name} control this computer?`} onClose={deny}>
       <p className="muted">
-        Its keyboard and mouse will work here, as if someone sat at this computer. You can stop it
-        in NEXUS at any time, and locking the screen stops it too.
+        Its keyboard and mouse will work here, as if someone sat at this computer. They can come
+        and go until you press Stop in NEXUS, lock the screen or disconnect.
       </p>
       <ErrorNote>{error}</ErrorNote>
       <footer>

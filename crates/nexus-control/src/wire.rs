@@ -52,6 +52,14 @@ pub struct Wheel {
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Beat {}
 
+/// The pointer comes over from the controlling computer.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct Enter {
+    /// From 0 at the top of a display to 1 at its bottom.
+    #[prost(double, tag = "1")]
+    pub height: f64,
+}
+
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Action {
     #[prost(uint64, tag = "1")]
@@ -62,7 +70,7 @@ pub struct Action {
     /// Where the pointer was at that moment.
     #[prost(message, optional, tag = "3")]
     pub at: Option<Position>,
-    #[prost(oneof = "action::What", tags = "4, 5, 6, 7")]
+    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8")]
     pub what: Option<action::What>,
 }
 pub mod action {
@@ -77,6 +85,8 @@ pub mod action {
         Button(Button),
         #[prost(message, tag = "7")]
         Wheel(Wheel),
+        #[prost(message, tag = "8")]
+        Enter(Enter),
     }
 }
 
@@ -85,9 +95,13 @@ pub mod action {
 pub struct Request {
     #[prost(uint32, tag = "1")]
     pub version: u32,
+    /// The edge of the controlled computer that leads back: 1 left, 2 right.
+    #[prost(uint32, tag = "2")]
+    pub back: u32,
 }
 
-/// From the computer being controlled: a lease first, and a reason when it is over.
+/// From the computer being controlled: a lease first, then the same lease each time the
+/// pointer leaves over the edge that leads back, and a reason when it is over.
 #[derive(Clone, PartialEq, Message)]
 pub struct Answer {
     /// Zero when control was refused or has ended.
@@ -95,4 +109,7 @@ pub struct Answer {
     pub lease: u64,
     #[prost(string, tag = "2")]
     pub reason: String,
+    /// Where the pointer left, like `Enter::height`.
+    #[prost(double, tag = "3")]
+    pub height: f64,
 }
