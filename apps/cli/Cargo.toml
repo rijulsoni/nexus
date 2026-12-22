@@ -1,0 +1,12 @@
+[package]
+name = "nexus"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+nexus-platform = { path = "../../crates/nexus-platform" }
+nexus-transport = { path = "../../crates/nexus-transport" }
+tokio = {version="1", features=["rt-multi-thread","macros","time","signal","sync"]}
+
+nexus-core = { path = "../../crates/nexus-core" }

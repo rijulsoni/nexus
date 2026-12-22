@@ -1,0 +1,20 @@
+[package]
+name = "nexus-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Separate from the root workspace so the CLI and crates build without a WebView toolchain.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+nexus-core = { path = "../../../crates/nexus-core" }
+nexus-platform = { path = "../../../crates/nexus-platform" }
+nexus-transport = { path = "../../../crates/nexus-transport" }
+gethostname = "1"
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["net", "sync", "time", "macros"] }
