@@ -1,6 +1,6 @@
 # NEXUS
 
-NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboard over a local network. The first milestone is a local feasibility check. This build includes diagnostics and a local macOS input experiment. LAN discovery and authenticated diagnostic sessions are implemented. Remote control is still planned.
+NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboard over a local network. The first milestone is a local feasibility check. This build includes diagnostics and a local macOS input experiment. LAN discovery and authenticated sessions are implemented. Sharing a keyboard and mouse between computers is [in progress](docs/phase-2.md): its engine is tested, but no app uses it yet.
 
 ## Desktop app
 

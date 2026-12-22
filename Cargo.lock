@@ -947,6 +947,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-control"
+version = "0.1.0-dev"
+dependencies = [
+ "prost",
+]
+
+[[package]]
 name = "nexus-core"
 version = "0.1.0-dev"
 dependencies = [
@@ -976,6 +983,9 @@ dependencies = [
 [[package]]
 name = "nexus-platform"
 version = "0.1.0-dev"
+dependencies = [
+ "nexus-control",
+]
 
 [[package]]
 name = "nexus-protocol"
@@ -991,8 +1001,10 @@ dependencies = [
  "getrandom 0.3.4",
  "keyring",
  "mdns-sd",
+ "nexus-control",
  "nexus-core",
  "nexus-protocol",
+ "prost",
  "quinn",
  "rcgen",
  "rustls",

@@ -12,6 +12,15 @@ Pairing runs over QUIC with mutual TLS 1.3. Each side pins the full SHA-256 fing
 
 The desktop WebView loads bundled content under a strict CSP and may call only the commands defined in `apps/desktop/src-tauri/src/main.rs`. It never receives the private key. Names and addresses for trusted peers are local labels and carry no authority.
 
+### Keyboard and mouse sharing
+
+The engine exists but no app starts it. When it is connected to one, these rules already hold and are tested.
+
+- Nothing is carried out before the user of the controlled computer agrees. An unanswered request expires after 60 seconds, and one computer controls it at a time.
+- Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
+- However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
+- A reconnected session never resumes control. It has to be asked for again.
+
 ### Phone control
 
 `nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text. That is full control of the signed-in user's session, so these rules apply.

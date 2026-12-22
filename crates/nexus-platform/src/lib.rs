@@ -1,5 +1,12 @@
-//! Read-only platform preflight. Permission does not imply a working adapter.
+//! What differs between operating systems: permission checks, the screen lock and input.
+//! Checking a permission does not imply a working adapter.
 use std::fmt;
+
+pub mod keys;
+#[cfg(target_os = "macos")]
+mod mac_input;
+#[cfg(target_os = "macos")]
+pub use mac_input::MacInjector;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {

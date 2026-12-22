@@ -21,6 +21,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 const ALPN: &[u8] = b"nexus-diagnostics/1";
 const SAMPLES: usize = 100;
 
+pub mod control;
 mod identity;
 pub use identity::{find_identity, identity_fingerprint, init_identity};
 

@@ -20,6 +20,15 @@ The loopback harness stops after 100 complete ping pairs or fails on timeout, tr
 
 Each WebSocket binary frame is one Noise message. The phone sends the first handshake message, the computer answers, and all later frames carry one JSON object with a type in `t`. The prologue is `nexus-phone/1`. The phone must send `hello` first. Then it may send `ping`, `move`, `scroll`, `click`, `hold`, `swipe`, `zoom`, `text`, `key`, `media`, `setclip`, `getclip`, `apps`, `launch`, `lock`, `file`, `filestop`, `got`, `saved` and `fileerror`. The computer sends `hello`, `pong`, `clip`, `apps`, `error`, `got`, `saved`, `fileerror`, `file` and `filestop`. After `file`, which gives a name and a size, the contents follow in messages whose first plaintext byte is zero instead of `{`. The computer answers each with `got` and the last with `saved`, and the phone keeps at most 128 KiB unanswered. Files to the phone work the same way in the other direction, except that `file` and every message about it also carry an `id`, which counts up from 1 on each connection. Answers about an earlier `id` are ignored, and claiming more than was sent ends the connection. Unknown types, unknown fields and out-of-range values end the connection. The Rust types in `crates/nexus-phone/src/lib.rs` are authoritative.
 
+## Keyboard and mouse sharing
+
+`nexus-control/1` is implemented and tested on loopback, but no app opens it yet. The controlling computer opens one bidirectional stream on an authenticated connection and sends `Request`. The other computer asks its user, then answers with a lease number, or with zero and a reason. Frames are length-prefixed protobuf of at most 1 KiB. The Rust types in `crates/nexus-control/src/wire.rs` are authoritative.
+
+- Keys, buttons and scrolling travel on the stream. Each carries the lease and a sequence number that counts up by one. A gap or a foreign lease ends control.
+- Pointer movement travels in datagrams that hold the total movement since the lease began, so a lost one is made up for by the next. Every stream message repeats that total, so a click lands where the pointer was.
+- Keys are USB HID usages, which name the physical key. A repeated key-down means the key is still held.
+- A beat goes out every 250 ms. After 1.5 seconds without a message the controlled computer ends the lease.
+
 ## Long-lived sessions
 
 ALPN `nexus-session/1` uses the same framing, Envelope and ordering rules on one bidirectional stream. The client sends Hello, then a Ping one second after each reply. There is no message limit. Either side ends the connection after five seconds without the message it is waiting for.

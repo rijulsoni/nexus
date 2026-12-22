@@ -1,0 +1,418 @@
+//! Carries out shared keyboard and mouse input on macOS.
+use crate::keys::{extra, mac_code, modifier};
+use nexus_control::{Button, Injector, Press};
+use std::{
+    collections::BTreeSet,
+    ffi::c_void,
+    time::{Duration, Instant},
+};
+
+type Event = *mut c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventCreate(source: *const c_void) -> Event;
+    fn CGEventCreateKeyboardEvent(source: *const c_void, code: u16, down: bool) -> Event;
+    fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: Point, button: u32) -> Event;
+    fn CGEventCreateScrollWheelEvent2(
+        source: *const c_void,
+        unit: u32,
+        count: u32,
+        y: i32,
+        x: i32,
+        z: i32,
+    ) -> Event;
+    fn CGEventSetType(event: Event, kind: u32);
+    fn CGEventSetFlags(event: Event, flags: u64);
+    fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
+    fn CGEventGetLocation(event: Event) -> Point;
+    fn CGEventPost(tap: u32, event: Event);
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> Rect;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRelease(value: *const c_void);
+}
+
+const FLAGS_CHANGED: u32 = 12;
+const CLICKS: u32 = 1;
+const DELTA_X: u32 = 4;
+const DELTA_Y: u32 = 5;
+const REPEATED: u32 = 8;
+/// How long the system may still report where the pointer was before our last movement.
+const SETTLE: Duration = Duration::from_millis(60);
+/// Two clicks this close in time and place make a double click.
+const DOUBLE: Duration = Duration::from_millis(500);
+const NEAR: f64 = 4.;
+
+/// An event that is released when it goes out of scope.
+struct Made(Event);
+impl Made {
+    fn new(event: Event) -> Result<Self, String> {
+        if event.is_null() {
+            return Err("macOS could not create an input event".into());
+        }
+        Ok(Self(event))
+    }
+}
+impl Drop for Made {
+    fn drop(&mut self) {
+        // SAFETY: created by a function that hands over ownership, and not null.
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+struct Click {
+    button: Button,
+    at: Point,
+    time: Instant,
+    count: i64,
+}
+
+/// Controls this Mac. macOS drops the events unless the user has allowed it, so check
+/// `preflight` first.
+pub struct MacInjector {
+    held: BTreeSet<u32>,
+    buttons: BTreeSet<Button>,
+    sent: Option<(Point, Instant)>,
+    click: Option<Click>,
+    /// Parts of a pixel left over from scrolling.
+    rest: Point,
+    post: fn(&Made),
+}
+
+impl Default for MacInjector {
+    fn default() -> Self {
+        Self {
+            held: BTreeSet::new(),
+            buttons: BTreeSet::new(),
+            sent: None,
+            click: None,
+            rest: Point { x: 0., y: 0. },
+            // SAFETY: the event is valid while it is borrowed. 0 is the hardware tap.
+            post: |event| unsafe { CGEventPost(0, event.0) },
+        }
+    }
+}
+
+impl MacInjector {
+    fn flags(&self) -> u64 {
+        self.held
+            .iter()
+            .filter_map(|usage| modifier(*usage))
+            .fold(0, |all, one| all | one)
+    }
+
+    fn pointer(&self) -> Result<Point, String> {
+        if let Some((at, time)) = self.sent {
+            if time.elapsed() < SETTLE {
+                return Ok(at);
+            }
+        }
+        // SAFETY: a null source is allowed, and the result is checked and released.
+        let now = Made::new(unsafe { CGEventCreate(std::ptr::null()) })?;
+        Ok(unsafe { CGEventGetLocation(now.0) })
+    }
+
+    fn mouse(&self, kind: u32, at: Point, number: u32) -> Result<Made, String> {
+        // SAFETY: plain values; the result is checked.
+        let event = unsafe { CGEventCreateMouseEvent(std::ptr::null(), kind, at, number) };
+        let event = Made::new(event)?;
+        // SAFETY: the event is valid.
+        unsafe { CGEventSetFlags(event.0, self.flags()) };
+        Ok(event)
+    }
+
+    fn make_motion(&mut self, x: f64, y: f64) -> Result<Made, String> {
+        let from = self.pointer()?;
+        let wanted = Point {
+            x: from.x + x,
+            y: from.y + y,
+        };
+        let at = nearest(wanted, &displays());
+        // Programs only follow a drag when it is announced as one.
+        let (kind, number) = match self.buttons.first() {
+            None => (5, 0),
+            Some(Button::Left) => (6, 0),
+            Some(Button::Right) => (7, 1),
+            Some(Button::Middle) => (27, 2),
+        };
+        let event = self.mouse(kind, at, number)?;
+        // SAFETY: the event is valid. Games and 3D programs read these instead of the place.
+        unsafe {
+            CGEventSetIntegerValueField(event.0, DELTA_X, x.round() as i64);
+            CGEventSetIntegerValueField(event.0, DELTA_Y, y.round() as i64);
+        }
+        self.sent = Some((at, Instant::now()));
+        Ok(event)
+    }
+
+    fn make_button(&mut self, button: Button, down: bool) -> Result<Made, String> {
+        let at = self.pointer()?;
+        if down {
+            self.buttons.insert(button);
+            let again = self.click.take().filter(|last| {
+                last.button == button
+                    && last.time.elapsed() < DOUBLE
+                    && (last.at.x - at.x).hypot(last.at.y - at.y) < NEAR
+            });
+            self.click = Some(Click {
+                button,
+                at,
+                time: Instant::now(),
+                count: again.map_or(1, |last| last.count + 1),
+            });
+        } else {
+            self.buttons.remove(&button);
+        }
+        let (press, release, number) = match button {
+            Button::Left => (1, 2, 0),
+            Button::Right => (3, 4, 1),
+            Button::Middle => (25, 26, 2),
+        };
+        let event = self.mouse(if down { press } else { release }, at, number)?;
+        let clicks = self.click.as_ref().filter(|last| last.button == button);
+        let clicks = clicks.map_or(1, |last| last.count);
+        // SAFETY: the event is valid.
+        unsafe { CGEventSetIntegerValueField(event.0, CLICKS, clicks) };
+        Ok(event)
+    }
+
+    /// Absent for keys that a Mac does not have.
+    fn make_key(&mut self, usage: u32, press: Press) -> Result<Option<Made>, String> {
+        let Some(code) = mac_code(usage) else {
+            return Ok(None);
+        };
+        let down = press != Press::Up;
+        if down {
+            self.held.insert(usage);
+        } else {
+            self.held.remove(&usage);
+        }
+        let is_modifier = modifier(usage).is_some();
+        if is_modifier && press == Press::Repeat {
+            return Ok(None);
+        }
+        // SAFETY: plain values; the result is checked before it is used.
+        let event = Made::new(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) })?;
+        unsafe {
+            if is_modifier {
+                CGEventSetType(event.0, FLAGS_CHANGED);
+            }
+            CGEventSetFlags(event.0, self.flags() | extra(usage));
+            CGEventSetIntegerValueField(event.0, REPEATED, (press == Press::Repeat).into());
+        }
+        Ok(Some(event))
+    }
+
+    fn make_wheel(&mut self, x: f64, y: f64) -> Result<Option<Made>, String> {
+        let (x, y) = (self.rest.x + x, self.rest.y + y);
+        self.rest = Point {
+            x: x.fract(),
+            y: y.fract(),
+        };
+        let (x, y) = (x.trunc() as i32, y.trunc() as i32);
+        if (x, y) == (0, 0) {
+            return Ok(None);
+        }
+        // SAFETY: plain values; unit 0 is pixels. The result is checked.
+        let event = unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 2, y, x, 0) };
+        let event = Made::new(event)?;
+        // SAFETY: the event is valid.
+        unsafe { CGEventSetFlags(event.0, self.flags()) };
+        Ok(Some(event))
+    }
+}
+
+impl Injector for MacInjector {
+    fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
+        let event = self.make_motion(x, y)?;
+        (self.post)(&event);
+        Ok(())
+    }
+    fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
+        if let Some(event) = self.make_key(usage, press)? {
+            (self.post)(&event);
+        }
+        Ok(())
+    }
+    fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
+        let event = self.make_button(button, down)?;
+        (self.post)(&event);
+        Ok(())
+    }
+    fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
+        if let Some(event) = self.make_wheel(x, y)? {
+            (self.post)(&event);
+        }
+        Ok(())
+    }
+}
+
+fn displays() -> Vec<Rect> {
+    let mut list = [0u32; 16];
+    let mut count = 0;
+    // SAFETY: the list holds 16 entries and `count` is a valid place to write.
+    if unsafe { CGGetActiveDisplayList(16, list.as_mut_ptr(), &mut count) } != 0 {
+        return Vec::new();
+    }
+    list[..count.min(16) as usize]
+        .iter()
+        // SAFETY: takes any display number and returns a plain value.
+        .map(|display| unsafe { CGDisplayBounds(*display) })
+        .collect()
+}
+
+/// The closest place that is on a display. Displays can leave gaps between them.
+fn nearest(wanted: Point, displays: &[Rect]) -> Point {
+    let inside = |area: &Rect| Point {
+        x: wanted
+            .x
+            .clamp(area.origin.x, area.origin.x + (area.width - 1.).max(0.)),
+        y: wanted
+            .y
+            .clamp(area.origin.y, area.origin.y + (area.height - 1.).max(0.)),
+    };
+    let away = |at: &Point| (at.x - wanted.x).hypot(at.y - wanted.y);
+    displays
+        .iter()
+        .map(inside)
+        .min_by(|a, b| away(a).total_cmp(&away(b)))
+        .unwrap_or(wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    //! These build real macOS events and read them back. Nothing is ever posted.
+    use super::*;
+
+    extern "C" {
+        fn CGEventGetType(event: Event) -> u32;
+        fn CGEventGetFlags(event: Event) -> u64;
+        fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
+    }
+    const CODE: u32 = 9;
+    const PIXELS_Y: u32 = 96;
+    const PIXELS_X: u32 = 97;
+
+    fn injector() -> MacInjector {
+        MacInjector {
+            post: |_| panic!("a test must not post"),
+            // So that the real pointer plays no part.
+            sent: Some((Point { x: 100., y: 100. }, Instant::now() + SETTLE * 100)),
+            ..MacInjector::default()
+        }
+    }
+    fn kind(event: &Made) -> u32 {
+        unsafe { CGEventGetType(event.0) }
+    }
+    fn field(event: &Made, field: u32) -> i64 {
+        unsafe { CGEventGetIntegerValueField(event.0, field) }
+    }
+    fn flags(event: &Made) -> u64 {
+        unsafe { CGEventGetFlags(event.0) }
+    }
+
+    #[test]
+    fn shortcuts_carry_their_modifiers() {
+        let mut mac = injector();
+        let command = mac.make_key(0xE3, Press::Down).unwrap().unwrap();
+        assert_eq!((kind(&command), field(&command, CODE)), (12, 55));
+        assert_eq!(flags(&command) & 0x10_0008, 0x10_0008);
+        let c = mac.make_key(0x06, Press::Down).unwrap().unwrap();
+        assert_eq!((kind(&c), field(&c, CODE), field(&c, REPEATED)), (10, 8, 0));
+        assert_ne!(flags(&c) & 0x10_0000, 0);
+        let again = mac.make_key(0x06, Press::Repeat).unwrap().unwrap();
+        assert_eq!((kind(&again), field(&again, REPEATED)), (10, 1));
+        assert_eq!(kind(&mac.make_key(0x06, Press::Up).unwrap().unwrap()), 11);
+        let command = mac.make_key(0xE3, Press::Up).unwrap().unwrap();
+        assert_eq!((kind(&command), flags(&command) & 0x10_0000), (12, 0));
+        // Letting go of one Shift keeps the other.
+        mac.make_key(0xE1, Press::Down).unwrap();
+        mac.make_key(0xE5, Press::Down).unwrap();
+        let left = mac.make_key(0xE1, Press::Up).unwrap().unwrap();
+        assert_eq!(flags(&left) & 0x2_0006, 0x2_0004);
+        assert!(mac.make_key(0x66, Press::Down).unwrap().is_none());
+    }
+
+    #[test]
+    fn arrows_look_like_those_of_a_real_keyboard() {
+        let arrow = injector().make_key(0x4F, Press::Down).unwrap().unwrap();
+        assert_eq!(flags(&arrow) & 0xA0_0000, 0xA0_0000);
+    }
+
+    #[test]
+    fn clicks_count_and_drags_are_drags() {
+        let mut mac = injector();
+        for count in 1..=2 {
+            for (down, wanted) in [(true, 1), (false, 2)] {
+                let event = mac.make_button(Button::Left, down).unwrap();
+                assert_eq!((kind(&event), field(&event, CLICKS)), (wanted, count));
+            }
+        }
+        let other = mac.make_button(Button::Right, true).unwrap();
+        assert_eq!((kind(&other), field(&other, CLICKS)), (3, 1));
+        let drag = mac.make_motion(7., -3.).unwrap();
+        assert_eq!(
+            (kind(&drag), field(&drag, DELTA_X), field(&drag, DELTA_Y)),
+            (7, 7, -3)
+        );
+        mac.make_button(Button::Right, false).unwrap();
+        assert_eq!(kind(&mac.make_motion(1., 1.).unwrap()), 5);
+        mac.click.as_mut().unwrap().time -= DOUBLE;
+        let late = mac.make_button(Button::Right, true).unwrap();
+        assert_eq!(field(&late, CLICKS), 1);
+    }
+
+    #[test]
+    fn slow_scrolling_adds_up() {
+        let mut mac = injector();
+        assert!(mac.make_wheel(0.5, 0.5).unwrap().is_none());
+        let wheel = mac.make_wheel(0.5, 2.75).unwrap().unwrap();
+        assert_eq!((field(&wheel, PIXELS_X), field(&wheel, PIXELS_Y)), (1, 3));
+    }
+
+    #[test]
+    fn the_pointer_stays_on_a_display() {
+        let area = |x, y, width, height| Rect {
+            origin: Point { x, y },
+            width,
+            height,
+        };
+        // A smaller display to the left, higher up, with a gap below it.
+        let all = [area(0., 0., 1000., 800.), area(-500., -200., 500., 400.)];
+        for (from, to) in [
+            ((500., 400.), (500., 400.)),
+            ((-10., -50.), (-10., -50.)),
+            ((2000., 900.), (999., 799.)),
+            ((-20., 700.), (0., 700.)),
+            ((-400., 260.), (-400., 199.)),
+        ] {
+            let at = nearest(
+                Point {
+                    x: from.0,
+                    y: from.1,
+                },
+                &all,
+            );
+            assert_eq!((at.x, at.y), to, "{from:?}");
+        }
+        let anywhere = Point { x: 5., y: 5. };
+        assert_eq!(nearest(anywhere, &[]), anywhere);
+    }
+}
