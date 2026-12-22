@@ -6,7 +6,7 @@
 
 | Part | State |
 | --- | --- |
-| Mac: capture the main display | Written with ScreenCaptureKit, up to 1920 pixels and 60 pictures a second. Runs on a real screen |
+| Mac: capture the main display | Written with ScreenCaptureKit, in just the size that the viewer shows, up to 2560 pixels, and 60 pictures a second. Runs on a real screen |
 | Mac: encode | Done: H.264 with VideoToolbox in low-latency mode. Drawn pictures come out of a browser decoder unchanged and with no picture held back |
 | Send | Done over the session. Tested over loopback. Pictures are left out before encoding when the network or the viewer is slow |
 | Show and use | Done: WebCodecs in the app window. Tested with a drawn sample screen in Chrome. Falls back to decoding in software when the video chip gives nothing back, and can fill the screen (F11). The Mac web view reports that it can decode the same video |

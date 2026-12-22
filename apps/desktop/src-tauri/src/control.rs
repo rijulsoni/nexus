@@ -8,7 +8,7 @@ use nexus_transport::control::{Connection, Taken};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tauri::{ipc::Response, AppHandle, State};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 #[derive(Default)]
 pub struct Control {
@@ -46,6 +46,8 @@ struct Outgoing {
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
+    /// How many pixels the page has for them.
+    room: Option<watch::Sender<(u16, u16)>>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -196,11 +198,12 @@ pub async fn screen_start(
     handle: AppHandle,
     app: State<'_, App>,
     fingerprint: String,
+    room: (u16, u16),
 ) -> Reply<()> {
     let connection = app
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
-    look(handle, fingerprint, connection)
+    look(handle, fingerprint, room, connection)
 }
 
 /// What the user does in the picture of the other screen.
@@ -295,6 +298,15 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
     Ok(Response::new(message))
 }
 
+/// The page has a different number of pixels for the picture now.
+#[tauri::command]
+pub fn screen_room(app: State<'_, App>, room: (u16, u16)) {
+    let state = app.control.lock().unwrap();
+    if let Some(now) = state.outgoing.as_ref().and_then(|now| now.room.as_ref()) {
+        let _ = now.send(room);
+    }
+}
+
 /// Give up asking, or take the keyboard and mouse back.
 #[tauri::command]
 pub fn control_leave(app: State<'_, App>) {
@@ -346,7 +358,7 @@ fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn look(_: AppHandle, _: String, _: Connection) -> Reply<()> {
+fn look(_: AppHandle, _: String, _: (u16, u16), _: Connection) -> Reply<()> {
     Err("Using another computer through its screen works only on macOS and Windows.".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
@@ -399,10 +411,16 @@ mod live {
         Ok(())
     }
 
-    pub fn look(handle: AppHandle, peer: String, connection: Connection) -> Reply<()> {
+    pub fn look(
+        handle: AppHandle,
+        peer: String,
+        room: (u16, u16),
+        connection: Connection,
+    ) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (id, stopped) = begin(&handle, &peer, Some(events))?;
         let (give, next) = mpsc::unbounded_channel();
+        let (window, room) = watch::channel(room);
         let pictures = super::Pictures {
             next,
             handed: Vec::new(),
@@ -415,6 +433,7 @@ mod live {
             .outgoing
             .as_mut()
         {
+            now.room = Some(window);
             now.pictures = Some(Arc::new(tokio::sync::Mutex::new(pictures)));
         }
         spawn(async move {
@@ -425,7 +444,7 @@ mod live {
                 Turn::Back { .. } => {}
             };
             let work = async {
-                match control::drive(&connection, Way::Screen, inbox, show).await {
+                match control::drive(&connection, Way::Screen(room), inbox, show).await {
                     Ok(()) => Ok("control ended".into()),
                     Err(error) => Err(text(error)),
                 }
@@ -459,6 +478,7 @@ mod live {
             driving: false,
             input,
             pictures: None,
+            room: None,
             stop,
         });
         Ok((state.last, stopped))
@@ -610,7 +630,7 @@ mod live {
             nexus_platform::ScreenShare::start(move |frame| give.blocking_send(frame).is_ok());
         Ok(Pictures {
             frames,
-            keep: Box::new(share),
+            resize: Box::new(move |width, height| share.resize(width, height)),
         })
     }
     #[cfg(windows)]

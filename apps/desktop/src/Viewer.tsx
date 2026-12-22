@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { follow, FULL_SCREEN, Player } from "./screen";
+import { follow, FULL_SCREEN, place, Player, roomIn } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
 export function Viewer(props: { peer: string; name: string; onClose: () => void }) {
@@ -31,8 +31,17 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
 
   useEffect(() => {
     if (!canvas.current) return;
+    const view = canvas.current.parentElement!;
     let current = true;
     let started = false;
+    // While a window is being dragged larger, its size changes all the time.
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    const resized = new ResizeObserver(() => {
+      if (canvas.current) place(canvas.current);
+      clearTimeout(settling);
+      settling = setTimeout(() => started && void api.screenRoom(roomIn(view)).catch(() => {}), 200);
+    });
+    resized.observe(view);
     let release: (() => void) | undefined;
     const over = (why?: string) => {
       if (!current) return;
@@ -56,7 +65,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, async (picture) => {
+      api.screenStart(peer, roomIn(view), async (picture) => {
         if (current) await player.add(picture);
         return current;
       }).catch((why) => over(String(why)));
@@ -67,7 +76,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       const now = performance.now();
       if (now - before.at > 2000) {
         const rate = Math.round(((player.shown - before.shown) * 1000) / (now - before.at));
-        setFlow(`${rate} pictures a second. ${player.received} received, ${player.shown} shown, decoded ${player.kind}.`);
+        setFlow(`${rate} pictures a second, ${canvas.current?.width} × ${canvas.current?.height}. ${player.received} received, ${player.shown} shown, decoded ${player.kind}.`);
         before = { at: now, shown: player.shown };
       }
       void api.controlStatus().then(({ outgoing, note }) => {
@@ -81,6 +90,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     return () => {
       current = false;
       clearTimeout(start);
+      clearTimeout(settling);
+      resized.disconnect();
       clearInterval(timer);
       release?.();
       player.close();

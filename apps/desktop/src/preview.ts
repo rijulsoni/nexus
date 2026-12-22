@@ -1,4 +1,5 @@
 // Sample data for working on the UI in a browser. Never included in a production build.
+import type { Room } from "./api";
 const hex = (seed: number) => {
   let state = seed * 7919;
   return Array.from({ length: 64 }, () => {
@@ -27,7 +28,7 @@ let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
-export async function screen(peer: string, onPicture: (message: Uint8Array) => Promise<boolean>) {
+export async function screen(peer: string, _: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
@@ -141,6 +142,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "screen_input":
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;
+    case "screen_room":
     case "full_screen":
     case "open_screen_settings":
       return;

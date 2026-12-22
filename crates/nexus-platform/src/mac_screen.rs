@@ -14,7 +14,11 @@ use objc2_core_media::{
     kCMTimeInvalid, CMFormatDescription, CMSampleBuffer, CMTime,
     CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
 };
-use objc2_core_video::CVPixelBuffer;
+use objc2_core_video::{
+    kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferYCbCrMatrix_ITU_R_709_2, CVPixelBuffer, CVPixelBufferGetHeight,
+    CVPixelBufferGetWidth,
+};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
@@ -22,10 +26,12 @@ use objc2_screen_capture_kit::{
 };
 use objc2_video_toolbox::{
     kVTCompressionPropertyKey_AllowFrameReordering, kVTCompressionPropertyKey_AverageBitRate,
-    kVTCompressionPropertyKey_ExpectedFrameRate, kVTCompressionPropertyKey_MaxKeyFrameInterval,
-    kVTCompressionPropertyKey_ProfileLevel, kVTCompressionPropertyKey_RealTime,
-    kVTProfileLevel_H264_High_AutoLevel, kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
-    VTCompressionSession, VTEncodeInfoFlags, VTSessionSetProperty,
+    kVTCompressionPropertyKey_ColorPrimaries, kVTCompressionPropertyKey_ExpectedFrameRate,
+    kVTCompressionPropertyKey_MaxKeyFrameInterval, kVTCompressionPropertyKey_ProfileLevel,
+    kVTCompressionPropertyKey_RealTime, kVTCompressionPropertyKey_TransferFunction,
+    kVTCompressionPropertyKey_YCbCrMatrix, kVTProfileLevel_H264_High_AutoLevel,
+    kVTVideoEncoderSpecification_EnableLowLatencyRateControl, VTCompressionSession,
+    VTEncodeInfoFlags, VTSessionSetProperty,
 };
 use std::{
     ffi::c_void,
@@ -34,10 +40,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longer side of the video at most. Text stays readable, and a home upload can carry it.
-const LONGEST: f64 = 1920.;
+/// The longer side of the video at most. More takes this Mac longer than a sixtieth of a second.
+const LONGEST: f64 = 2560.;
+/// The room for the picture until the viewer says how much it has.
+const USUAL: (u16, u16) = (1920, 1920);
 const RATE: i32 = 60;
-const BITS: i32 = 16_000_000;
+/// Bits a second for each pixel. With these, text looks the same before and after.
+const BITS: i32 = 7;
 const H264: u32 = u32::from_be_bytes(*b"avc1");
 /// Brightness and colour apart, as encoders want it.
 const NV12: u32 = u32::from_be_bytes(*b"420v");
@@ -49,6 +58,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    static kCGColorSpaceSRGB: &'static CFString;
+    static kCGDisplayStreamYCbCrMatrix_ITU_R_709_2: &'static CFString;
     fn CGMainDisplayID() -> u32;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
@@ -73,11 +84,14 @@ struct Slot {
 #[derive(Default)]
 struct Waiting {
     picture: Option<Picture>,
+    room: Option<(u16, u16)>,
     failed: Option<String>,
     stop: bool,
 }
 enum Next {
     Picture(Picture),
+    /// The viewer has that much room now.
+    Room(u16, u16),
     /// Nothing changed for a while.
     Same,
     Stop,
@@ -100,6 +114,9 @@ impl Slot {
             }
             if let Some(reason) = state.failed.take() {
                 return Err(reason);
+            }
+            if let Some((width, height)) = state.room.take() {
+                return Ok(Next::Room(width, height));
             }
             if let Some(picture) = state.picture.take() {
                 return Ok(Next::Picture(picture));
@@ -161,6 +178,11 @@ impl Drop for ScreenShare {
 }
 
 impl ScreenShare {
+    /// Makes the pictures fit into so many pixels. Those that the viewer need not scale are the
+    /// sharpest, and smaller ones are also faster.
+    pub fn resize(&self, width: u16, height: u16) {
+        self.0.change(|state| state.room = Some((width, height)));
+    }
     /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
     /// false once nobody is watching.
     pub fn start(give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static) -> Self {
@@ -183,10 +205,10 @@ fn share(
     let display = main_display()?;
     // SAFETY: reads plain values.
     let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
-    let (width, height) = fit(width, height);
-    let encoder = Encoder::new(width, height)?;
-    let stream = Stream::start(&display, width, height, slot)?;
-    let result = pump(slot, encoder, give);
+    let first = slot.state().room.take().unwrap_or(USUAL);
+    let stream = Stream::start(&display, fit(width, height, first), slot)?;
+    let mut resize = |room| stream.resize(fit(width, height, room));
+    let result = pump(slot, &mut resize, give);
     drop(stream);
     result
 }
@@ -194,9 +216,10 @@ fn share(
 /// Encodes what arrives until sharing stops or nobody watches.
 fn pump(
     slot: &Slot,
-    mut encoder: Encoder,
+    resize: &mut dyn FnMut((u16, u16)),
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
 ) -> Result<(), String> {
+    let mut encoder: Option<Encoder> = None;
     let mut last = None;
     let mut again = 0;
     loop {
@@ -205,10 +228,23 @@ fn pump(
                 last = Some(picture);
                 again = AGAIN;
             }
+            Next::Room(width, height) => {
+                resize((width, height));
+                continue;
+            }
             Next::Same => again -= 1,
             Next::Stop => return Ok(()),
         }
         let Some(picture) = &last else { continue };
+        // Pictures of the new size come a little after it was asked for.
+        let size = (
+            CVPixelBufferGetWidth(&picture.0) as i32,
+            CVPixelBufferGetHeight(&picture.0) as i32,
+        );
+        let encoder = match &mut encoder {
+            Some(encoder) if encoder.size == size => encoder,
+            old => old.insert(Encoder::new(size.0, size.1)?),
+        };
         if let Some(frame) = encoder.encode(&picture.0)? {
             if !give(Ok(frame)) {
                 return Ok(());
@@ -217,11 +253,15 @@ fn pump(
     }
 }
 
-/// The size of the video. Displays count points, of which most have two pixels. Encoders want
-/// even numbers.
-fn fit(width: f64, height: f64) -> (i32, i32) {
-    let scale = (LONGEST / width.max(height)).min(2.);
-    let even = |side: f64| ((side * scale / 2.).round() as i32 * 2).max(2);
+/// The size of the video, to fit into `room`. Displays count points, of which most have two
+/// pixels. Encoders want even numbers, and the viewer wants no more than it has room for.
+fn fit(width: f64, height: f64, room: (u16, u16)) -> (i32, i32) {
+    let room = (f64::from(room.0.max(320)), f64::from(room.1.max(200)));
+    let scale = (LONGEST / width.max(height))
+        .min(2.)
+        .min(room.0 / width)
+        .min(room.1 / height);
+    let even = |side: f64| ((side * scale + 0.001) as i32 / 2 * 2).max(2);
     (even(width), even(height))
 }
 
@@ -253,19 +293,22 @@ fn main_display() -> Result<Retained<SCDisplay>, String> {
         .map_err(|_| "macOS did not list the displays".to_owned())?
 }
 
-struct Stream(Retained<SCStream>, #[allow(dead_code)] Retained<Output>);
+struct Stream(
+    Retained<SCStream>,
+    Retained<SCStreamConfiguration>,
+    #[allow(dead_code)] Retained<Output>,
+);
 impl Stream {
     fn start(
         display: &SCDisplay,
-        width: i32,
-        height: i32,
+        (width, height): (i32, i32),
         slot: &Arc<Slot>,
     ) -> Result<Self, String> {
         let output = Output::alloc().set_ivars(slot.clone());
         // SAFETY: init of NSObject.
         let output: Retained<Output> = unsafe { msg_send![super(output), init] };
         // SAFETY: valid objects and plain values throughout.
-        let stream = unsafe {
+        let (stream, settings) = unsafe {
             let filter = SCContentFilter::initWithDisplay_excludingWindows(
                 SCContentFilter::alloc(),
                 display,
@@ -276,6 +319,9 @@ impl Stream {
             settings.setHeight(height as usize);
             settings.setMinimumFrameInterval(CMTime::new(1, RATE));
             settings.setPixelFormat(NV12);
+            // What a decoder takes for granted. The colours of a Mac display are wider.
+            settings.setColorSpaceName(kCGColorSpaceSRGB);
+            settings.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
             // The viewer shows its own pointer, which is never late.
             settings.setShowsCursor(false);
             // One waits, one is kept to be sent again, and the rest is for macOS to fill.
@@ -293,9 +339,9 @@ impl Stream {
                     Some(&DispatchQueue::new("org.nexus.screen", None)),
                 )
                 .map_err(|error| error.localizedDescription().to_string())?;
-            stream
+            (stream, settings)
         };
-        let stream = Self(stream, output);
+        let stream = Self(stream, settings, output);
         let (tell, told) = mpsc::channel();
         let started = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: macOS passes a valid object or null.
@@ -310,6 +356,16 @@ impl Stream {
             Err(_) => Err("macOS did not start showing the screen".into()),
         }
     }
+
+    /// If this fails, the pictures keep their size and the viewer scales them.
+    fn resize(&self, (width, height): (i32, i32)) {
+        // SAFETY: valid objects and plain values.
+        unsafe {
+            self.1.setWidth(width as usize);
+            self.1.setHeight(height as usize);
+            self.0.updateConfiguration_completionHandler(&self.1, None);
+        }
+    }
 }
 impl Drop for Stream {
     fn drop(&mut self) {
@@ -321,6 +377,7 @@ impl Drop for Stream {
 type Encoded = Result<Frame, String>;
 
 struct Encoder {
+    size: (i32, i32),
     session: CFRetained<VTCompressionSession>,
     begun: Instant,
     /// When the last picture was encoded, in milliseconds.
@@ -384,6 +441,7 @@ impl Encoder {
             return Err(format!("this Mac has no video encoder ready ({status})"));
         };
         let encoder = Self {
+            size: (width, height),
             // SAFETY: the session was created for us.
             session: unsafe { CFRetained::from_raw(session) },
             begun: Instant::now(),
@@ -397,8 +455,24 @@ impl Encoder {
             encoder.set(kVTCompressionPropertyKey_AllowFrameReordering, no)?;
             let profile = kVTProfileLevel_H264_High_AutoLevel;
             encoder.set(kVTCompressionPropertyKey_ProfileLevel, profile)?;
+            // Without them a decoder guesses by the size.
+            encoder.set(
+                kVTCompressionPropertyKey_ColorPrimaries,
+                kCVImageBufferColorPrimaries_ITU_R_709_2,
+            )?;
+            encoder.set(
+                kVTCompressionPropertyKey_TransferFunction,
+                kCVImageBufferTransferFunction_ITU_R_709_2,
+            )?;
+            encoder.set(
+                kVTCompressionPropertyKey_YCbCrMatrix,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+            )?;
             for (key, value) in [
-                (kVTCompressionPropertyKey_AverageBitRate, BITS),
+                (
+                    kVTCompressionPropertyKey_AverageBitRate,
+                    BITS * width * height,
+                ),
                 (kVTCompressionPropertyKey_ExpectedFrameRate, RATE),
                 // Nothing gets lost on the way, so whole pictures are hardly needed. Each one is
                 // large enough to be felt as a hitch.
@@ -588,8 +662,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let shared = slot.clone();
         let pumping = std::thread::spawn(move || {
-            let encoder = Encoder::new(640, 400)?;
-            pump(&shared, encoder, &mut |frame| tell.send(frame).is_ok())
+            pump(&shared, &mut |_| {}, &mut |frame| tell.send(frame).is_ok())
         });
         for _ in 0..=AGAIN {
             told.recv_timeout(PATIENCE).unwrap().unwrap();
@@ -613,10 +686,20 @@ mod tests {
 
     #[test]
     fn the_video_keeps_the_shape_of_the_display() {
-        assert_eq!(fit(1470., 956.), (1920, 1248));
-        assert_eq!(fit(3840., 2160.), (1920, 1080));
-        assert_eq!(fit(1080., 1920.), (1080, 1920));
-        assert_eq!(fit(800., 600.), (1600, 1200));
+        for (display, room, wanted) in [
+            ((1470., 956.), USUAL, (1920, 1248)),
+            // Never more than the viewer has room for, on either side.
+            ((1470., 956.), (1920, 1080), (1660, 1080)),
+            ((1470., 956.), (1060, 700), (1060, 688)),
+            ((1080., 1920.), (1920, 1080), (606, 1080)),
+            // Nor more than there is, or than is fast enough.
+            ((800., 600.), (3840, 2160), (1600, 1200)),
+            ((3840., 2160.), (3840, 2160), (2560, 1440)),
+            ((1470., 956.), (0, 0), (306, 200)),
+        ] {
+            let (width, height) = display;
+            assert_eq!(fit(width, height, room), wanted, "{display:?} {room:?}");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { api, type Input } from "./api";
+import { api, type Input, type Room } from "./api";
 
 /** Physical keys by their USB number, which means the same on every system. */
 const KEYS: Record<string, number> = {
@@ -21,6 +21,31 @@ export function usageOf(code: string): number | undefined {
   if (f && Number(f[1]) <= 12) return 0x3a + Number(f[1]) - 1;
   if (f && Number(f[1]) <= 24) return 0x68 + Number(f[1]) - 13;
   return KEYS[code];
+}
+
+/** How many pixels of the display the picture can have. */
+export function roomIn(box: Element): Room {
+  const { width, height } = box.getBoundingClientRect();
+  return [Math.floor(width * devicePixelRatio), Math.floor(height * devicePixelRatio)];
+}
+
+/**
+ * Centres the picture in its parent, as large as it can be. One that nearly fits already is not
+ * scaled at all, and begins on a whole pixel: anything else blurs text.
+ */
+export function place(canvas: HTMLCanvasElement) {
+  const [width, height] = roomIn(canvas.parentElement!);
+  let scale = Math.min(width / canvas.width, height / canvas.height);
+  if (scale >= 1 && scale < 1.02) scale = 1;
+  const middle = (free: number) => css(Math.max(0, Math.floor(free / 2)));
+  const css = (pixels: number) => `${pixels / devicePixelRatio}px`;
+  const [w, h] = [canvas.width * scale, canvas.height * scale];
+  Object.assign(canvas.style, {
+    width: css(w),
+    height: css(h),
+    left: middle(width - w),
+    top: middle(height - h),
+  });
 }
 
 /** After so many pictures the decoder is known to work. */
@@ -122,7 +147,7 @@ export class Player {
         if (this.canvas.width !== width || this.canvas.height !== height) {
           this.canvas.width = width;
           this.canvas.height = height;
-          this.canvas.style.setProperty("--ratio", String(width / height));
+          place(this.canvas);
         }
         draw?.drawImage(picture, 0, 0);
         picture.close();

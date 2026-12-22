@@ -84,15 +84,17 @@ export const api = {
    * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. More are
    * fetched only once it is done, so that they cannot pile up here. False ends it.
    */
-  async screenStart(fingerprint: string, onPicture: (message: Uint8Array) => Promise<boolean>) {
-    if (isPreview) return (await import("./preview")).screen(fingerprint, onPicture);
-    await call<void>("screen_start", { fingerprint });
+  async screenStart(fingerprint: string, room: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
+    if (isPreview) return (await import("./preview")).screen(fingerprint, room, onPicture);
+    await call<void>("screen_start", { fingerprint, room });
     for (;;) {
       const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
       if (!all.length) return;
       for (const picture of split(all)) if (!(await onPicture(picture))) return;
     }
   },
+  /** So the other computer sends just as many pixels as are seen here. */
+  screenRoom: (room: Room) => call<void>("screen_room", { room }),
   fullScreen: (on: boolean) => call<void>("full_screen", { on }),
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
@@ -116,6 +118,9 @@ export const api = {
   answerPair: (approve: boolean) => call<void>("answer_pair", { approve }),
   cancelPair: () => call<void>("cancel_pair"),
 };
+
+/** Width and height in pixels of the display. */
+export type Room = [number, number];
 
 /** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
 export function* split(all: Uint8Array) {
