@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Air } from "../src/air.ts";
 import { Trackpad } from "../src/gestures.ts";
 import { Link, parseCode } from "../src/link.ts";
 import { safeName } from "../src/names.ts";
@@ -108,6 +109,40 @@ pad.start(at(...three(0)), 85_000);
 pad.moved(at(...three(3)), 85_050);
 pad.end([], 85_100);
 assert.deepEqual(swipes(), []);
+
+// Air mouse: the same turn moves the pointer the same way however the phone is held.
+const air = new Air((message) => sent.push(message));
+const turn = (up, rate) => {
+  for (let i = 0; i < 100; i++) air.gravity(up);
+  air.press(0);
+  air.turned(rate, 0.016, 50);
+  assert.deepEqual(take(), [], "moved while the button was settling");
+  air.turned(rate, 0.016, 500);
+  air.release(600);
+  const [move, ...rest] = take();
+  assert.deepEqual(rest, []);
+  // Adding zero turns -0 into 0.
+  return [Math.sign(Math.round(move.x)) + 0, Math.sign(Math.round(move.y)) + 0];
+};
+const lying = { x: 0, y: 0, z: 1 };
+const standing = { x: 0, y: 1, z: 0 };
+assert.deepEqual(turn(lying, { x: 0, y: 0, z: 1 }), [-1, 0]);
+assert.deepEqual(turn(lying, { x: 1, y: 0, z: 0 }), [0, -1]);
+assert.deepEqual(turn(standing, { x: 0, y: -1, z: 0 }), [1, 0]);
+assert.deepEqual(turn(standing, { x: -1, y: 0, z: 0 }), [0, 1]);
+const tilted = { x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 };
+assert.deepEqual(turn(tilted, { x: 0, y: 0.7, z: 0.7 }), [-1, 0]);
+air.turned({ x: 1, y: 1, z: 1 }, 0.016, 900);
+air.press(1000);
+air.turned({ x: 0.01, y: 0, z: 0.01 }, 0.016, 1300);
+air.release(1400);
+assert.deepEqual(take(), []);
+air.press(2000);
+air.release(2100);
+assert.deepEqual(take(), [{ t: "click", b: "left" }]);
+air.press(3000);
+air.cancel();
+assert.deepEqual(take(), []);
 
 // Live typing: replaying the edits must give the same text, as Backspace would leave it.
 for (const [before, after, erase, add] of [
@@ -299,5 +334,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, typing, codes, encrypted link, wrong secret, files both ways, idle, disconnect");
+console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, idle, disconnect");
 process.exit(0);

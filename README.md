@@ -32,7 +32,7 @@ If Windows Firewall asks, allow access on private networks only.
 
 ## Phone app
 
-`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, types live, controls media playback and volume, turns slides, opens apps, locks the screen, copies text both ways, sends photos and files to the computer’s Downloads folder, and receives files from the computer. The phone and the computer must be on the same network.
+`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, types live, controls media playback and volume, works as an air mouse, turns slides, opens apps, locks the screen, copies text both ways, sends photos and files to the computer’s Downloads folder, and receives files from the computer. The phone and the computer must be on the same network.
 
 1. Install **Expo Go** on the phone from the App Store or Play Store.
 2. On the computer:

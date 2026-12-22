@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discard, openArrivals, receive, saveArrivals, type Arrival } from "./arrivals";
 import { openFile, pick } from "./files";
+import { AirMouse } from "./AirMouse";
 import { Apps } from "./Apps";
 import { Dock, MoreSheet, type Choice } from "./Dock";
 import { Trackpad } from "./gestures";
@@ -59,7 +60,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   /** The computer's apps, once they were asked for. */
   const [apps, setApps] = useState<string[]>();
   const [choosing, setChoosing] = useState(false);
-  const [panel, setPanel] = useState<"media" | "slides">();
+  const [panel, setPanel] = useState<"media" | "slides" | "air">();
   const skipped = useRef(false);
   const [hints, setHints] = useState(true);
   const [sending, setSending] = useState<{ title: string; part: number }>();
@@ -280,7 +281,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       setChoosing(true);
       // Asked again each time, because apps come and go. The last list shows meanwhile.
       send({ t: "apps" });
-    } else if (what === "media" || what === "slides") setPanel(what);
+    } else if (what === "media" || what === "slides" || what === "air") setPanel(what);
     else if (what === "copy") void sendClipboard();
     else if (what === "fetch") send({ t: "getclip" });
     else if (sending) setNote("Wait for the last file to finish.");
@@ -486,6 +487,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
               )}
             </View>
           </>
+        ) : panel === "air" ? (
+          <AirMouse ready={ready} send={send} onClose={() => setPanel(undefined)} />
         ) : panel === "slides" ? (
           <Slides ready={ready} send={send} onClose={() => setPanel(undefined)} />
         ) : panel === "media" ? (

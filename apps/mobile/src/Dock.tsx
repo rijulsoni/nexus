@@ -101,7 +101,7 @@ export function Dock(props: {
   );
 }
 
-export type Choice = "apps" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
+export type Choice = "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
 
 /** The things used now and then, shown only when asked for. */
 export function MoreSheet(props: {
@@ -116,7 +116,8 @@ export function MoreSheet(props: {
     ["file", "file", "File", "to computer"],
     ["copy", "toComputer", "Copied text", "to computer"],
     ["fetch", "toPhone", "Copied text", "to this phone"],
-    ["apps", "apps", "Apps", "open one, or lock the computer"],
+    ["air", "air", "Air mouse", "point with the phone"],
+    ["apps", "apps", "Apps", "open one, or lock"],
   ] as const;
   return (
     <View style={styles.cover} accessibilityViewIsModal>
@@ -133,7 +134,7 @@ export function MoreSheet(props: {
             <Pressable
               key={what}
               accessibilityRole="button"
-              accessibilityLabel={what === "media" || what === "slides" || what === "apps" ? title : `${title} ${where}`}
+              accessibilityLabel={where.startsWith("to ") ? `${title} ${where}` : title}
               onPress={() => props.onPick(what)}
               style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
             >
