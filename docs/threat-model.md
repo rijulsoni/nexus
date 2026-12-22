@@ -19,6 +19,8 @@ The engine exists but no app starts it. When it is connected to one, these rules
 - Nothing is carried out before the user of the controlled computer agrees. An unanswered request expires after 60 seconds, and one computer controls it at a time.
 - Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
+- While the keyboard and mouse are used on another computer, Control, Option, Command and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.
+- What is typed is passed on in memory only. It is never logged or stored.
 - A reconnected session never resumes control. It has to be asked for again.
 
 ### Phone control

@@ -54,6 +54,9 @@ const CLICKS: u32 = 1;
 const DELTA_X: u32 = 4;
 const DELTA_Y: u32 = 5;
 const REPEATED: u32 = 8;
+const USER_DATA: u32 = 42;
+/// Marks the events made here, so that capture on this Mac leaves them alone.
+pub(crate) const OURS: i64 = 0x4E45_5855;
 /// How long the system may still report where the pointer was before our last movement.
 const SETTLE: Duration = Duration::from_millis(60);
 /// Two clicks this close in time and place make a double click.
@@ -61,13 +64,18 @@ const DOUBLE: Duration = Duration::from_millis(500);
 const NEAR: f64 = 4.;
 
 /// An event that is released when it goes out of scope.
-struct Made(Event);
+pub(crate) struct Made(pub(crate) Event);
 impl Made {
     fn new(event: Event) -> Result<Self, String> {
         if event.is_null() {
             return Err("macOS could not create an input event".into());
         }
         Ok(Self(event))
+    }
+    /// macOS keeps the first mark an event gets, so nothing can take it off again.
+    pub(crate) fn mark(&self) {
+        // SAFETY: the event is valid.
+        unsafe { CGEventSetIntegerValueField(self.0, USER_DATA, OURS) };
     }
 }
 impl Drop for Made {
@@ -111,6 +119,21 @@ impl Default for MacInjector {
 }
 
 impl MacInjector {
+    /// Builds events without ever posting one, and leaves the real pointer out of it.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self {
+            post: |_| panic!("a test must not post"),
+            sent: Some((Point { x: 100., y: 100. }, Instant::now() + SETTLE * 100)),
+            ..Self::default()
+        }
+    }
+
+    fn send(&self, event: &Made) {
+        event.mark();
+        (self.post)(event);
+    }
+
     fn flags(&self) -> u64 {
         self.held
             .iter()
@@ -138,7 +161,7 @@ impl MacInjector {
         Ok(event)
     }
 
-    fn make_motion(&mut self, x: f64, y: f64) -> Result<Made, String> {
+    pub(crate) fn make_motion(&mut self, x: f64, y: f64) -> Result<Made, String> {
         let from = self.pointer()?;
         let wanted = Point {
             x: from.x + x,
@@ -162,7 +185,7 @@ impl MacInjector {
         Ok(event)
     }
 
-    fn make_button(&mut self, button: Button, down: bool) -> Result<Made, String> {
+    pub(crate) fn make_button(&mut self, button: Button, down: bool) -> Result<Made, String> {
         let at = self.pointer()?;
         if down {
             self.buttons.insert(button);
@@ -194,7 +217,7 @@ impl MacInjector {
     }
 
     /// Absent for keys that a Mac does not have.
-    fn make_key(&mut self, usage: u32, press: Press) -> Result<Option<Made>, String> {
+    pub(crate) fn make_key(&mut self, usage: u32, press: Press) -> Result<Option<Made>, String> {
         let Some(code) = mac_code(usage) else {
             return Ok(None);
         };
@@ -220,7 +243,7 @@ impl MacInjector {
         Ok(Some(event))
     }
 
-    fn make_wheel(&mut self, x: f64, y: f64) -> Result<Option<Made>, String> {
+    pub(crate) fn make_wheel(&mut self, x: f64, y: f64) -> Result<Option<Made>, String> {
         let (x, y) = (self.rest.x + x, self.rest.y + y);
         self.rest = Point {
             x: x.fract(),
@@ -242,23 +265,23 @@ impl MacInjector {
 impl Injector for MacInjector {
     fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
         let event = self.make_motion(x, y)?;
-        (self.post)(&event);
+        self.send(&event);
         Ok(())
     }
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         if let Some(event) = self.make_key(usage, press)? {
-            (self.post)(&event);
+            self.send(&event);
         }
         Ok(())
     }
     fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
         let event = self.make_button(button, down)?;
-        (self.post)(&event);
+        self.send(&event);
         Ok(())
     }
     fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
         if let Some(event) = self.make_wheel(x, y)? {
-            (self.post)(&event);
+            self.send(&event);
         }
         Ok(())
     }
@@ -310,14 +333,6 @@ mod tests {
     const PIXELS_Y: u32 = 96;
     const PIXELS_X: u32 = 97;
 
-    fn injector() -> MacInjector {
-        MacInjector {
-            post: |_| panic!("a test must not post"),
-            // So that the real pointer plays no part.
-            sent: Some((Point { x: 100., y: 100. }, Instant::now() + SETTLE * 100)),
-            ..MacInjector::default()
-        }
-    }
     fn kind(event: &Made) -> u32 {
         unsafe { CGEventGetType(event.0) }
     }
@@ -330,7 +345,7 @@ mod tests {
 
     #[test]
     fn shortcuts_carry_their_modifiers() {
-        let mut mac = injector();
+        let mut mac = MacInjector::for_tests();
         let command = mac.make_key(0xE3, Press::Down).unwrap().unwrap();
         assert_eq!((kind(&command), field(&command, CODE)), (12, 55));
         assert_eq!(flags(&command) & 0x10_0008, 0x10_0008);
@@ -352,13 +367,16 @@ mod tests {
 
     #[test]
     fn arrows_look_like_those_of_a_real_keyboard() {
-        let arrow = injector().make_key(0x4F, Press::Down).unwrap().unwrap();
+        let arrow = MacInjector::for_tests()
+            .make_key(0x4F, Press::Down)
+            .unwrap()
+            .unwrap();
         assert_eq!(flags(&arrow) & 0xA0_0000, 0xA0_0000);
     }
 
     #[test]
     fn clicks_count_and_drags_are_drags() {
-        let mut mac = injector();
+        let mut mac = MacInjector::for_tests();
         for count in 1..=2 {
             for (down, wanted) in [(true, 1), (false, 2)] {
                 let event = mac.make_button(Button::Left, down).unwrap();
@@ -380,8 +398,26 @@ mod tests {
     }
 
     #[test]
+    fn everything_sent_is_marked_as_ours() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SENT: AtomicU32 = AtomicU32::new(0);
+        let mut mac = MacInjector {
+            post: |event| {
+                assert_eq!(field(event, USER_DATA), OURS);
+                SENT.fetch_add(1, Ordering::SeqCst);
+            },
+            ..MacInjector::for_tests()
+        };
+        mac.motion(1., 1.).unwrap();
+        mac.key(0x04, Press::Down).unwrap();
+        mac.button(Button::Left, true).unwrap();
+        mac.wheel(1., 1.).unwrap();
+        assert_eq!(SENT.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
     fn slow_scrolling_adds_up() {
-        let mut mac = injector();
+        let mut mac = MacInjector::for_tests();
         assert!(mac.make_wheel(0.5, 0.5).unwrap().is_none());
         let wheel = mac.make_wheel(0.5, 2.75).unwrap().unwrap();
         assert_eq!((field(&wheel, PIXELS_X), field(&wheel, PIXELS_Y)), (1, 3));

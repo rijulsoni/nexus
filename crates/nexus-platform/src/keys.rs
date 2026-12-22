@@ -36,6 +36,14 @@ pub fn mac_code(usage: u32) -> Option<u16> {
     })
 }
 
+/// The other way round. Where two keys share a code, the one a Mac keyboard has.
+pub fn usage_of(code: u16) -> Option<u32> {
+    let common = (0x68..=0x6F).chain(0x04..=0xE7);
+    common
+        .into_iter()
+        .find(|usage| mac_code(*usage) == Some(code))
+}
+
 const CONTROL: u64 = 0x4_0000;
 const SHIFT: u64 = 0x2_0000;
 const OPTION: u64 = 0x8_0000;

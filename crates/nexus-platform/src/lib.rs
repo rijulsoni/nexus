@@ -4,7 +4,11 @@ use std::fmt;
 
 pub mod keys;
 #[cfg(target_os = "macos")]
+mod mac_capture;
+#[cfg(target_os = "macos")]
 mod mac_input;
+#[cfg(target_os = "macos")]
+pub use mac_capture::{Capture, Ended};
 #[cfg(target_os = "macos")]
 pub use mac_input::MacInjector;
 
