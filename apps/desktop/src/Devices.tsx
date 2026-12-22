@@ -180,6 +180,7 @@ export function Devices(props: Props) {
         <DeviceDialog
           fingerprint={open}
           label={labels[open] ?? NO_LABEL}
+          controllable={Boolean(props.control?.supported)}
           onLabel={(label) => props.onLabel(open, label)}
           onClose={() => setOpen(undefined)}
           onRevoke={async () => {

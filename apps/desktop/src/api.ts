@@ -102,6 +102,11 @@ export const api = {
   controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
     call<Permission | null>("control_answer", { id, allow, prompt }),
   controlStop: () => call<void>("control_stop"),
+  /** The computers that may use this one without being asked about. */
+  unattended: () => call<string[]>("unattended"),
+  /** Resolves to what macOS still has to allow, or null once it is done. */
+  unattendedSet: (fingerprint: string, on: boolean, prompt: boolean) =>
+    call<Permission | null>("unattended_set", { fingerprint, on, prompt }),
   clipStatus: () => call<Clip>("clip_status"),
   clipSet: (on: boolean) => call<void>("clip_set", { on }),
   openPasteSettings: () => call<void>("open_paste_settings"),

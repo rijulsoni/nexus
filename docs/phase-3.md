@@ -18,11 +18,14 @@
 
 Sessions need an address that reaches the other computer. A private network such as Tailscale gives one, without a server of our own. Its address goes into the details of the computer in NEXUS. Discovery does not work there. This has not been tried.
 
-Still missing for a computer nobody sits at: someone has to press **Allow**, and a locked screen ends control.
+For a computer nobody sits at, turn on **It may use this computer without asking** there, in the details of the computer that will use it. It then stays awake and unlocked while NEXUS runs. This has not been tried between two computers.
+
+Still missing: NEXUS does not start by itself when the computer does, a locked screen cannot be unlocked from elsewhere, and a closed lid puts most laptops to sleep.
 
 ## To check on two computers
 
 1. Permission: NEXUS appears under Screen & System Audio Recording, and works after macOS reopened it.
 2. Delay while typing and dragging, on Wi-Fi and over a private network. Text at normal size is readable.
 3. Command + C, V, Tab, Q and W: which of them reach the other computer and which act here.
-4. Stop, locking and closing the picture end the capture. The purple macOS indicator goes away.
+4. Without asking: it starts at once, still works after an hour untouched, and asks again after **Stop** and after the computer was removed and paired anew.
+5. Stop, locking and closing the picture end the capture. The purple macOS indicator goes away.

@@ -156,7 +156,32 @@ pub fn list() -> Result<Vec<String>> {
     Ok(peers)
 }
 
+fn unattended_path(fingerprint: &str) -> Result<PathBuf> {
+    Ok(cert_path(fingerprint)?.with_extension("unattended"))
+}
+
+/// Whether the user of this computer lets that one use it without being asked each time.
+pub fn unattended(fingerprint: &str) -> bool {
+    get(fingerprint).is_ok() && unattended_path(fingerprint).is_ok_and(|path| path.is_file())
+}
+
+/// Only for a computer that is trusted already. Ends together with the trust.
+pub fn set_unattended(fingerprint: &str, on: bool) -> Result<()> {
+    let path = unattended_path(fingerprint)?;
+    if on {
+        get(fingerprint)?;
+        fs::write(path, [])?;
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn revoke(fingerprint: &str) -> Result<()> {
+    // First, so that pairing again never brings it back.
+    set_unattended(fingerprint, false)?;
     let path = cert_path(fingerprint)?;
     fs::remove_file(path)?;
     Ok(())
@@ -182,6 +207,17 @@ mod tests {
         assert!(list()?.is_empty());
         add_certificate(cert.as_ref(), &fingerprint)?;
         assert_eq!(list()?, vec![canonical(&fingerprint)?]);
+        assert!(!unattended(&fingerprint));
+        set_unattended(&fingerprint, false)?;
+        set_unattended(&fingerprint, true)?;
+        assert!(unattended(&fingerprint));
+        assert_eq!(list()?, vec![canonical(&fingerprint)?]);
+        revoke(&fingerprint)?;
+        assert!(!unattended(&fingerprint));
+        assert!(set_unattended(&fingerprint, true).is_err());
+        // Trust that comes back does not bring it along.
+        add_certificate(cert.as_ref(), &fingerprint)?;
+        assert!(!unattended(&fingerprint));
         revoke(&fingerprint)?;
         assert!(get(&fingerprint).is_err());
         assert_eq!(fs::read_dir(&directory)?.count(), 0);

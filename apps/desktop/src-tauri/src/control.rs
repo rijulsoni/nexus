@@ -1,14 +1,21 @@
 //! Using this computer's keyboard and mouse on another one, and letting another one use this.
-//! One of the two at a time, and never without a yes from the person at the controlled one.
+//! One of the two at a time, and never without a yes from the person at the controlled one, given
+//! each time or once for a computer that may come without being asked.
 #[cfg(any(target_os = "macos", windows))]
 use crate::show;
 use crate::{split_permission, text, App, Reply};
 use nexus_control::{Button, Event, Frame};
-use nexus_transport::control::{Connection, Taken};
+use nexus_transport::{
+    control::{Connection, Taken},
+    trust,
+};
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 use tauri::{ipc::Response, AppHandle, State};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -22,7 +29,12 @@ pub struct Control {
     outgoing: Option<Outgoing>,
     /// How the last use of another computer ended.
     note: Option<Note>,
+    /// Someone here stopped that computer, so it is asked about again for a while.
+    stopped: Option<(String, Instant)>,
 }
+
+/// How long someone who pressed Stop is asked before that computer comes back.
+const RESPITE: Duration = Duration::from_secs(5 * 60);
 
 /// Another computer waits for an answer. Its number keeps a late yes from reaching the next one.
 struct Asked {
@@ -161,6 +173,12 @@ impl Control {
             peer: outgoing.peer.clone(),
             on_left: outgoing.on_left?,
         })
+    }
+    /// Whether someone here stopped that computer a short while ago.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn was_stopped(&self, peer: &str) -> bool {
+        let stopped = self.stopped.as_ref();
+        stopped.is_some_and(|(who, when)| who == peer && when.elapsed() < RESPITE)
     }
     fn asking(&self, id: u64) -> Option<&Asked> {
         self.asked.as_ref().filter(|asked| asked.id == id)
@@ -398,9 +416,49 @@ pub async fn control_answer(
 /// End the control another computer has over this one.
 #[tauri::command]
 pub fn control_stop(app: State<'_, App>) {
-    if let Some(hosted) = app.control.lock().unwrap().hosted.take() {
+    let mut state = app.control.lock().unwrap();
+    if let Some(hosted) = state.hosted.take() {
         let _ = hosted.stop.send(());
+        state.stopped = Some((hosted.peer, Instant::now()));
     }
+}
+
+/// The computers that may use this one without being asked about.
+#[tauri::command]
+pub async fn unattended() -> Reply<Vec<String>> {
+    let peers = trust::list().map_err(text)?;
+    Ok(peers
+        .into_iter()
+        .filter(|peer| trust::unattended(peer))
+        .collect())
+}
+
+/// Let a computer see and use this one without being asked about. Returns the missing permission
+/// instead of turning it on, because nobody may be here to give it later.
+#[tauri::command]
+pub async fn unattended_set(
+    handle: AppHandle,
+    app: State<'_, App>,
+    fingerprint: String,
+    on: bool,
+    prompt: bool,
+) -> Reply<Option<Permission>> {
+    if on {
+        if let Some(permission) = missing(prompt)?.or_else(|| missing_screen(prompt)) {
+            return Ok(Some(permission));
+        }
+    }
+    trust::set_unattended(&fingerprint, on).map_err(text)?;
+    app.control
+        .lock()
+        .unwrap()
+        .stopped
+        .take_if(|(peer, _)| *peer == fingerprint);
+    if on && crate::port_of(&mut *app.session.lock().await).is_none() {
+        crate::set_listening(handle, app.clone(), true).await?;
+    }
+    crate::stay_awake(&app).await;
+    Ok(None)
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -425,14 +483,7 @@ mod live {
     use super::*;
     use nexus_control::Side;
     use nexus_platform::{come_back, screen_locked, Capture, EdgeWatch, SystemInjector};
-    use nexus_transport::{
-        control::{self, Pictures, Turn, Way},
-        trust,
-    };
-    use std::{
-        sync::atomic::{AtomicBool, Ordering},
-        time::Duration,
-    };
+    use nexus_transport::control::{self, Pictures, Turn, Way};
     use tauri::{async_runtime::spawn, Manager};
     /// About a second of the fastest mice. More than this waiting means the other side hangs.
     const QUEUE: usize = 1024;
@@ -743,6 +794,12 @@ mod live {
         let watched = AtomicBool::new(false);
         let approve = async |wish: control::Wish| {
             watched.store(wish.screen, Ordering::SeqCst);
+            // Without a permission somebody has to come here anyway.
+            let ready = matches!(missing(false), Ok(None))
+                && (!wish.screen || missing_screen(false).is_none());
+            if ready && trust::unattended(peer) && !app.control.lock().unwrap().was_stopped(peer) {
+                return true;
+            }
             let (answer, answered) = oneshot::channel();
             let peer = peer.to_owned();
             app.control.lock().unwrap().asked = Some(Asked {
@@ -790,6 +847,18 @@ mod live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_was_stopped_here_is_asked_about_for_a_while() {
+        let mut state = Control::default();
+        assert!(!state.was_stopped("B"));
+        state.stopped = Some(("B".into(), Instant::now()));
+        assert!(state.was_stopped("B") && !state.was_stopped("C"));
+        state.stopped = Instant::now()
+            .checked_sub(RESPITE)
+            .map(|when| ("B".into(), when));
+        assert!(!state.was_stopped("B"));
+    }
 
     #[test]
     fn a_late_answer_never_reaches_the_next_question() {

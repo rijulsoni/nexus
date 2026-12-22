@@ -24,6 +24,7 @@ let control: { supported: boolean; asked: object | null; hosted: string | null; 
 };
 // Sample copied text: macOS asks until settings were opened, the other computer joins later.
 let clip = { supported: true, on: false, blocked: "asks" as string | null, partners: [] as string[] };
+let unattended: string[] = [];
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -156,6 +157,16 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "control_stop":
       control = { ...control, hosted: null };
       return;
+    case "unattended":
+      return [...unattended];
+    case "unattended_set":
+      if (args.on && (!allowed || Date.now() < allowed)) return { limited: false, split: true };
+      unattended = unattended.filter((peer) => peer !== args.fingerprint);
+      if (args.on) {
+        unattended.push(String(args.fingerprint));
+        listening = true;
+      }
+      return null;
     case "clip_status":
       return { ...clip, blocked: clip.on ? clip.blocked : null };
     case "clip_set":

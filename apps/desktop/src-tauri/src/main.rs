@@ -48,6 +48,9 @@ struct App {
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
     clip: clip::Clip,
+    /// While another computer may come without being asked about.
+    #[cfg(any(target_os = "macos", windows))]
+    awake: Mutex<Option<nexus_platform::Awake>>,
     /// What the user calls the other computers, by fingerprint. Only for showing.
     names: Mutex<HashMap<String, String>>,
     /// Lets one computer at a time control this one.
@@ -245,6 +248,7 @@ async fn peers() -> Reply<Vec<String>> {
 async fn revoke(app: State<'_, App>, fingerprint: String) -> Reply<()> {
     trust::revoke(&fingerprint).map_err(text)?;
     app.links.lock().unwrap().remove(&fingerprint);
+    stay_awake(&app).await;
     Ok(())
 }
 
@@ -347,7 +351,30 @@ async fn set_listening(handle: AppHandle, app: State<'_, App>, on: bool) -> Repl
         });
         *slot = Some(started(ready_rx, stop_tx, task).await?);
     }
+    drop(slot);
+    stay_awake(&app).await;
     Ok(())
+}
+
+fn expects_someone() -> bool {
+    trust::list().is_ok_and(|peers| peers.iter().any(|peer| trust::unattended(peer)))
+}
+
+/// A computer that sleeps or locks itself cannot be used from elsewhere. So it stays awake while
+/// it accepts connections and another one may come without being asked about.
+async fn stay_awake(app: &App) {
+    let wanted = port_of(&mut *app.session.lock().await).is_some() && expects_someone();
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let mut awake = app.awake.lock().unwrap();
+        if !wanted {
+            *awake = None;
+        } else if awake.is_none() {
+            *awake = nexus_platform::Awake::start();
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = wanted;
 }
 
 #[derive(Serialize)]
@@ -753,6 +780,16 @@ fn main() {
             if let Err(error) = overlay::start(app.handle()) {
                 eprintln!("no island: {error}");
             }
+            // Nobody may be here to turn it on after a restart.
+            if expects_someone() {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let app = handle.state::<App>();
+                    if let Err(error) = set_listening(handle.clone(), app, true).await {
+                        eprintln!("cannot accept connections: {error}");
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -778,6 +815,8 @@ fn main() {
             control::control_leave,
             control::control_answer,
             control::control_stop,
+            control::unattended,
+            control::unattended_set,
             control::screen_start,
             control::screen_input,
             control::screen_next,

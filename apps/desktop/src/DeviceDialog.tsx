@@ -1,11 +1,14 @@
-import { useState } from "react";
-import { api, type Label, type Timing } from "./api";
-import { ErrorNote, Fingerprint, Modal } from "./ui";
+import { useCallback, useEffect, useState } from "react";
+import { api, type Label, type Permission, type Timing } from "./api";
+import { ControlPermission } from "./ControlDialogs";
+import { ErrorNote, Fingerprint, Modal, Switch } from "./ui";
 
 export function DeviceDialog(props: {
   fingerprint: string;
   label: Label;
   onLabel: (label: Label) => void;
+  /** This system can be controlled. */
+  controllable: boolean;
   onRevoke: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -14,6 +17,36 @@ export function DeviceDialog(props: {
   const [measuring, setMeasuring] = useState(false);
   const [timing, setTiming] = useState<Timing>();
   const [error, setError] = useState<string>();
+  const [unattended, setUnattended] = useState<boolean>();
+  const [asking, setAsking] = useState(false);
+  const [permission, setPermission] = useState<Permission>();
+
+  const look = useCallback(async () => {
+    setUnattended((await api.unattended()).includes(fingerprint));
+  }, [fingerprint]);
+  useEffect(() => {
+    look().catch((reason) => setError(String(reason)));
+  }, [look]);
+
+  const turnOn = useCallback(
+    async (prompt: boolean) => {
+      const missing = await api.unattendedSet(fingerprint, true, prompt);
+      await look();
+      return missing;
+    },
+    [fingerprint, look],
+  );
+  async function setAlways(on: boolean) {
+    setError(undefined);
+    setAsking(false);
+    try {
+      if (on) setPermission((await turnOn(false)) ?? undefined);
+      else await api.unattendedSet(fingerprint, false, false);
+      await look();
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
 
   async function measure() {
     setMeasuring(true);
@@ -38,6 +71,11 @@ export function DeviceDialog(props: {
     }
   }
 
+  if (permission) {
+    return (
+      <ControlPermission permission={permission} retry={turnOn} onClose={() => setPermission(undefined)} />
+    );
+  }
   return (
     <Modal title={label.name || "Unnamed computer"} onClose={props.onClose}>
       <div className="pair-fields">
@@ -72,6 +110,27 @@ export function DeviceDialog(props: {
           {measuring ? "Measuring…" : "Measure"}
         </button>
       </div>
+      {props.controllable && (
+        <Switch
+          label="It may use this computer without asking"
+          hint="For when nobody is here to press Allow"
+          on={Boolean(unattended) || asking}
+          disabled={unattended === undefined}
+          onChange={(on) => (on ? setAsking(true) : void setAlways(false))}
+        />
+      )}
+      {asking && (
+        <div className="line fix" role="alert">
+          <small>
+            {label.name || "That computer"} can then see and control this one at any time. This
+            computer stays awake and unlocked, so anyone near it can use it too.
+          </small>
+          <button onClick={() => setAsking(false)}>Cancel</button>
+          <button className="primary" onClick={() => void setAlways(true)}>
+            Turn on
+          </button>
+        </div>
+      )}
       <ErrorNote>{error}</ErrorNote>
       <div className="code">
         <Fingerprint value={fingerprint} />

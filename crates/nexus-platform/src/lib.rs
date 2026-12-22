@@ -3,6 +3,8 @@
 use std::fmt;
 
 #[cfg(any(target_os = "macos", windows))]
+mod awake;
+#[cfg(any(target_os = "macos", windows))]
 pub mod clip;
 #[cfg(any(target_os = "macos", windows))]
 mod edge;
@@ -43,6 +45,9 @@ pub use {
     win_input::WindowsInjector as SystemInjector,
     win_screen::ScreenShare,
 };
+
+#[cfg(any(target_os = "macos", windows))]
+pub use awake::Awake;
 
 /// How often capture asks the system whether it should end. Asking takes time during which
 /// input waits, so it must not happen for every event.

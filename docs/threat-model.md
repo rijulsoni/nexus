@@ -16,7 +16,7 @@ The desktop WebView loads bundled content under a strict CSP and may call only t
 
 These rules hold in the engine and the desktop app. They are tested over loopback, not yet between two computers.
 
-- Nothing is carried out before the user of the controlled computer agrees. An unanswered request expires after 60 seconds, and one computer controls it at a time.
+- Nothing is carried out before the user of the controlled computer agrees, each time or once and for all for a computer (see below). An unanswered request expires after 60 seconds, and one computer controls it at a time.
 - One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time, in the window and in the menu bar.
 - Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
@@ -30,9 +30,18 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 ### Showing the screen
 
-- The screen is captured only after someone at that computer pressed **Allow** on a question that says so, and only until control ends. Trust and the screen lock are checked as for control.
+- The screen is captured only after someone at that computer pressed **Allow** on a question that says so, or let that computer come without being asked, and only until control ends. Trust and the screen lock are checked as for control.
 - Everything on the main display is sent, including notifications and passwords that are shown. The window and macOS both show that it goes on.
 - Pictures are sent over the authenticated session only, and never stored on either side.
+
+### Use without asking
+
+- **It may use this computer without asking** is off for every computer. It is turned on per trusted computer, only at the computer that is to be used, and never over the network. It covers the keyboard, the mouse and the screen.
+- Whoever holds that other computer, unlocked, can then use this one at any time. Removing the computer ends it, and pairing again does not bring it back.
+- While it is on and connections are accepted, this computer does not lock or sleep by itself, so anyone near it can use it. Locking it by hand still ends control, and it cannot be unlocked from elsewhere.
+- It is shown as always, with **Stop**. After **Stop**, that computer is asked about again for five minutes.
+- NEXUS accepts connections as soon as it starts while this is on for any computer.
+- The setting is an empty file next to the trusted certificate. Programs that run as this user could create it, just as they could add a trusted certificate.
 
 ### Copied text
 
