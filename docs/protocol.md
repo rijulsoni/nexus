@@ -26,7 +26,7 @@ Each WebSocket binary frame is one Noise message. The phone sends the first hand
 
 - Keys, buttons and scrolling travel on the stream. Each carries the lease and a sequence number that counts up by one. A gap or a foreign lease ends control.
 - Pointer movement travels in datagrams that hold the total movement since the lease began, so a lost one is made up for by the next. Every stream message repeats that total, so a click lands where the pointer was.
-- Keys are USB HID usages, which name the physical key. A repeated key-down means the key is still held.
+- Keys are USB HID usages, which name the physical key. `Request` may say which system the controlling computer runs, and the controlled one then translates shortcuts if its own differs. A repeated key-down means the key is still held.
 - `Request` names the edge of the controlled computer that leads back. When the pointer is pushed over it, the controlled computer sends the lease again with the height, from 0 to 1, and carries out nothing until `Enter`, which says at what height the pointer comes in again. The lease and the beats go on meanwhile. The pointer does not leave while a key or button is held.
 - With `screen` in the `Request`, the controlling computer opens one more bidirectional stream after the lease and writes one byte. The other computer answers with video of its main display: for each picture one byte, 1 if it needs none before it, a four-byte big-endian length of at most 8 MiB, and H.264 with start codes. `Point` then places the pointer on that display, from 0 to 1 in each direction. The end of either stream ends control.
 - A beat goes out every 250 ms. After 1.5 seconds without a message the controlled computer ends the lease.

@@ -35,4 +35,8 @@
 - Windows drops hooks that answer too slowly, without saying so. The keyboard and mouse then work here again, but a key held at that moment stays down on the other computer until control ends.
 - Programs run as administrator neither receive shared input nor let it be captured, unless NEXUS runs that way too.
 
-Keys keep their position, so Command on a Mac is the Windows key on a PC. Copying there takes Control + C.
+Between a Mac and a PC, shortcuts are translated on the computer being controlled (`nexus-control/src/habits.rs`), so everyone keeps their own:
+
+- From a PC to a Mac: Control acts as Command, and the Windows key as Control. Stopping a program in Terminal therefore takes Windows + C. Alt + Tab, Alt + F4, Control + Y, Home, End and moving by word also act as on a PC.
+- From a Mac to a PC: Command acts as Control, and Control stays Control. Command + Tab, Q, Space and the arrows, and Option with the arrows, also act as on a Mac.
+- Between two equal systems nothing is changed. Both computers need a version that says which system it runs. Without that, keys keep their position.

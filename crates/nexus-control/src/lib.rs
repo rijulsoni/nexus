@@ -1,6 +1,7 @@
 //! Sharing a keyboard and mouse between two trusted computers: the rules, without any
 //! network or operating system. The computer being controlled grants a lease, and every
 //! input names it. Ending the lease, for whatever reason, lets go of everything held.
+pub mod habits;
 pub mod wire;
 
 use std::collections::BTreeSet;

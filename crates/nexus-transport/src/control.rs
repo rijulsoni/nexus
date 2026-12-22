@@ -1,6 +1,7 @@
 //! Keyboard and mouse sharing over an authenticated connection.
 use super::{Error, Result};
 use nexus_control::{
+    habits::{Habits, System},
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
     Event, Frame, Injector, Lease, Sender, Side,
 };
@@ -114,6 +115,7 @@ pub async fn drive(
             Way::Screen => 0,
         },
         screen: way == Way::Screen,
+        system: System::here().map_or(0, System::number),
     };
     write(&mut tx, &request).await?;
     // A little longer than the other side waits, so that its answer arrives.
@@ -330,9 +332,15 @@ pub async fn host<I: Injector>(
     };
     let id = owner.next_lease();
     let way_back = Side::from_number(request.back);
+    let injector = Habits::new(
+        injector,
+        System::from_number(request.system),
+        System::here(),
+    );
     let lease = Mutex::new(Lease::new(id, injector).with_way_back(way_back));
-    let lock =
-        || -> MutexGuard<'_, Lease<I>> { lease.lock().unwrap_or_else(|error| error.into_inner()) };
+    let lock = || -> MutexGuard<'_, Lease<Habits<I>>> {
+        lease.lock().unwrap_or_else(|error| error.into_inner())
+    };
     let granted = Answer {
         lease: id,
         reason: String::new(),
@@ -341,7 +349,7 @@ pub async fn host<I: Injector>(
     write(&mut tx, &granted).await?;
 
     let (left, mut leaving) = mpsc::unbounded_channel();
-    let check_edge = |lease: &mut Lease<I>| {
+    let check_edge = |lease: &mut Lease<Habits<I>>| {
         if let Some(height) = lease.take_leaving() {
             let _ = left.send(height);
         }
@@ -814,6 +822,44 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(any(target_os = "macos", windows))]
+    #[tokio::test]
+    async fn copying_works_from_the_other_kind_of_computer() -> Result<()> {
+        let (other, pressed, arrived) = match System::here() {
+            Some(System::Mac) => (System::Windows, 0xE0, 0xE3),
+            _ => (System::Mac, 0xE3, 0xE0),
+        };
+        let pair = pair().await?;
+        let mut host = serve(&pair.far, &Owner::default());
+        host.answer.take().unwrap().send(true).unwrap();
+        let (mut tx, mut rx) = pair.near.open_bi().await?;
+        let request = Request {
+            version: VERSION,
+            back: 0,
+            screen: false,
+            system: other.number(),
+        };
+        write(&mut tx, &request).await?;
+        let mut sender = Sender::new(read::<Answer>(&mut rx).await?.lease);
+        for event in [key(pressed, true), key(6, true)] {
+            write(&mut tx, &sender.action(event).unwrap()).await?;
+        }
+        host.seen.until("key 6 Down").await;
+        // Whatever was pressed instead is let go of when control ends.
+        tx.finish()?;
+        let _ = timeout(Duration::from_secs(5), host.task).await??;
+        let mut log = host.seen.log();
+        assert_eq!(
+            log[..2],
+            [format!("key {arrived} Down"), "key 6 Down".into()]
+        );
+        log[2..].sort();
+        let mut released = [format!("key {arrived} Up"), "key 6 Up".into()];
+        released.sort();
+        assert_eq!(log[2..], released);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_silent_computer_loses_control() -> Result<()> {
         let pair = pair().await?;
@@ -825,6 +871,7 @@ mod tests {
             version: VERSION,
             back: 0,
             screen: false,
+            system: 0,
         };
         write(&mut tx, &request).await?;
         let lease = read::<Answer>(&mut rx).await?.lease;

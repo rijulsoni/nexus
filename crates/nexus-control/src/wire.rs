@@ -113,6 +113,10 @@ pub struct Request {
     /// single byte, and gets video on it.
     #[prost(bool, tag = "3")]
     pub screen: bool,
+    /// What the controlling computer runs: 1 macOS, 2 Windows. Zero when it does not say, and
+    /// then its shortcuts are not translated.
+    #[prost(uint32, tag = "4")]
+    pub system: u32,
 }
 
 /// From the computer being controlled: a lease first, then the same lease each time the
