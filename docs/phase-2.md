@@ -5,7 +5,7 @@
 | Plan item | State |
 | --- | --- |
 | Input interfaces and mock backend | Done: `nexus-control` |
-| Control request, approval, one active owner | Done in the engine and the macOS app. Tested over loopback and with sample data in the browser |
+| Control request, approval, one active owner | Done in the engine and the app. Tested over loopback and with sample data in the browser |
 | Reliable keys and buttons, sequence and lease checks | Done |
 | Release everything on disconnect, silence, revocation, lock or stop | Done in the engine |
 | Pointer movement in datagrams, loss and stale state | Done |
@@ -13,11 +13,21 @@
 | macOS: capture input and an emergency shortcut | Written. Real macOS events are read in tests; the tap itself has not been switched on yet |
 | Screen edges and arrangement | Open |
 | Text clipboard between computers | Open |
-| Dashboard: ask, approve, stop, permission steps | Done for macOS |
+| Dashboard: ask, approve, stop, permission steps | Done |
 | Dashboard: layout, tray | Open |
-| Windows adapter | Open, needs the PC |
+| Windows: carry out and capture input | Written. Key tables, shortcut and pointer rules are tested on a Mac. The Windows calls are only type-checked and have never run |
 
 ## Next
 
-1. Write the Windows adapter, so that a Mac and a PC can control each other.
+1. Build on the PC and run `cargo test --locked --workspace` there.
 2. On two computers, try typing, shortcuts, drags, double clicks and the escape shortcut for real, with permission.
+
+## To check on the PC
+
+- Pointer: exact places with display scaling and two displays, and no drift while a Mac is controlled from the PC.
+- Keys: AltGr, right Shift, Num Lock, Pause, Print Screen, and that the Windows key opens nothing here while it is used on the other computer.
+- Coming back: Control + Alt + Windows + Escape, Windows + L, and Control + Alt + Delete.
+- Windows drops hooks that answer too slowly, without saying so. The keyboard and mouse then work here again, but a key held at that moment stays down on the other computer until control ends.
+- Programs run as administrator neither receive shared input nor let it be captured, unless NEXUS runs that way too.
+
+Keys keep their position, so Command on a Mac is the Windows key on a PC. Copying there takes Control + C.

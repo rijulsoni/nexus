@@ -7,10 +7,49 @@ pub mod keys;
 mod mac_capture;
 #[cfg(target_os = "macos")]
 mod mac_input;
+#[cfg(any(windows, all(test, target_os = "macos")))]
+mod pc;
+#[cfg(any(target_os = "macos", windows))]
+mod reader;
+#[cfg(windows)]
+mod win_capture;
+#[cfg(windows)]
+mod win_input;
 #[cfg(target_os = "macos")]
-pub use mac_capture::{Capture, Ended};
-#[cfg(target_os = "macos")]
-pub use mac_input::MacInjector;
+pub use {mac_capture::Capture, mac_input::MacInjector as SystemInjector};
+#[cfg(windows)]
+pub use {win_capture::Capture, win_input::WindowsInjector as SystemInjector};
+
+/// How often capture asks the system whether it should end. Asking takes time during which
+/// input waits, so it must not happen for every event.
+#[cfg(any(target_os = "macos", windows))]
+const CHECK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Why capture ended by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// Control, Option, Command and Escape. On Windows Control, Alt, Windows and Escape.
+    Shortcut,
+    /// The receiver of the events is gone or cannot keep up.
+    Receiver,
+    /// The system stopped handing events over, so key releases may have been missed.
+    Interrupted,
+    Locked,
+    /// A password field on this Mac hides the keyboard from programs, so typing would go
+    /// there and not to the other computer.
+    PasswordField,
+}
+impl fmt::Display for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Shortcut => "control returned to this computer",
+            Self::Receiver => "the other computer could not keep up",
+            Self::Interrupted => "this computer interrupted sharing",
+            Self::Locked => "this computer was locked",
+            Self::PasswordField => "a password field on this computer is active",
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -72,9 +111,42 @@ pub fn preflight() -> Permissions {
 }
 
 /// Whether the screen is locked. Systems without a check here report `false`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn screen_locked() -> bool {
     false
+}
+
+#[cfg(windows)]
+pub fn screen_locked() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
+    };
+    let mut data = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: both places are valid to write. The result is read only when it is large enough,
+    // and freed once.
+    unsafe {
+        let found = WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut data,
+            &mut size,
+        );
+        if found == 0 || data.is_null() {
+            // Not knowing must not leave a locked computer open to control.
+            return true;
+        }
+        let mut locked = true;
+        if size as usize >= size_of::<WTSINFOEXW>() {
+            let info = data.cast::<WTSINFOEXW>().read_unaligned();
+            let flags = info.Data.WTSInfoExLevel1.SessionFlags;
+            locked = info.Level != 1 || flags != WTS_SESSIONSTATE_UNLOCK as i32;
+        }
+        WTSFreeMemory(data.cast());
+        locked
+    }
 }
 
 #[cfg(target_os = "macos")]

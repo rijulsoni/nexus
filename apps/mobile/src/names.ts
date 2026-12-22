@@ -7,6 +7,6 @@ export function safeName(name: string): string {
     .replace(/^[.\s]+|[.\s]+$/g, "");
   const dot = plain.lastIndexOf(".");
   const end = dot > 0 && plain.length - dot <= 12 ? plain.slice(dot) : "";
-  const stem = [...plain.slice(0, plain.length - end.length)].slice(0, 80).join("");
+  const stem = [...plain.slice(0, plain.length - end.length)].slice(0, 60).join("");
   return (stem || "file") + end;
 }

@@ -248,7 +248,11 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     );
   } else if (outgoing?.driving) {
     title = `You are using ${other}`;
-    detail = "Press Control + Option + Command + Esc to come back to this computer.";
+    detail = `Press ${
+      status.platform.startsWith("windows")
+        ? "Control + Alt + Windows + Esc"
+        : "Control + Option + Command + Esc"
+    } to come back to this computer.`;
   } else if (outgoing) {
     title = `Asking ${other}`;
     detail = "Press Allow there. The question stays open for a minute.";

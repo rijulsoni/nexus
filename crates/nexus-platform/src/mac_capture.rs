@@ -4,18 +4,18 @@
 use crate::{
     keys::{modifier, usage_of},
     mac_input::OURS,
-    screen_locked,
+    reader::{Reader, Verdict},
+    screen_locked, Ended, CHECK,
 };
 use nexus_control::{Button, Event};
 use std::{
-    collections::BTreeSet,
     ffi::c_void,
-    fmt,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
     thread::JoinHandle,
+    time::Instant,
 };
 
 type Ref = *mut c_void;
@@ -68,59 +68,8 @@ const CAPS_LOCK: u32 = 0x39;
 /// Control, Option and Command.
 const SHORTCUT: u64 = 0x4_0000 | 0x8_0000 | 0x10_0000;
 
-/// Why capture ended by itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ended {
-    /// Control, Option, Command and Escape.
-    Shortcut,
-    /// The receiver of the events is gone or cannot keep up.
-    Receiver,
-    /// macOS switched the tap off, so key releases may have been missed.
-    Interrupted,
-    Locked,
-    /// A password field on this Mac hides the keyboard from programs, so typing would go
-    /// there and not to the other computer.
-    PasswordField,
-}
-impl fmt::Display for Ended {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Shortcut => "control returned to this Mac",
-            Self::Receiver => "the other computer could not keep up",
-            Self::Interrupted => "macOS interrupted sharing",
-            Self::Locked => "this Mac was locked",
-            Self::PasswordField => "a password field on this Mac is active",
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Verdict {
-    /// This Mac handles the event as usual.
-    Pass,
-    /// Only the other computer gets it.
-    Take,
-    Stop(Ended),
-}
-
-/// Turns macOS events into shared ones. Knows nothing of taps or threads.
-struct Reader {
-    /// Keys and buttons that went down while capturing.
-    keys: BTreeSet<u32>,
-    buttons: BTreeSet<Button>,
-    /// Returns false when the event could not be handed on.
-    give: Box<dyn FnMut(Event) -> bool + Send>,
-}
-
+/// Turns macOS events into shared ones.
 impl Reader {
-    fn give(&mut self, event: Event) -> Verdict {
-        if (self.give)(event) {
-            Verdict::Take
-        } else {
-            Verdict::Stop(Ended::Receiver)
-        }
-    }
-
     fn read(&mut self, kind: u32, event: Ref) -> Verdict {
         // SAFETY: the caller passes a valid event. Reading a missing field gives zero.
         let field = |field| unsafe { CGEventGetIntegerValueField(event, field) };
@@ -162,25 +111,6 @@ impl Reader {
             }
             _ => Verdict::Pass,
         }
-    }
-
-    fn button(&mut self, button: Button, down: bool) -> Verdict {
-        if down {
-            self.buttons.insert(button);
-        } else if !self.buttons.remove(&button) {
-            return Verdict::Pass;
-        }
-        self.give(Event::Button { button, down })
-    }
-
-    fn key(&mut self, usage: u32, down: bool) -> Verdict {
-        if down {
-            self.keys.insert(usage);
-        } else if !self.keys.remove(&usage) {
-            // Pressed before capture began, so this Mac is still waiting for the release.
-            return Verdict::Pass;
-        }
-        self.give(Event::Key { usage, down })
     }
 
     fn modifier(&mut self, usage: u32, flags: u64) -> Verdict {
@@ -274,11 +204,7 @@ impl Capture {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, started) = mpsc::channel();
         let state = State {
-            reader: Reader {
-                keys: BTreeSet::new(),
-                buttons: BTreeSet::new(),
-                give: Box::new(give),
-            },
+            reader: Reader::new(give),
             stop: stop.clone(),
             ended: None,
         };
@@ -337,18 +263,21 @@ fn capture(state: State, ready: &mpsc::Sender<bool>) -> Option<Ended> {
     };
     let _ = ready.send(tap.is_some());
     if tap.is_some() {
+        let mut checked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             // SAFETY: runs callbacks on this thread. `state` is only touched between runs.
             let ended = unsafe {
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, LOOK, true);
                 &mut (*state).ended
             };
-            // SAFETY: takes no arguments.
-            if ended.is_none() && unsafe { IsSecureEventInputEnabled() } {
-                *ended = Some(Ended::PasswordField);
-            }
-            if ended.is_none() && screen_locked() {
-                *ended = Some(Ended::Locked);
+            if ended.is_none() && checked.elapsed() >= CHECK {
+                checked = Instant::now();
+                // SAFETY: takes no arguments.
+                if unsafe { IsSecureEventInputEnabled() } {
+                    *ended = Some(Ended::PasswordField);
+                } else if screen_locked() {
+                    *ended = Some(Ended::Locked);
+                }
             }
             if ended.is_some() {
                 break;
@@ -378,16 +307,10 @@ mod tests {
     fn reader() -> (Reader, Seen) {
         let seen = Seen::default();
         let log = seen.clone();
-        let give = Box::new(move |event| {
+        let reader = Reader::new(move |event| {
             log.lock().unwrap().push(event);
             true
         });
-        let (keys, buttons) = (BTreeSet::new(), BTreeSet::new());
-        let reader = Reader {
-            keys,
-            buttons,
-            give,
-        };
         (reader, seen)
     }
     fn read(reader: &mut Reader, event: &Made) -> Verdict {

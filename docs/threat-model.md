@@ -23,6 +23,7 @@ The engine exists but no app starts it. When it is connected to one, these rules
 - What is typed is passed on in memory only. It is never logged or stored.
 - The question names the computer by the label saved here, closing it means no, and it disappears when the other side gives up. Answers carry the number of the question, so a late yes cannot approve someone else.
 - A computer cannot control another while it is being controlled, or the other way round.
+- On Windows, input is refused while the session is locked, or when NEXUS cannot tell. Capture ends when Windows shows a screen of its own, such as an administrator prompt. NEXUS does not ask to run as administrator.
 - A reconnected session never resumes control. It has to be asked for again.
 
 ### Phone control
@@ -36,7 +37,7 @@ The engine exists but no app starts it. When it is connected to one, these rules
 - Files from the phone go only into Downloads, as new files. Names lose any folder, leading dot and hidden or reordering characters, an existing file is never replaced, and an unfinished file is deleted. NEXUS never opens a received file. A phone can still fill the disk, at up to 4 GB per file.
 - Files go to the phone only when someone at the computer picks them in the system dialog or drops them on the window. The WebView never sees their paths. The phone keeps them inside the app until its user opens or saves them, and cleans their names in the same way.
 - One phone is connected at a time, and the dashboard names it and offers Stop. A new phone with the same code replaces the old one.
-- Locking the Mac disconnects the phone. Windows and Linux have no lock check yet.
+- Locking the computer disconnects the phone. The Windows check has not been tried yet, and Linux has none.
 - Held buttons are released when the phone disconnects or goes silent for six seconds.
 
 Before connecting two machines, test these failure cases.
@@ -49,4 +50,4 @@ Before connecting two machines, test these failure cases.
 | Old input arrives after a handoff | Reject stale session and ownership identifiers. |
 | User locks the screen or revokes access | Stop the affected session and require fresh approval. |
 
-These are design requirements. Input between two computers is implemented for macOS but has not run between two real computers yet.
+These are design requirements. Input between two computers is implemented for macOS and Windows but has not run between two real computers yet.

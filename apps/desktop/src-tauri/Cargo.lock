@@ -2368,6 +2368,7 @@ name = "nexus-platform"
 version = "0.1.0-dev"
 dependencies = [
  "nexus-control",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

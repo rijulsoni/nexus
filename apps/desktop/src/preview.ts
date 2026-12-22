@@ -91,7 +91,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       setTimeout(() => {
         if (!control.outgoing) return;
         control = { ...control, outgoing: { peer, driving: true } };
-        setTimeout(() => (control = { ...control, outgoing: null, note: { peer, text: "control returned to this Mac" } }), 3000);
+        setTimeout(() => (control = { ...control, outgoing: null, note: { peer, text: "control returned to this computer" } }), 3000);
       }, 2500);
       return null;
     }

@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub struct Control {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     last: u64,
     asked: Option<Asked>,
     hosted: Option<Hosted>,
@@ -24,13 +24,13 @@ struct Asked {
     answer: oneshot::Sender<bool>,
 }
 struct Hosted {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
     peer: String,
     stop: oneshot::Sender<()>,
 }
 struct Outgoing {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
     peer: String,
     driving: bool,
@@ -66,7 +66,7 @@ pub struct View {
 impl Control {
     fn view(&self) -> View {
         View {
-            supported: cfg!(target_os = "macos"),
+            supported: cfg!(any(target_os = "macos", windows)),
             asked: self.asked.as_ref().map(|asked| Question {
                 id: asked.id,
                 peer: asked.peer.clone(),
@@ -97,7 +97,8 @@ pub struct Permission {
     split: bool,
 }
 
-/// What macOS still has to allow, if anything. With `prompt` it shows its own dialog.
+/// What macOS still has to allow, if anything. With `prompt` it shows its own dialog. Windows
+/// asks for nothing.
 fn missing(prompt: bool) -> Reply<Option<Permission>> {
     match nexus_phone::system_control(prompt).map(drop) {
         Ok(()) => Ok(None),
@@ -123,8 +124,8 @@ pub async fn control_start(
     fingerprint: String,
     prompt: bool,
 ) -> Reply<Option<Permission>> {
-    if !cfg!(target_os = "macos") {
-        return Err("Sharing the keyboard and mouse works only on macOS so far.".into());
+    if !cfg!(any(target_os = "macos", windows)) {
+        return Err("Sharing the keyboard and mouse works only on macOS and Windows.".into());
     }
     let connection = app
         .connection(&fingerprint)
@@ -173,23 +174,23 @@ pub fn control_stop(app: State<'_, App>) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn start(_: AppHandle, _: String, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn welcome(_: &AppHandle, _: String, _: Connection) {}
 
-#[cfg(target_os = "macos")]
-use mac::start;
-#[cfg(target_os = "macos")]
-pub use mac::welcome;
+#[cfg(any(target_os = "macos", windows))]
+use live::start;
+#[cfg(any(target_os = "macos", windows))]
+pub use live::welcome;
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", windows))]
+mod live {
     use super::*;
-    use nexus_platform::{screen_locked, Capture, MacInjector};
+    use nexus_platform::{screen_locked, Capture, SystemInjector};
     use nexus_transport::{control, trust};
     use std::{
         sync::{Arc, Mutex},
@@ -326,7 +327,7 @@ mod mac {
         let injector = || {
             let peer = peer.to_owned();
             app.control.lock().unwrap().hosted = Some(Hosted { id, peer, stop });
-            Ok(MacInjector::default())
+            Ok(SystemInjector::default())
         };
         control::host(connection, &app.owner, approve, allowed, stopped, injector)
             .await

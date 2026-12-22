@@ -45,7 +45,7 @@ struct App {
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
     /// Lets one computer at a time control this one.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     owner: Owner,
     /// Held for the length of a pairing attempt, so only one can run.
     pairing: AsyncMutex<()>,

@@ -1,10 +1,10 @@
 # NEXUS
 
-NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboard over a local network. The first milestone is a local feasibility check. This build includes diagnostics and a local macOS input experiment. LAN discovery and authenticated sessions are implemented. Sharing a keyboard and mouse between computers is [in progress](docs/phase-2.md): the macOS app can ask for control of another Mac, but this has not run between two real computers yet.
+NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboard over a local network. The first milestone is a local feasibility check. This build includes diagnostics and a local macOS input experiment. LAN discovery and authenticated sessions are implemented. Sharing a keyboard and mouse between computers is [in progress](docs/phase-2.md): the app can ask for control of another computer, but this has not run between two real computers yet.
 
 ## Desktop app
 
-The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, keeps them connected and removes trust. On a connected Mac, **Control** uses this keyboard and mouse there once someone presses **Allow** on it. Control + Option + Command + Esc comes back. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
+The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, keeps them connected and removes trust. On a connected computer, **Control** uses this keyboard and mouse there once someone presses **Allow** on it. Control + Option + Command + Esc comes back, or Control + Alt + Windows + Esc on a PC. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
 
 ```sh
 cd apps/desktop

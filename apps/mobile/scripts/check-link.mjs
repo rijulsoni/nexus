@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { connect, createServer } from "node:net";
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,7 +171,7 @@ for (const [given, safe] of [
   ["100% #1.pdf", "100_ _1.pdf"],
   ["invoice\u202efdp.exe", "invoicefdp.exe"],
   ["नमक 👋.png", "नमक 👋.png"],
-  ["x".repeat(300) + ".jpeg", "x".repeat(80) + ".jpeg"],
+  ["x".repeat(300) + ".jpeg", "x".repeat(60) + ".jpeg"],
 ])
   assert.equal(safeName(given), safe);
 
@@ -232,6 +233,29 @@ const open = (where, onReply = () => {}, save) => {
 const wrong = open({ ...target, secret: new Uint8Array(32) });
 assert.deepEqual(await wrong.state, { kind: "refused" });
 
+// Wi-Fi that fails once during the greeting must not count as an expired code.
+let dials = 0;
+const [host, port] = target.address.split(":");
+const shaky = createServer((near) => {
+  const far = connect(Number(port), host);
+  const breaks = ++dials === 1;
+  let heard = 0;
+  // The second thing the phone sends is its greeting.
+  near.on("data", (data) => (breaks && ++heard > 1 ? near.destroy() : far.write(data)));
+  far.on("data", (data) => near.destroyed || near.write(data));
+  for (const [one, other] of [[near, far], [far, near]]) {
+    one.on("error", () => {});
+    one.on("close", () => other.destroy());
+  }
+});
+await new Promise((done) => shaky.listen(0, "127.0.0.1", done));
+const again = open({ ...target, address: `127.0.0.1:${shaky.address().port}` });
+assert.equal((await again.state).kind, "ready");
+assert.equal(dials, 2);
+again.link.close();
+assert.equal((await line()).toLowerCase(), "release");
+shaky.close();
+
 let replied;
 const reply = new Promise((done) => (replied = done));
 /** What came from the computer: one entry per file, with its pieces and how it ended. */
@@ -273,6 +297,12 @@ assert.deepEqual(
     'SetClip { s: "from the phone" }',
   ],
 );
+// Text too long for one message arrives whole, with no emoji cut in half.
+const long = "न" + "👋".repeat(20_000);
+assert.ok(phone.link.send({ t: "text", s: long }));
+let typed = "";
+while (typed.length < long.length) typed += JSON.parse(/^Text \{ s: (".*") \}$/.exec(await line())[1]);
+assert.ok(typed === long);
 // Files: a large one arrives whole while the pointer keeps working, and stopping cleans up.
 const body = new Uint8Array(randomBytes(5_000_001));
 const source = { name: "clip.mov", size: body.length, read: async (from, n) => body.slice(from, from + n) };

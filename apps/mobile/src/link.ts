@@ -62,6 +62,8 @@ const LONGEST_RETRY = 8000;
 /** Small enough that pointer movement slips in between, and a few on the way at once. */
 const PIECE = 32 * 1024;
 const AHEAD = 4 * PIECE;
+/** In UTF-16 units, each at most three bytes. */
+const LONGEST_TEXT = 8000;
 /** Opening a picker can pause the app long enough to lose the connection. */
 const RETURN = 12_000;
 
@@ -96,6 +98,8 @@ export class Link {
   private socket?: WebSocket;
   private session?: Session;
   private failures = 0;
+  /** Times in a row that the computer hung up during the greeting. */
+  private refusals = 0;
   private closed = false;
   private ready = false;
   private transfer?: { got: (n: number) => void; end: (error?: Error, name?: string) => void };
@@ -128,7 +132,17 @@ export class Link {
 
   /** Returns false when there is no connection. Input is never queued for later. */
   send(message: Message): boolean {
-    return this.write(message);
+    if (message.t !== "text") return this.write(message);
+    // The computer hangs up on text over 32 KB, such as a long one pasted while typing live.
+    const { s } = message;
+    for (let from = 0; from < s.length; ) {
+      let to = Math.min(s.length, from + LONGEST_TEXT);
+      // Never between the two halves of an emoji.
+      if (to < s.length && /[\ud800-\udbff]/.test(s[to - 1])) to--;
+      if (!this.write({ t: "text", s: s.slice(from, to) })) return false;
+      from = to;
+    }
+    return true;
   }
 
   /** Sends one file and returns the name it was saved under. One at a time. */
@@ -297,8 +311,10 @@ export class Link {
       if (this.socket !== socket) return;
       this.drop();
       if (this.closed) return;
-      // The computer answered but hung up on our first message: it has a different secret.
-      if (greeted && !ready && !trouble) return this.onState({ kind: "refused" });
+      // The computer hangs up on our first message when it has a different secret. Once can
+      // also be bad Wi-Fi, so give up only when it happens again.
+      if (greeted && !ready && !trouble && ++this.refusals > 1)
+        return this.onState({ kind: "refused" });
       const delay = Math.min(LONGEST_RETRY, 500 * 2 ** this.failures++);
       this.onState({ kind: "retrying", reason: trouble || reason });
       this.retry = setTimeout(() => this.open(), delay);
@@ -336,7 +352,7 @@ export class Link {
         const reply = JSON.parse(text) as Reply;
         if (reply.t === "hello") {
           ready = this.ready = true;
-          this.failures = 0;
+          this.failures = this.refusals = 0;
           this.onState({ kind: "ready", computer: reply.name });
         } else if (reply.t === "file") {
           this.accept(reply.id, reply.name, reply.size);
