@@ -11,8 +11,8 @@
 | Send | Done over the session. Tested over loopback. Pictures are left out before encoding when the network or the viewer is slow |
 | Show and use | Done: WebCodecs in the app window. Tested with a drawn sample screen in Chrome. Falls back to decoding in software when the video chip gives nothing back, and can fill the screen (F11). The Mac web view reports that it can decode the same video |
 | Windows: watch and use a Mac | Runs. The delay is to be checked again |
-| Windows: show its own screen | Open |
-| Second display, sound, sharper text, adapting the bit rate | Open |
+| Windows: show its own screen | Written, never run on a real PC. Desktop Duplication takes the main display, the graphics chip scales it, and Media Foundation encodes H.264 on the video chip, or in software if no chip does it in time |
+| Second display, sound, adapting the bit rate | Open |
 
 ## From another place
 

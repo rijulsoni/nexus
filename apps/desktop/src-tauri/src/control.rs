@@ -675,7 +675,6 @@ mod live {
         });
     }
 
-    #[cfg(target_os = "macos")]
     fn screen() -> Reply<Pictures> {
         let (give, frames) = mpsc::channel(1);
         let share =
@@ -684,10 +683,6 @@ mod live {
             frames,
             resize: Box::new(move |width, height| share.resize(width, height)),
         })
-    }
-    #[cfg(windows)]
-    fn screen() -> Reply<Pictures> {
-        Err("a Windows PC cannot show its screen yet".into())
     }
 
     /// Clears what one request left behind, however it ended.

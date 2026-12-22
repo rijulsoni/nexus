@@ -1,6 +1,7 @@
 //! Shows on top of everything which computer the keyboard and mouse are on. On the computer that
-//! is used, an island at the top names who uses it. It opens when the pointer arrives and while
-//! the pointer is over it. On the computer that uses another one, the edge it went over lights up.
+//! is used, an island at the top names who uses it. It opens for a moment when the pointer arrives.
+//! On a Mac clicks go through it. On Windows it also opens for a moment when the pointer touches
+//! it. On the computer that uses another one, the edge the pointer went over lights up.
 //! The window never takes the keyboard. Windows draws no transparent window that lets clicks
 //! through, so it covers only the island, or the whole screen while the pointer is elsewhere.
 use crate::{control::Over, App};
@@ -16,9 +17,9 @@ const LOOK: Duration = Duration::from_millis(80);
 /// Sent again now and then, in case the page was not ready the first time.
 const AGAIN: u32 = 12;
 const LONGEST_NAME: usize = 32;
-/// The island with room for its glow, open and closed, in points.
+/// The island in points: open with room for its glow, and closed with nothing around it.
 const OPEN: (f64, f64) = (468., 110.);
-const CLOSED: (f64, f64) = (166., 76.);
+const CLOSED: (f64, f64) = (122., 46.);
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -48,6 +49,8 @@ pub fn start(handle: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(false)
         .build()?;
+    #[cfg(target_os = "macos")]
+    window.set_ignore_cursor_events(true)?;
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
         let (mut shown, mut ticks) = (None, 0);

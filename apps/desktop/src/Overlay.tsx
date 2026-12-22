@@ -7,7 +7,8 @@ type Shown =
   | { kind: "away"; name: string; on_left: boolean }
   | null;
 
-/** How long the island stays open after the pointer arrives. */
+/** How long the island stays open after the pointer arrives or touches it. Then it closes by itself,
+ * even if the pointer is still there. */
 const OPEN_FOR = 2500;
 /** How long the island takes to close, before its window may shrink. */
 const CLOSING = 600;
@@ -21,8 +22,8 @@ function initials(name: string) {
 /** Drawn over everything, in a window that never takes the keyboard. */
 export function Overlay() {
   const [shown, setShown] = useState<Shown>(null);
-  const [opened, setOpened] = useState(false);
-  const [over, setOver] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [touched, setTouched] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.add("overlay");
@@ -33,12 +34,11 @@ export function Overlay() {
   const arrivals = shown?.kind === "island" ? shown.arrivals : 0;
   useEffect(() => {
     if (!arrivals) return;
-    setOpened(true);
-    const timer = setTimeout(() => setOpened(false), OPEN_FOR);
+    setOpen(true);
+    const timer = setTimeout(() => setOpen(false), OPEN_FOR);
     return () => clearTimeout(timer);
-  }, [arrivals]);
+  }, [arrivals, touched]);
 
-  const open = opened || over;
   // The window grows before the island opens, and shrinks once it has closed.
   useEffect(() => {
     if (!arrivals) return;
@@ -66,9 +66,8 @@ export function Overlay() {
 
   return (
     <div
-      className={`island${open ? " open" : ""}`}
-      onMouseEnter={() => setOver(true)}
-      onMouseLeave={() => setOver(false)}
+      className={`island${open ? " open" : ""}${shown.screen ? " still" : ""}`}
+      onMouseEnter={() => setTouched((count) => count + 1)}
     >
       <div className="mini">
         <span className="face">{initials(shown.name)}</span>

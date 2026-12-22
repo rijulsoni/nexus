@@ -1,6 +1,7 @@
 //! Turns the main display of this Mac into H.264 video. ScreenCaptureKit takes the pictures
 //! and the video chip encodes them. Only the newest picture waits, so a slow network makes
 //! the video less smooth but never late.
+use crate::video::{fit, AGAIN, BITS, PAUSE, RATE, START, USUAL};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use nexus_control::Frame;
@@ -40,20 +41,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longer side of the video at most. More takes this Mac longer than a sixtieth of a second.
-const LONGEST: f64 = 2560.;
-/// The room for the picture until the viewer says how much it has.
-const USUAL: (u16, u16) = (1920, 1920);
-const RATE: i32 = 60;
-/// Bits a second for each pixel. With these, text looks the same before and after.
-const BITS: i32 = 7;
+/// Displays count points, of which most have two pixels.
+const DENSE: f64 = 2.;
 const H264: u32 = u32::from_be_bytes(*b"avc1");
 /// Brightness and colour apart, as encoders want it.
 const NV12: u32 = u32::from_be_bytes(*b"420v");
-/// How often the last picture is sent again once the screen rests. It gets sharp that way, and
-/// decoders that hold pictures back until more follow let go of it.
-const AGAIN: u32 = 15;
-const PAUSE: Duration = Duration::from_millis(33);
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -206,8 +198,8 @@ fn share(
     // SAFETY: reads plain values.
     let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
     let first = slot.state().room.take().unwrap_or(USUAL);
-    let stream = Stream::start(&display, fit(width, height, first), slot)?;
-    let mut resize = |room| stream.resize(fit(width, height, room));
+    let stream = Stream::start(&display, fit(width, height, DENSE, first), slot)?;
+    let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
     let result = pump(slot, &mut resize, give);
     drop(stream);
     result
@@ -251,18 +243,6 @@ fn pump(
             }
         }
     }
-}
-
-/// The size of the video, to fit into `room`. Displays count points, of which most have two
-/// pixels. Encoders want even numbers, and the viewer wants no more than it has room for.
-fn fit(width: f64, height: f64, room: (u16, u16)) -> (i32, i32) {
-    let room = (f64::from(room.0.max(320)), f64::from(room.1.max(200)));
-    let scale = (LONGEST / width.max(height))
-        .min(2.)
-        .min(room.0 / width)
-        .min(room.1 / height);
-    let even = |side: f64| ((side * scale + 0.001) as i32 / 2 * 2).max(2);
-    (even(width), even(height))
 }
 
 fn main_display() -> Result<Retained<SCDisplay>, String> {
@@ -556,8 +536,6 @@ fn frame_of(sample: &CMSampleBuffer) -> Encoded {
     Ok(Frame { key, data })
 }
 
-const START: [u8; 4] = [0, 0, 0, 1];
-
 /// Puts a start code where the encoder wrote the length of each unit, as decoders expect it
 /// without a description of the video. Also tells whether the picture stands on its own.
 fn with_start_codes(mut data: &[u8]) -> Option<(bool, Vec<u8>)> {
@@ -682,24 +660,6 @@ mod tests {
         assert!(!with_start_codes(&[0, 0, 0, 1, 0x41]).unwrap().0);
         assert!(with_start_codes(&[0, 0, 0, 9, 0x41]).is_none());
         assert!(with_start_codes(&[0, 0]).is_none());
-    }
-
-    #[test]
-    fn the_video_keeps_the_shape_of_the_display() {
-        for (display, room, wanted) in [
-            ((1470., 956.), USUAL, (1920, 1248)),
-            // Never more than the viewer has room for, on either side.
-            ((1470., 956.), (1920, 1080), (1660, 1080)),
-            ((1470., 956.), (1060, 700), (1060, 688)),
-            ((1080., 1920.), (1920, 1080), (606, 1080)),
-            // Nor more than there is, or than is fast enough.
-            ((800., 600.), (3840, 2160), (1600, 1200)),
-            ((3840., 2160.), (3840, 2160), (2560, 1440)),
-            ((1470., 956.), (0, 0), (306, 200)),
-        ] {
-            let (width, height) = display;
-            assert_eq!(fit(width, height, room), wanted, "{display:?} {room:?}");
-        }
     }
 
     #[test]

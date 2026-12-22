@@ -17,10 +17,14 @@ mod mac_screen;
 mod pc;
 #[cfg(any(target_os = "macos", windows))]
 mod reader;
+#[cfg(any(target_os = "macos", windows))]
+mod video;
 #[cfg(windows)]
 mod win_capture;
 #[cfg(windows)]
 mod win_input;
+#[cfg(windows)]
+mod win_screen;
 #[cfg(target_os = "macos")]
 use mac_input::{place_pointer, pointer_now, screens};
 #[cfg(windows)]
@@ -37,6 +41,7 @@ pub use {
     edge::{come_back, EdgeWatch},
     win_capture::Capture,
     win_input::WindowsInjector as SystemInjector,
+    win_screen::ScreenShare,
 };
 
 /// How often capture asks the system whether it should end. Asking takes time during which
