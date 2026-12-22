@@ -65,6 +65,8 @@ export const api = {
     call<void>("connect", { address, fingerprint }),
   disconnect: (fingerprint: string) => call<void>("disconnect", { fingerprint }),
   links: () => call<Record<string, Link>>("links"),
+  /** For the menu bar, which cannot read the labels kept here. */
+  setNames: (names: Record<string, string>) => call<void>("set_names", { names }),
   controlStatus: () => call<Control>("control_status"),
   /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
   controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>

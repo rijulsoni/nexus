@@ -17,7 +17,7 @@ The desktop WebView loads bundled content under a strict CSP and may call only t
 These rules hold in the engine and the desktop app. They are tested over loopback, not yet between two computers.
 
 - Nothing is carried out before the user of the controlled computer agrees. An unanswered request expires after 60 seconds, and one computer controls it at a time.
-- One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time.
+- One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time, in the window and in the menu bar.
 - Trust and the screen lock are checked again every 250 ms during control. Losing either ends it.
 - However control ends, including a crash, silence or a malformed message, every key and button it pressed is released, before the other computer is told.
 - While the keyboard and mouse are used on another computer, Control, Option, Command and Escape give them back. So do a full queue, a locked screen, an active password field here and any interruption by macOS. If NEXUS crashes, macOS removes its hold on them.
@@ -25,6 +25,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - The question names the computer by the label saved here, closing it means no, and it disappears when the other side gives up. Answers carry the number of the question, so a late yes cannot approve someone else.
 - A computer cannot control another while it is being controlled, or the other way round.
 - On Windows, input is refused while the session is locked, or when NEXUS cannot tell. Capture ends when Windows shows a screen of its own, such as an administrator prompt. NEXUS does not ask to run as administrator.
+- Closing the window leaves NEXUS running in the menu bar, with everything that was turned on. **Quit NEXUS** ends all of it, and releases held keys and buttons first.
 - A reconnected session never resumes control. It has to be asked for again.
 
 ### Copied text

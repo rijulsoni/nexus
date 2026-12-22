@@ -1,5 +1,7 @@
 //! Using this computer's keyboard and mouse on another one, and letting another one use this.
 //! One of the two at a time, and never without a yes from the person at the controlled one.
+#[cfg(any(target_os = "macos", windows))]
+use crate::show;
 use crate::{split_permission, text, App, Reply};
 use nexus_transport::control::Connection;
 use serde::Serialize;
@@ -83,6 +85,15 @@ impl Control {
             }),
             note: self.note.clone(),
         }
+    }
+    /// Who controls this computer, and which one this computer may control right now, with
+    /// whether the pointer is there.
+    pub fn in_use(&self) -> (Option<String>, Option<(String, bool)>) {
+        let outgoing = self.outgoing.as_ref().filter(|outgoing| outgoing.granted);
+        (
+            self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
+            outgoing.map(|outgoing| (outgoing.peer.clone(), outgoing.driving)),
+        )
     }
     fn is_asking(&self, id: u64) -> bool {
         self.asked.as_ref().is_some_and(|asked| asked.id == id)
@@ -417,14 +428,6 @@ mod live {
         control::host(connection, &app.owner, approve, allowed, stopped, injector)
             .await
             .map_err(text)
-    }
-
-    fn show(handle: &AppHandle) {
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
     }
 }
 

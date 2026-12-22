@@ -84,6 +84,8 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return;
     case "links":
       return { ...links };
+    case "set_names":
+      return;
     case "control_status":
       return { ...control };
     case "control_start": {

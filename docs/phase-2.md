@@ -15,7 +15,7 @@
 | Text clipboard between computers | Done in the engine and the app. Its rules are tested over loopback. Not yet tried between two computers |
 | Dashboard: ask, approve, stop, permission steps | Done |
 | Dashboard: left or right | Done |
-| Dashboard: tray | Open |
+| Menu bar icon: who is in control, stop, quit | Done. What it shows is tested, stopping from it is not yet tried between two computers |
 | Windows: carry out and capture input | Written. Key tables, shortcut and pointer rules are tested on a Mac. The Windows calls are only type-checked and have never run |
 
 ## Next

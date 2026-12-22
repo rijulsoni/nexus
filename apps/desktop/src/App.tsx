@@ -74,6 +74,11 @@ export function App() {
     return () => clearInterval(timer);
   }, [refreshLinks]);
 
+  useEffect(() => {
+    const names = Object.entries(labels).map(([peer, label]) => [peer, label.name]);
+    void api.setNames(Object.fromEntries(names)).catch(() => {});
+  }, [labels]);
+
   function saveLabel(fingerprint: string, label: Label) {
     const next = { ...labels, [fingerprint]: label };
     setLabels(next);

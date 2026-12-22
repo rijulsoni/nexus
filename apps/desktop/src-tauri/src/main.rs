@@ -2,6 +2,7 @@
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
 mod clip;
 mod control;
+mod tray;
 
 use nexus_core::config::{self, Config};
 use nexus_transport::{
@@ -46,6 +47,8 @@ struct App {
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
     clip: clip::Clip,
+    /// What the user calls the other computers, by fingerprint. Only for showing.
+    names: Mutex<HashMap<String, String>>,
     /// Lets one computer at a time control this one.
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     owner: Owner,
@@ -581,8 +584,41 @@ async fn stop_sending(app: State<'_, App>) -> Reply<()> {
     Ok(())
 }
 
-/// Files dropped on the window go to the phone while one is connected.
-fn dropped(window: &tauri::Window, event: &tauri::WindowEvent) {
+#[tauri::command]
+fn set_names(app: State<'_, App>, names: HashMap<String, String>) {
+    *app.names.lock().unwrap() = names;
+}
+
+fn show(handle: &AppHandle) {
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Lets go of every key and button that another device holds here, before the program ends.
+fn let_go(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let hosted = app.control.lock().unwrap().in_use().0.is_some();
+    control::control_stop(handle.state());
+    control::control_leave(handle.state());
+    let phone = app.phone.try_lock().ok().and_then(|mut slot| slot.take());
+    if hosted || phone.is_some() {
+        drop(phone);
+        // Both are ended by other threads, which stop with the program.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// Files dropped on the window go to the phone while one is connected. Closing the window
+/// keeps NEXUS in the menu bar.
+fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if tray::is_there(window.app_handle()) && window.hide().is_ok() {
+            api.prevent_close();
+        }
+    }
     let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event else {
         return;
     };
@@ -689,7 +725,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .on_window_event(dropped)
+        .on_window_event(on_window)
+        .setup(|app| {
+            // Without it NEXUS still works, and closing the window ends it as before.
+            if let Err(error) = tray::start(app.handle()) {
+                eprintln!("no menu bar icon: {error}");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             status,
             identity,
@@ -704,6 +747,7 @@ fn main() {
             connect,
             disconnect,
             links,
+            set_names,
             clip::clip_status,
             clip::clip_set,
             clip::open_paste_settings,
@@ -724,8 +768,14 @@ fn main() {
             answer_pair,
             cancel_pair
         ])
-        .run(tauri::generate_context!())
-        .expect("could not start NEXUS");
+        .build(tauri::generate_context!())
+        .expect("could not start NEXUS")
+        .run(|handle, event| match event {
+            tauri::RunEvent::Exit => let_go(handle),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => show(handle),
+            _ => {}
+        });
 }
 
 #[cfg(test)]
