@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
+mod clip;
 mod control;
 
 use nexus_core::config::{self, Config};
@@ -44,6 +45,7 @@ struct App {
     links: Mutex<HashMap<String, Link>>,
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
+    clip: clip::Clip,
     /// Lets one computer at a time control this one.
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     owner: Owner,
@@ -62,6 +64,12 @@ impl App {
         });
         ours.or_else(|| self.incoming.connection(peer))
     }
+}
+
+/// What a new connection can be used for, whichever side opened it.
+fn opened(handle: &AppHandle, peer: String, connection: Connection) {
+    clip::welcome(handle, peer.clone(), connection.clone());
+    control::welcome(handle, peer, connection);
 }
 
 struct Link {
@@ -251,7 +259,7 @@ fn connect(handle: AppHandle, app: State<'_, App>, address: String, fingerprint:
     let peer = fingerprint.clone();
     let live = move |connection: &Connection| {
         *current.lock().unwrap() = Some(connection.clone());
-        control::welcome(&handle, peer.clone(), connection.clone());
+        opened(&handle, peer.clone(), connection.clone());
     };
     tauri::async_runtime::spawn(async move {
         let find = || {
@@ -320,7 +328,7 @@ async fn set_listening(handle: AppHandle, app: State<'_, App>, on: bool) -> Repl
     if on {
         let incoming = app
             .incoming
-            .on_open(move |peer, connection| control::welcome(&handle, peer, connection));
+            .on_open(move |peer, connection| opened(&handle, peer, connection));
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         let task = tauri::async_runtime::spawn(async move {
@@ -696,6 +704,9 @@ fn main() {
             connect,
             disconnect,
             links,
+            clip::clip_status,
+            clip::clip_set,
+            clip::open_paste_settings,
             control::control_status,
             control::control_start,
             control::control_leave,

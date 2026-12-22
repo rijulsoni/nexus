@@ -63,7 +63,8 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
     limits
         // The heartbeat, and one request to control this computer.
         .max_concurrent_bidi_streams(2u8.into())
-        .max_concurrent_uni_streams(0u8.into());
+        // Copied text, one message at a time so that they stay in order.
+        .max_concurrent_uni_streams(1u8.into());
     config.transport_config(Arc::new(limits));
     // A listener that was just stopped can hold its port for a moment.
     for _ in 0..20 {
@@ -91,9 +92,14 @@ fn client(
     .with_client_auth_cert(vec![identity.cert], identity.key.into())?;
     tls.alpn_protocols = vec![alpn.to_vec()];
     let mut endpoint = Endpoint::client(bind)?;
-    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
-        QuicClientConfig::try_from(tls)?,
-    )));
+    let mut config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
+    let mut limits = quinn::TransportConfig::default();
+    // The same for the other direction, where the heartbeat is ours.
+    limits
+        .max_concurrent_bidi_streams(1u8.into())
+        .max_concurrent_uni_streams(1u8.into());
+    config.transport_config(Arc::new(limits));
+    endpoint.set_default_client_config(config);
     Ok(endpoint)
 }
 
@@ -263,6 +269,7 @@ mod tests {
     }
 }
 
+pub mod clip;
 pub mod discovery;
 
 pub mod trust;

@@ -984,7 +984,11 @@ dependencies = [
 name = "nexus-platform"
 version = "0.1.0-dev"
 dependencies = [
+ "arboard",
  "nexus-control",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "windows-sys 0.61.2",
 ]
 

@@ -12,7 +12,7 @@
 | macOS: carry out input | Written. Its events are checked without posting them; not yet tried for real |
 | macOS: capture input and an emergency shortcut | Written. Real macOS events are read in tests; the tap itself has not been switched on yet |
 | Screen edges and arrangement | Open |
-| Text clipboard between computers | Open |
+| Text clipboard between computers | Done in the engine and the app. Its rules are tested over loopback. Not yet tried between two computers |
 | Dashboard: ask, approve, stop, permission steps | Done |
 | Dashboard: layout, tray | Open |
 | Windows: carry out and capture input | Written. Key tables, shortcut and pointer rules are tested on a Mac. The Windows calls are only type-checked and have never run |
@@ -22,8 +22,11 @@
 1. Build on the PC and run `cargo test --locked --workspace` there.
 2. On two computers, try typing, shortcuts, drags, double clicks and the escape shortcut for real, with permission.
 
+3. Turn on **Share copied text** on both, then copy and paste each way, also after a reconnect and with a locked screen. On a Mac, check that macOS asks once and that **Open settings** leads to the right list.
+
 ## To check on the PC
 
+- Copied text: line breaks, emoji, and that a password manager's text stays on the PC.
 - Pointer: exact places with display scaling and two displays, and no drift while a Mac is controlled from the PC.
 - Keys: AltGr, right Shift, Num Lock, Pause, Print Screen, and that the Windows key opens nothing here while it is used on the other computer.
 - Coming back: Control + Alt + Windows + Escape, Windows + L, and Control + Alt + Delete.

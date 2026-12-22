@@ -26,6 +26,13 @@ The engine exists but no app starts it. When it is connected to one, these rules
 - On Windows, input is refused while the session is locked, or when NEXUS cannot tell. Capture ends when Windows shows a screen of its own, such as an administrator prompt. NEXUS does not ask to run as administrator.
 - A reconnected session never resumes control. It has to be asked for again.
 
+### Copied text
+
+- Sharing is off at every launch. Text moves only while it is on at both computers, trust holds and neither screen is locked. It needs no approval per copy, so a trusted computer that shares can replace what is on this clipboard.
+- Text copied before sharing was turned on is not sent. Text that programs mark as secret or short-lived, as password managers do, is not read. A password copied from a program that does not mark it is sent like any other text.
+- Only text up to 1 MiB is shared. It is never logged, stored or shown. The latest copied text stays in memory until the next one or until sharing is turned off.
+- On macOS, NEXUS reads the clipboard only after the user has always allowed it, apart from one read when sharing is turned on, which lets macOS ask. That text is dropped.
+
 ### Phone control
 
 `nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text. That is full control of the signed-in user's session, so these rules apply.

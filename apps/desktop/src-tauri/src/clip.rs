@@ -1,0 +1,148 @@
+//! Sharing copied text with connected computers. Off until the user turns it on, and text
+//! goes only to a computer where it is on as well. Nothing is kept, logged or shown here.
+use crate::{text, App, Reply};
+use nexus_transport::{clip::Sharing, control::Connection};
+use serde::Serialize;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tauri::{AppHandle, State};
+
+#[derive(Default)]
+pub struct Clip {
+    sharing: Sharing,
+    /// Present while sharing is on. Cleared to end the thread that watches.
+    watching: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+#[derive(Serialize)]
+pub struct View {
+    supported: bool,
+    on: bool,
+    /// Why macOS keeps this program from reading copied text: "asks" or "denied".
+    blocked: Option<&'static str>,
+    partners: Vec<String>,
+}
+
+#[tauri::command]
+pub fn clip_status(app: State<'_, App>) -> View {
+    let on = app.clip.sharing.is_on();
+    View {
+        supported: cfg!(any(target_os = "macos", windows)),
+        on,
+        blocked: if on { live::blocked() } else { None },
+        partners: app.clip.sharing.partners(),
+    }
+}
+
+#[tauri::command]
+pub fn clip_set(app: State<'_, App>, on: bool) -> Reply<()> {
+    if on && !cfg!(any(target_os = "macos", windows)) {
+        return Err("Sharing copied text works only on macOS and Windows.".into());
+    }
+    let mut watching = app.clip.watching.lock().unwrap();
+    if watching.is_some() == on {
+        return Ok(());
+    }
+    if let Some(running) = watching.take() {
+        running.store(false, Ordering::SeqCst);
+    }
+    app.clip.sharing.set(on);
+    if on {
+        let run = Arc::new(AtomicBool::new(true));
+        *watching = Some(run.clone());
+        let sharing = app.clip.sharing.clone();
+        std::thread::spawn(move || live::watch(&sharing, &run));
+    }
+    Ok(())
+}
+
+/// Open the macOS settings page where reading copied text is allowed.
+#[tauri::command]
+pub async fn open_paste_settings() -> Reply<()> {
+    let page =
+        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Pasteboard";
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(page)
+        .status()
+        .map_err(text)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Open System Settings, then Privacy & Security.".into())
+    }
+}
+
+pub use live::welcome;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod live {
+    use super::*;
+    pub fn blocked() -> Option<&'static str> {
+        None
+    }
+    pub fn watch(_: &Sharing, _: &AtomicBool) {}
+    pub fn welcome(_: &AppHandle, _: String, _: Connection) {}
+}
+
+#[cfg(any(target_os = "macos", windows))]
+mod live {
+    use super::*;
+    use nexus_platform::{
+        clip::{self as board, ClipAccess},
+        screen_locked,
+    };
+    use nexus_transport::trust;
+    use std::time::Duration;
+    use tauri::{async_runtime::spawn, Manager};
+
+    const LOOK: Duration = Duration::from_millis(250);
+
+    pub fn blocked() -> Option<&'static str> {
+        match board::access() {
+            ClipAccess::Asks => Some("asks"),
+            ClipAccess::Denied => Some("denied"),
+            ClipAccess::Allowed | ClipAccess::Untried => None,
+        }
+    }
+
+    /// Runs on a thread of its own, because reading waits while macOS asks the user.
+    pub fn watch(sharing: &Sharing, run: &AtomicBool) {
+        // What was copied before sharing began stays here.
+        let mut seen = board::version();
+        if board::access() == ClipAccess::Untried {
+            // Lets macOS ask now, while the user looks at the switch. The text is dropped.
+            let _ = board::read();
+        }
+        while run.load(Ordering::SeqCst) {
+            std::thread::sleep(LOOK);
+            let version = board::version();
+            if version == seen {
+                continue;
+            }
+            seen = version;
+            // Reading now would make macOS ask after every single copy.
+            if blocked().is_some() {
+                continue;
+            }
+            if let Some(text) = board::read() {
+                if run.load(Ordering::SeqCst) {
+                    sharing.copied(&text);
+                }
+            }
+        }
+    }
+
+    /// Share with the computer at the other end for as long as it stays connected.
+    pub fn welcome(handle: &AppHandle, peer: String, connection: Connection) {
+        let sharing = handle.state::<App>().clip.sharing.clone();
+        spawn(async move {
+            let allowed = || trust::get(&peer).is_ok() && !screen_locked();
+            let write = |text: String| {
+                let _ = board::write(&text);
+            };
+            sharing.run(&peer, &connection, allowed, write).await;
+        });
+    }
+}

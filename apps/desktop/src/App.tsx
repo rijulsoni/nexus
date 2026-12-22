@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Control, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Clip, type Control, type Label, type Link, type Phone, type Status, type Timing } from "./api";
 import { ControlQuestion } from "./ControlDialogs";
 import { Devices, type IdentityState } from "./Devices";
 import { PairDialog, type PairTarget } from "./PairDialog";
@@ -18,6 +18,7 @@ export function App() {
   const [links, setLinks] = useState<Record<string, Link>>({});
   const [phone, setPhone] = useState<Phone>({ kind: "off" });
   const [control, setControl] = useState<Control>();
+  const [clip, setClip] = useState<Clip>();
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
 
@@ -49,11 +50,13 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
+        api.clipStatus(),
       ]);
+      setClip(nextClip);
       setControl(nextControl);
       setLinks(nextLinks);
       // "Off" must not hide the permission step, which only the page knows about.
@@ -138,6 +141,7 @@ export function App() {
             labels={labels}
             links={links}
             control={control}
+            clip={clip}
             refreshLinks={refreshLinks}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}

@@ -2,6 +2,8 @@
 //! Checking a permission does not imply a working adapter.
 use std::fmt;
 
+#[cfg(any(target_os = "macos", windows))]
+pub mod clip;
 pub mod keys;
 #[cfg(target_os = "macos")]
 mod mac_capture;

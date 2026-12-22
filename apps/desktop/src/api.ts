@@ -31,6 +31,14 @@ export type Control = {
   outgoing: { peer: string; driving: boolean } | null;
   note: { peer: string; text: string } | null;
 };
+export type Clip = {
+  supported: boolean;
+  on: boolean;
+  /** Why macOS keeps NEXUS from reading what is copied here. Text still arrives. */
+  blocked: "asks" | "denied" | null;
+  /** Connected computers that share too. */
+  partners: string[];
+};
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -64,6 +72,9 @@ export const api = {
   controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
     call<Permission | null>("control_answer", { id, allow, prompt }),
   controlStop: () => call<void>("control_stop"),
+  clipStatus: () => call<Clip>("clip_status"),
+  clipSet: (on: boolean) => call<void>("clip_set", { on }),
+  openPasteSettings: () => call<void>("open_paste_settings"),
   phoneStart: (prompt: boolean) => call<Phone>("phone_start", { prompt }),
   openControlSettings: () => call<void>("open_control_settings"),
   reopen: () => call<void>("reopen"),

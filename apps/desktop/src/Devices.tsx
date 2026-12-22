@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
+import { api, type Clip, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
@@ -18,6 +18,7 @@ type Props = {
   labels: Record<string, Label>;
   links: Record<string, Link>;
   control?: Control;
+  clip?: Clip;
   refreshLinks: () => Promise<void>;
   onLabel: (fingerprint: string, label: Label) => void;
   onIdentity: (create: boolean) => void;
@@ -42,7 +43,7 @@ function linkName(link?: Link) {
 }
 
 export function Devices(props: Props) {
-  const { status, identity, peers, labels, links } = props;
+  const { status, identity, peers, labels, links, clip } = props;
   const [picked, setPicked] = useState<string>();
   const [open, setOpen] = useState<string>();
   const [showCode, setShowCode] = useState(false);
@@ -56,6 +57,18 @@ export function Devices(props: Props) {
     peers.find((peer) => peer === picked) ??
     peers.find((peer) => links[peer]?.kind === "connected") ??
     peers[0];
+
+  const names = (list: string[]) =>
+    list.map((peer) => labels[peer]?.name || "the unnamed computer").join(", ");
+  function clipHint() {
+    if (!clip?.on) return "Copy here, paste on your other computer";
+    const connected = peers.filter((peer) => links[peer]?.kind === "connected");
+    const waiting = connected.filter((peer) => !clip.partners.includes(peer));
+    if (connected.length === 0) return "Starts when a computer connects";
+    return waiting.length > 0
+      ? `Turn it on at ${names(waiting)} too`
+      : `Shared with ${names(connected)}`;
+  }
 
   async function change(action: () => Promise<void>) {
     setBusy(true);
@@ -124,6 +137,29 @@ export function Devices(props: Props) {
             disabled={busy || (peers.length === 0 && status.sessionPort === null)}
             onChange={(on) => void change(() => api.setListening(on))}
           />
+          {clip?.supported && (
+            <Switch
+              label="Share copied text"
+              hint={clipHint()}
+              on={clip.on}
+              disabled={busy}
+              onChange={(on) =>
+                void change(async () => {
+                  await api.clipSet(on);
+                  await props.refreshLinks();
+                })
+              }
+            />
+          )}
+          {clip?.on && clip.blocked && (
+            <div className="line fix" role="status">
+              <small>
+                Text can arrive, but macOS won’t let NEXUS send what you copy. In settings,
+                find NEXUS and always allow it.
+              </small>
+              <button onClick={() => void change(api.openPasteSettings)}>Open settings</button>
+            </div>
+          )}
           <ErrorNote>{error}</ErrorNote>
           {code && (
             <div className="line">

@@ -21,6 +21,8 @@ let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; ph
 let control: { supported: boolean; asked: object | null; hosted: string | null; outgoing: object | null; note: object | null } = {
   supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11) } : null, hosted: null, outgoing: null, note: null,
 };
+// Sample copied text: macOS asks until settings were opened, the other computer joins later.
+let clip = { supported: true, on: false, blocked: "asks" as string | null, partners: [] as string[] };
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -104,6 +106,15 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return null;
     case "control_stop":
       control = { ...control, hosted: null };
+      return;
+    case "clip_status":
+      return { ...clip, blocked: clip.on ? clip.blocked : null };
+    case "clip_set":
+      clip = { ...clip, on: Boolean(args.on), partners: [] };
+      if (args.on) setTimeout(() => (clip = { ...clip, partners: Object.keys(links) }), 4000);
+      return;
+    case "open_paste_settings":
+      clip = { ...clip, blocked: null };
       return;
     case "phone_start":
       // Permission arrives a few seconds after opening settings, then a sample phone joins.

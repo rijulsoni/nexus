@@ -109,6 +109,9 @@ button.round:hover { background: var(--press); }
 [role="switch"]:checked::before { transform: translateX(16px); }
 [role="switch"]:disabled { opacity: 0.45; }
 
+.fix { align-items: center; }
+.fix button { flex-shrink: 0; }
+
 .hosted {
   display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 10px 12px 10px 18px;
   border-radius: 14px; background: var(--accent); color: var(--on-accent);
