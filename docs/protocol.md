@@ -15,3 +15,13 @@ Each message starts with a four-byte unsigned big-endian payload length. Reject 
 Hello and HelloAck share sequence 1. Each Ping increments the sequence and its Pong echoes the same value. Only one request is outstanding. A session ID associates messages with an exchange. The TLS layer authenticates peers.
 
 The loopback harness stops after 100 complete ping pairs or fails on timeout, truncation, authentication failure or any unexpected message. It excludes setup and Hello from the RTT samples. The nearest-rank percentiles are the 50th and 95th sorted samples. Failed runs report an error instead of partial percentiles.
+
+## Phone link
+
+Each WebSocket binary frame is one Noise message. The phone sends the first handshake message, the computer answers, and all later frames carry one JSON object with a type in `t`. The prologue is `nexus-phone/1`. The phone must send `hello` first. Then it may send `ping`, `move`, `scroll`, `click`, `hold`, `swipe`, `zoom`, `text`, `key`, `setclip`, `getclip`, `file` and `filestop`. The computer sends `hello`, `pong`, `clip`, `error`, `got`, `saved` and `fileerror`. After `file`, which gives a name and a size, the contents follow in messages whose first plaintext byte is zero instead of `{`. The computer answers each with `got` and the last with `saved`, and the phone keeps at most 128 KiB unanswered. Unknown types, unknown fields and out-of-range values end the connection. The Rust types in `crates/nexus-phone/src/lib.rs` are authoritative.
+
+## Long-lived sessions
+
+ALPN `nexus-session/1` uses the same framing, Envelope and ordering rules on one bidirectional stream. The client sends Hello, then a Ping one second after each reply. There is no message limit. Either side ends the connection after five seconds without the message it is waiting for.
+
+The listener checks trust before accepting and on every message. It keeps one session per certificate. Application close codes are 0 for a normal end, 1 when trust was removed and 2 when a newer session from the same device took over. The client does not retry after codes 1 and 2 or after a TLS rejection. Any other failure is retried after 1, 2, 4, 8, 16 and then 30 seconds, plus up to 25 percent. The delay resets once a session has lasted ten seconds.

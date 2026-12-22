@@ -10,6 +10,15 @@ export type Status = {
   permissions: [string, string][];
 };
 export type Nearby = { name: string; address: string };
+export type Link =
+  | { kind: "connecting" }
+  | { kind: "connected"; rtt: number | null }
+  | { kind: "waiting"; reason: string; retry: number }
+  | { kind: "ended"; reason: string };
+export type Phone =
+  | { kind: "off" }
+  | { kind: "needsPermission"; limited: boolean; split: boolean }
+  | { kind: "on"; link: string; phone: string | null; received: string | null };
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -31,6 +40,16 @@ export const api = {
   discover: () => call<Nearby[]>("discover"),
   ping: (address: string, fingerprint: string) => call<Timing>("ping", { address, fingerprint }),
   loopback: () => call<Timing>("loopback"),
+  connect: (address: string, fingerprint: string) =>
+    call<void>("connect", { address, fingerprint }),
+  disconnect: (fingerprint: string) => call<void>("disconnect", { fingerprint }),
+  links: () => call<Record<string, Link>>("links"),
+  phoneStart: (prompt: boolean) => call<Phone>("phone_start", { prompt }),
+  openControlSettings: () => call<void>("open_control_settings"),
+  reopen: () => call<void>("reopen"),
+  showReceived: () => call<void>("show_received"),
+  phoneStop: () => call<void>("phone_stop"),
+  phoneStatus: () => call<Phone>("phone_status"),
   pair: (address: string | null, fingerprint: string) =>
     call<string>("pair", { address, fingerprint }),
   answerPair: (approve: boolean) => call<void>("answer_pair", { approve }),

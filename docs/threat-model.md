@@ -4,13 +4,26 @@ The diagnostic reads local permission flags and prints to stdout. It must avoid 
 
 The discovery responder answers a random challenge over UDP and advertises through mDNS. Its name, address and response are untrusted. The response never grants a session. Pairing authenticates the peer independently.
 
-The `identity init` command creates a certificate and private key in the macOS Keychain. The CLI prints only the SHA-256 certificate fingerprint. Authenticated diagnostic sessions use that identity. Certificate files contain public data and must be checked against the full fingerprint through an independent channel before importing. Credential replacement, recovery and cross-platform storage still need a security review.
+The `identity init` command creates a certificate and private key in the macOS Keychain or Windows Credential Manager. On Windows, any program running as the same user can read it without a prompt. The CLI prints only the SHA-256 certificate fingerprint. Authenticated diagnostic sessions use that identity. Certificate files contain public data and must be checked against the full fingerprint through an independent channel before importing. Credential replacement, recovery and cross-platform storage still need a security review.
 
 The loopback command creates a separate temporary trust store per endpoint in memory. Each store contains only the expected peer certificate. Both endpoints bind to IPv4 loopback. A ten-second deadline bounds the entire exchange. This preconfigured trust does not address discovery or consent on a LAN.
 
 Pairing runs over QUIC with mutual TLS 1.3. Each side pins the full SHA-256 fingerprint its user entered and checks that the peer holds the matching private key before anyone is prompted. Approvals travel on that connection, so another device cannot supply them. Failed handshakes do not end a waiting listener. An attacker on the network path can still block pairing. If the connection drops during the final confirmation, one side may keep trust that the other rolled back; sessions then fail because both sides must trust each other. The scheme depends on users exchanging fingerprints through a trusted channel and has had no independent review.
 
 The desktop WebView loads bundled content under a strict CSP and may call only the commands defined in `apps/desktop/src-tauri/src/main.rs`. It never receives the private key. Names and addresses for trusted peers are local labels and carry no authority.
+
+### Phone control
+
+`nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text. That is full control of the signed-in user's session, so these rules apply.
+
+- It is off at launch and starts only from the Phone page. macOS permission to control the computer is also required (Accessibility, or System & App Protection Override since 27.3), and NEXUS refuses to start with permission for chosen apps only.
+- The QR code carries a random 256-bit secret. It is held in memory, never written to disk, and replaced each time the feature starts. Anyone who sees the code while the feature is on can take control.
+- The connection uses `Noise_NNpsk0_25519_ChaChaPoly_SHA256` over a WebSocket on TCP port 49050. The computer uses the `snow` library. The phone uses a small handshake written for this project on top of the noble cryptography libraries. It is tested against `snow` but has had no independent review.
+- Messages are a fixed list with size limits. There is no command to run programs or read files.
+- Files from the phone go only into Downloads, as new files. Names lose any folder, leading dot and hidden or reordering characters, an existing file is never replaced, and an unfinished file is deleted. NEXUS never opens a received file. A phone can still fill the disk, at up to 4 GB per file.
+- One phone is connected at a time, and the dashboard names it and offers Stop. A new phone with the same code replaces the old one.
+- Locking the Mac disconnects the phone. Windows and Linux have no lock check yet.
+- Held buttons are released when the phone disconnects or goes silent for six seconds.
 
 Before connecting two machines, test these failure cases.
 
@@ -22,4 +35,4 @@ Before connecting two machines, test these failure cases.
 | Old input arrives after a handoff | Reject stale session and ownership identifiers. |
 | User locks the screen or revokes access | Stop the affected session and require fresh approval. |
 
-These are design requirements. No remote input code exists yet.
+These are design requirements. Input between two computers does not exist yet.

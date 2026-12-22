@@ -1,7 +1,7 @@
 use nexus_platform::preflight;
 use std::{env, process::ExitCode};
 
-const HELP: &str = "NEXUS · local device connectivity\n\nUsage: nexus doctor\n  Report local permissions without requesting access.\n       nexus loopback\n  Run 100 diagnostic pings between temporary local QUIC peers.\n       nexus identity init|show\n  Store or display this device identity.\n       nexus identity export <file>\n  Export the public certificate.\n       nexus trust add <file> <fingerprint>|list|revoke <fingerprint>\n  Manage explicitly verified peers.\n       nexus pair listen <port> <expected-fingerprint>\n       nexus pair connect <host:port> <expected-fingerprint>\n  Compare identity on both screens and approve pairing.\n       nexus session listen <port>|ping <host:port> <fingerprint>\n  Run authenticated diagnostic sessions.\n       nexus session watch <host:port> <fingerprint>\n  Reconnect and report diagnostic results until stopped.\n       nexus config set-name <name>|show\n  Save or show this device display name.\n       nexus listen <name>\n  Advertise a temporary untrusted discovery endpoint.\n       nexus discover\n  Browse for nearby endpoints for five seconds.\n       nexus probe <host:port>\n  Check a manual endpoint address.";
+const HELP: &str = "NEXUS · local device connectivity\n\nUsage: nexus doctor\n  Report local permissions without requesting access.\n       nexus loopback\n  Run 100 diagnostic pings between temporary local QUIC peers.\n       nexus identity init|show\n  Store or display this device identity.\n       nexus identity export <file>\n  Export the public certificate.\n       nexus trust add <file> <fingerprint>|list|revoke <fingerprint>\n  Manage explicitly verified peers.\n       nexus pair listen <port> <expected-fingerprint>\n       nexus pair connect <host:port> <expected-fingerprint>\n  Compare identity on both screens and approve pairing.\n       nexus session listen <port>|ping <host:port> <fingerprint>\n  Run authenticated diagnostic sessions.\n       nexus session watch <host:port> <fingerprint>\n  Stay connected and reconnect automatically until stopped.\n       nexus config set-name <name>|show\n  Save or show this device display name.\n       nexus listen <name>\n  Advertise a temporary untrusted discovery endpoint.\n       nexus discover\n  Browse for nearby endpoints for five seconds.\n       nexus probe <host:port>\n  Check a manual endpoint address.";
 
 fn doctor() {
     let p = preflight();
@@ -221,7 +221,7 @@ async fn main() -> ExitCode {
         [arg, action, port] if arg == "session" && action == "listen" => {
             let result = async {
                 let number = port.to_string_lossy().parse::<u16>()?;
-                nexus_transport::listen_trusted(number, interrupted(), |port| {
+                nexus_transport::listen_trusted(number, Default::default(), interrupted(), |port| {
                     println!("Authenticated diagnostic listener on UDP {port}")
                 })
                 .await
@@ -252,34 +252,36 @@ async fn main() -> ExitCode {
             }
         }
         [arg, action, address, fingerprint] if arg == "session" && action == "watch" => {
-            let addr = match nexus_transport::discovery::resolve(&address.to_string_lossy()) {
-                Ok(addr) => addr,
-                Err(error) => {
-                    eprintln!("Invalid address: {error}");
-                    return ExitCode::FAILURE;
+            use nexus_transport::session::{stay_connected, LinkState};
+            println!("Staying connected. Press Ctrl+C to stop.");
+            let address = address.to_string_lossy().into_owned();
+            let resolve = || {
+                let address = address.clone();
+                async move {
+                    let lookup = move || nexus_transport::discovery::resolve(&address);
+                    Ok(tokio::task::spawn_blocking(lookup).await??)
                 }
             };
-            println!("Watching authenticated diagnostic endpoint. Press Ctrl+C to stop.");
-            let fingerprint = fingerprint.to_string_lossy().into_owned();
-            let mut attempts = 0u64;
-            let mut failures = 0u64;
-            loop {
-                tokio::select! {
-                    _=tokio::signal::ctrl_c()=>break,
-                    result=nexus_transport::ping_trusted(addr,&fingerprint)=>{
-                        attempts+=1;
-                        match result {
-                            Ok(report)=>println!("Attempt {attempts}: {} pings, p50 {:.3} ms, p95 {:.3} ms",report.samples,report.p50.as_secs_f64()*1000.,report.p95.as_secs_f64()*1000.),
-                            Err(error)=>{failures+=1;eprintln!("Attempt {attempts} failed: {error}");}
-                        }
+            let mut live = false;
+            let report = |state| match state {
+                LinkState::Connecting => {}
+                LinkState::Connected(rtt) => {
+                    if !live {
+                        println!("Connected, {:.2} ms round trip", rtt.as_secs_f64() * 1000.);
                     }
+                    live = true;
                 }
-                tokio::select! {
-                    _=tokio::signal::ctrl_c()=>break,
-                    _=tokio::time::sleep(std::time::Duration::from_secs(2))=>{}
+                LinkState::Waiting { reason, retry } => {
+                    live = false;
+                    println!("{reason}. Retrying in {:.0} s", retry.as_secs_f64());
                 }
+            };
+            let fingerprint = fingerprint.to_string_lossy();
+            if let Err(error) = stay_connected(&fingerprint, resolve, interrupted(), report).await {
+                eprintln!("Session ended: {error}");
+                return ExitCode::FAILURE;
             }
-            println!("Stopped after {attempts} attempts, {failures} failures.");
+            println!("Stopped.");
         }
         [arg] if arg == "loopback" => match nexus_transport::loopback().await {
             Ok(report) => {

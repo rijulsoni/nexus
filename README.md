@@ -4,7 +4,7 @@ NEXUS aims to let two nearby computers share a keyboard, mouse and text clipboar
 
 ## Desktop app
 
-The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, tests the connection and removes trust. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
+The dashboard in `apps/desktop` (Tauri 2, React, TypeScript) finds nearby computers, pairs with them, keeps them connected and removes trust. It uses the same Rust crates, identity and trust store as the CLI. Node.js is needed to build it.
 
 ```sh
 cd apps/desktop
@@ -13,7 +13,41 @@ npm run tauri dev                        # run with live reload
 npm run tauri build -- --bundles app     # build NEXUS.app
 ```
 
-`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connection tests use UDP port 49048. The app has only been run on macOS.
+`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and has only been run on macOS.
+
+### Build on Windows
+
+Windows support is new. It passes type checks but has not been run yet. Install [Rust](https://rustup.rs), [Node.js](https://nodejs.org) and the Visual Studio Build Tools with **Desktop development with C++**. Then, in Command Prompt:
+
+```bat
+cd apps\desktop
+npm ci
+npx tauri build --no-bundle
+src-tauri\target\release\nexus-desktop.exe
+```
+
+If Windows Firewall asks, allow access on private networks only.
+
+## Phone app
+
+`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, copies text both ways, and sends photos and files to the computer’s Downloads folder. The phone and the computer must be on the same network.
+
+1. Install **Expo Go** on the phone from the App Store or Play Store.
+2. On the computer:
+
+   ```sh
+   cd apps/mobile
+   npm ci
+   npm start
+   ```
+
+3. Scan the terminal's QR code with Expo Go (Android) or the Camera app (iPhone). The NEXUS phone app opens.
+4. In NEXUS on the computer, choose **Phone**, then **Connect a phone**. The first time, NEXUS shows which macOS permission to give: **System & App Protection Override** with **Override System Protections** on macOS 27.3 or later, **Accessibility** before that.
+5. In the phone app, tap **Scan code** and point it at the code in NEXUS.
+
+The trackpad understands: slide, tap, two-finger tap for right-click, two-finger scroll with a glide, pinch to zoom, three- or four-finger swipes (also on the slider below the trackpad, because many Android phones take a screenshot on three fingers) for desktops and open windows, and tap-then-hold to drag. Pinch and swipes send the matching keyboard shortcuts.
+
+`npm test` runs the phone's link code against the real Rust service with a recorder in place of the pointer and keyboard. The app has been tested in a browser and bundles for Android and iOS. It has not been run on a physical phone yet.
 
 ## Try the diagnostic
 
@@ -35,14 +69,14 @@ Two endpoints inside one process bind ephemeral ports on 127.0.0.1. Each trusts 
 
 See the [diagnostic protocol](docs/protocol.md) for the wire format and validation rules.
 
-## Create a device identity on macOS
+## Create a device identity
 
 ```sh
 cargo run --locked -- identity init
 cargo run --locked -- identity show
 ```
 
-`init` stores a certificate and private key in this user's macOS Keychain. Repeating it reads the existing identity. `show` prints the certificate's SHA-256 fingerprint. Other operating systems currently return an unsupported error. The saved identity is used by authenticated diagnostic sessions. `loopback` still uses temporary identities.
+`init` stores a certificate and private key in this user's macOS Keychain or Windows Credential Manager. Repeating it reads the existing identity. `show` prints the certificate's SHA-256 fingerprint. Linux currently returns an unsupported error. The saved identity is used by authenticated diagnostic sessions. `loopback` still uses temporary identities.
 
 ## Discover nearby endpoints
 
@@ -58,7 +92,7 @@ On the receiving Mac, run `nexus session listen 49048`. On the other Mac, run `n
 
 To skip the file transfer, run `nexus pair listen 49049 <their-fingerprint>` on one Mac and `nexus pair connect <host:49049> <their-fingerprint>` on the other, then type `APPROVE` on both. Unanswered prompts expire after 110 seconds. Pairing runs over mutual TLS, and each Mac accepts only the device whose fingerprint was entered, so nobody else on the network can approve in its place.
 
-Long-lived session supervision is still under development. `session watch <host:port> <fingerprint>` repeats diagnostic sessions every two seconds and rechecks identity on each connection. Only loopback and same-Mac process tests have run so far.
+`nexus session watch <host:49048> <fingerprint>` opens a session and keeps it open. It sends a heartbeat every second. After a lost connection it retries with growing delays, from 1 to about 30 seconds, and looks the address up again each time. It stops for good when either side removes trust. Sessions carry heartbeats only, and reconnecting never restores remote control. Automated tests cover this on one machine; no two-Mac test has run yet.
 
 ## Try HyperShare Input Lab on macOS
 

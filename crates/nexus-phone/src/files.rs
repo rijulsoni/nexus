@@ -1,0 +1,168 @@
+//! Files a phone sends. They only ever become new files in one folder.
+use std::{
+    fs::{File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+pub(crate) const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_NAME: usize = 120;
+
+/// A file that is still arriving. Dropping it deletes what came so far.
+pub(crate) struct Incoming {
+    folder: PathBuf,
+    name: String,
+    partial: PathBuf,
+    file: Option<File>,
+    size: u64,
+    pub(crate) received: u64,
+}
+
+impl Incoming {
+    pub(crate) fn create(folder: &Path, name: &str, size: u64) -> io::Result<Self> {
+        if size > MAX_SIZE {
+            return Err(io::Error::other("the file is larger than 4 GB"));
+        }
+        let mut tag = [0u8; 8];
+        getrandom::fill(&mut tag).map_err(io::Error::other)?;
+        let partial = folder.join(format!(".nexus-{:016x}.part", u64::from_ne_bytes(tag)));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)?;
+        Ok(Self {
+            folder: folder.to_owned(),
+            name: safe_name(name),
+            partial,
+            file: Some(file),
+            size,
+            received: 0,
+        })
+    }
+
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let received = self.received + bytes.len() as u64;
+        if received > self.size {
+            return Err(io::Error::other("the phone sent more than it announced"));
+        }
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the file is closed"))?;
+        file.write_all(bytes)?;
+        self.received = received;
+        Ok(())
+    }
+
+    pub(crate) fn is_complete(&self) -> bool {
+        self.received == self.size
+    }
+
+    /// Give the finished file its name, without ever replacing another file.
+    pub(crate) fn finish(mut self) -> io::Result<PathBuf> {
+        // Windows cannot rename a file that is still open.
+        drop(self.file.take());
+        for number in 1..1000 {
+            let target = self.folder.join(numbered(&self.name, number));
+            // Claim the name first, so that nothing else can take it in between.
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+            {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+            if let Err(error) = std::fs::rename(&self.partial, &target) {
+                let _ = std::fs::remove_file(&target);
+                return Err(error);
+            }
+            return Ok(target);
+        }
+        Err(io::Error::other("too many files have this name"))
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        // Already gone when the file was finished.
+        let _ = std::fs::remove_file(&self.partial);
+    }
+}
+
+fn split(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= 12 => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+fn numbered(name: &str, number: u32) -> String {
+    if number == 1 {
+        return name.to_owned();
+    }
+    let (stem, extension) = split(name);
+    format!("{stem} {number}{extension}")
+}
+
+/// A visible, plain file name, whatever the phone sent.
+fn safe_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !r#"<>:"|?*"#.contains(*c))
+        // These reorder text, which can disguise the real extension.
+        .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect();
+    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let (stem, extension) = split(name);
+    let stem: String = stem.chars().take(MAX_NAME).collect();
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_uppercase();
+    let numbered_device = ["COM", "LPT"].iter().any(|kind| {
+        device
+            .strip_prefix(kind)
+            .is_some_and(|rest| rest.chars().count() == 1)
+    });
+    if stem.is_empty() {
+        format!("file{extension}")
+    } else if numbered_device || ["CON", "PRN", "AUX", "NUL"].contains(&device.as_str()) {
+        // Windows would open a device instead of a file.
+        format!("_{stem}{extension}")
+    } else {
+        format!("{stem}{extension}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_stay_inside_the_folder() {
+        for (name, safe) in [
+            ("photo.jpg", "photo.jpg"),
+            ("../../.ssh/authorized_keys", "authorized_keys"),
+            ("C:\\Windows\\evil.exe", "evil.exe"),
+            (".zshrc", "zshrc"),
+            ("..", "file"),
+            ("", "file"),
+            ("नमक 👋.png", "नमक 👋.png"),
+            ("invoice\u{202e}fdp.exe", "invoicefdp.exe"),
+            ("a\0b\n.txt", "ab.txt"),
+            ("con.txt", "_con.txt"),
+            ("com1", "_com1"),
+            ("command.txt", "command.txt"),
+        ] {
+            assert_eq!(safe_name(name), safe, "{name:?}");
+        }
+        let long = safe_name(&("x".repeat(500) + ".jpeg"));
+        assert!(long.len() == MAX_NAME + 5 && long.ends_with(".jpeg"));
+    }
+}

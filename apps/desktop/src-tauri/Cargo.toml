@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 nexus-core = { path = "../../../crates/nexus-core" }
+nexus-phone = { path = "../../../crates/nexus-phone" }
 nexus-platform = { path = "../../../crates/nexus-platform" }
 nexus-transport = { path = "../../../crates/nexus-transport" }
 gethostname = "1"

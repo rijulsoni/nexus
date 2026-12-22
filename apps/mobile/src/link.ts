@@ -1,0 +1,268 @@
+import { Handshake, type Session } from "./noise.ts";
+
+type Bytes = Uint8Array<ArrayBuffer>;
+export type Target = { address: string; secret: Bytes };
+export type Key = "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "left" | "right";
+export type Message =
+  | { t: "move" | "scroll"; x: number; y: number }
+  | { t: "click"; b: "left" | "right" }
+  | { t: "hold"; on: boolean }
+  | { t: "text" | "setclip"; s: string }
+  | { t: "key"; k: Key }
+  | { t: "swipe"; d: "left" | "right" | "up" | "down" }
+  | { t: "zoom"; in: boolean }
+  | { t: "getclip" };
+/** Something to send, read piece by piece. */
+export type Source = {
+  name: string;
+  size: number;
+  read: (from: number, length: number) => Promise<Bytes>;
+};
+type Reply =
+  | { t: "got"; n: number }
+  | { t: "saved"; name: string }
+  | { t: "fileerror"; s: string }
+  | { t: "hello"; name: string }
+  | { t: "pong" }
+  | { t: "clip" | "error"; s: string };
+
+export type State =
+  | { kind: "connecting" }
+  | { kind: "ready"; computer: string }
+  | { kind: "retrying"; reason: string }
+  /** The code no longer works, so retrying is pointless. */
+  | { kind: "refused" };
+
+const PING = 2000;
+const SILENCE = 6000;
+const LONGEST_RETRY = 8000;
+/** Small enough that pointer movement slips in between, and a few on the way at once. */
+const PIECE = 32 * 1024;
+const AHEAD = 4 * PIECE;
+/** Opening a picker can pause the app long enough to lose the connection. */
+const RETURN = 12_000;
+
+function fromBase64Url(text: string): Bytes {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const out: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const char of text) {
+    const digit = alphabet.indexOf(char);
+    if (digit < 0) throw new Error("bad code");
+    value = ((value << 6) | digit) & 0xffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((value >> bits) & 0xff);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+/** Reads the text of a NEXUS QR code, or returns undefined for anything else. */
+export function parseCode(text: string): Target | undefined {
+  const match = /^nexus:\/\/phone\?v=1&a=([0-9a-fA-F.:[\]]+:\d{1,5})&k=([\w-]{43})$/.exec(
+    text.trim(),
+  );
+  return match ? { address: match[1], secret: fromBase64Url(match[2]) } : undefined;
+}
+
+/** One encrypted connection to a computer, reopened when it drops. */
+export class Link {
+  private socket?: WebSocket;
+  private session?: Session;
+  private failures = 0;
+  private closed = false;
+  private ready = false;
+  private transfer?: { got: (n: number) => void; end: (error?: Error, name?: string) => void };
+  private retry?: ReturnType<typeof setTimeout>;
+  private beat?: ReturnType<typeof setInterval>;
+  private target: Target;
+  private name: string;
+  private random: () => Bytes;
+  private onState: (state: State) => void;
+  private onReply: (reply: { t: "clip" | "error"; s: string }) => void;
+
+  constructor(
+    target: Target,
+    name: string,
+    random: () => Bytes,
+    onState: (state: State) => void,
+    onReply: (reply: { t: "clip" | "error"; s: string }) => void,
+  ) {
+    this.target = target;
+    this.name = name;
+    this.random = random;
+    this.onState = onState;
+    this.onReply = onReply;
+    this.open();
+  }
+
+  /** Returns false when there is no connection. Input is never queued for later. */
+  send(message: Message): boolean {
+    return this.write(message);
+  }
+
+  /** Sends one file and returns the name it was saved under. One at a time. */
+  async sendFile(
+    source: Source,
+    onProgress: (part: number) => void,
+    stopped: () => boolean,
+  ): Promise<string> {
+    if (this.transfer) throw new Error("Another file is being sent.");
+    const until = Date.now() + RETURN;
+    while (!this.ready) {
+      if (this.closed || Date.now() > until) throw new Error("Not connected.");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    let received = 0;
+    let wake = () => {};
+    let ended = false;
+    const finished = new Promise<string>((done, failed) => {
+      this.transfer = {
+        got: (n) => {
+          received = n;
+          onProgress(source.size ? n / source.size : 1);
+          wake();
+        },
+        end: (error, name = source.name) => {
+          ended = true;
+          this.transfer = undefined;
+          wake();
+          if (error) failed(error);
+          else done(name);
+        },
+      };
+    });
+    // Reported by the return below. This only keeps it from counting as unhandled.
+    finished.catch(() => {});
+    const quit = (reason: string) => this.transfer?.end(new Error(reason));
+    this.write({ t: "file", name: source.name, size: source.size });
+    for (let sent = 0; sent < source.size && !ended; ) {
+      if (stopped()) {
+        this.write({ t: "filestop" });
+        quit("Stopped.");
+        break;
+      }
+      if (sent - received >= AHEAD) {
+        await new Promise<void>((done) => (wake = done));
+        continue;
+      }
+      let piece: Bytes;
+      try {
+        piece = await source.read(sent, Math.min(PIECE, source.size - sent));
+        if (!piece.length) throw new Error();
+      } catch {
+        this.write({ t: "filestop" });
+        quit("Couldn’t read the file.");
+        break;
+      }
+      if (ended) break;
+      const plain = new Uint8Array(piece.length + 1);
+      plain.set(piece, 1);
+      this.seal(plain);
+      sent += piece.length;
+    }
+    return finished;
+  }
+
+  /** Reconnect now instead of waiting, such as when the app returns to the front. */
+  wake() {
+    if (this.closed || this.socket) return;
+    clearTimeout(this.retry);
+    this.open();
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.retry);
+    this.drop();
+  }
+
+  private write(message: object): boolean {
+    return this.seal(new Uint8Array(new TextEncoder().encode(JSON.stringify(message))));
+  }
+
+  private seal(plain: Bytes): boolean {
+    if (!this.session || this.socket?.readyState !== 1) return false;
+    this.socket.send(this.session.send.seal(plain));
+    return true;
+  }
+
+  private drop() {
+    clearInterval(this.beat);
+    const socket = this.socket;
+    this.socket = undefined;
+    this.session = undefined;
+    this.ready = false;
+    this.transfer?.end(new Error("The connection dropped."));
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      socket.close();
+    }
+  }
+
+  private open() {
+    this.onState({ kind: "connecting" });
+    const handshake = new Handshake(this.target.secret, this.random);
+    const socket = new WebSocket(`ws://${this.target.address}`);
+    socket.binaryType = "arraybuffer";
+    this.socket = socket;
+    let greeted = false;
+    let ready = false;
+    let trouble = "";
+    let heard = Date.now();
+
+    const fail = (reason: string) => {
+      if (this.socket !== socket) return;
+      this.drop();
+      if (this.closed) return;
+      // The computer answered but hung up on our first message: it has a different secret.
+      if (greeted && !ready && !trouble) return this.onState({ kind: "refused" });
+      const delay = Math.min(LONGEST_RETRY, 500 * 2 ** this.failures++);
+      this.onState({ kind: "retrying", reason: trouble || reason });
+      this.retry = setTimeout(() => this.open(), delay);
+    };
+
+    socket.onopen = () => {
+      socket.send(handshake.first());
+      greeted = true;
+    };
+    socket.onclose = () => fail("The connection dropped.");
+    socket.onerror = () => fail("Can’t reach the computer.");
+    socket.onmessage = (event) => {
+      heard = Date.now();
+      try {
+        const data = new Uint8Array(event.data as ArrayBuffer);
+        if (!this.session) {
+          this.session = handshake.finish(data);
+          this.write({ t: "hello", name: this.name });
+          return;
+        }
+        const text = new TextDecoder().decode(this.session.receive.open(data));
+        const reply = JSON.parse(text) as Reply;
+        if (reply.t === "hello") {
+          ready = this.ready = true;
+          this.failures = 0;
+          this.onState({ kind: "ready", computer: reply.name });
+        } else if (reply.t === "got") {
+          this.transfer?.got(reply.n);
+        } else if (reply.t === "saved") {
+          this.transfer?.end(undefined, reply.name);
+        } else if (reply.t === "fileerror") {
+          this.transfer?.end(new Error(`Couldn’t save on the computer: ${reply.s}`));
+        } else if (reply.t !== "pong") {
+          if (!ready) trouble = reply.s;
+          this.onReply(reply);
+        }
+      } catch {
+        fail("The computer sent something unexpected.");
+      }
+    };
+    this.beat = setInterval(() => {
+      if (Date.now() - heard > SILENCE) fail("The computer stopped answering.");
+      else this.write({ t: "ping" });
+    }, PING);
+  }
+}

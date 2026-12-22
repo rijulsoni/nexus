@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Label, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Label, type Link, type Phone, type Status, type Timing } from "./api";
 import { Devices, type IdentityState } from "./Devices";
 import { PairDialog, type PairTarget } from "./PairDialog";
-import { ErrorNote } from "./ui";
+import { PhonePage } from "./PhonePage";
+import { ErrorNote, Icon, type IconName } from "./ui";
 
-const PAGES = ["Devices", "Diagnostics", "Settings"] as const;
-type Page = (typeof PAGES)[number];
+const PAGES = { Devices: "devices", Phone: "phone", Diagnostics: "pulse", Settings: "settings" } as const;
+type Page = keyof typeof PAGES;
 
 export function App() {
   const [page, setPage] = useState<Page>("Devices");
@@ -13,6 +14,8 @@ export function App() {
   const [peers, setPeers] = useState<string[]>([]);
   const [identity, setIdentity] = useState<IdentityState>({ kind: "loading" });
   const [labels, setLabels] = useState(readLabels);
+  const [links, setLinks] = useState<Record<string, Link>>({});
+  const [phone, setPhone] = useState<Phone>({ kind: "off" });
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
 
@@ -42,6 +45,25 @@ export function App() {
     void loadIdentity(false);
   }, [refresh, loadIdentity]);
 
+  const refreshLinks = useCallback(async () => {
+    try {
+      const [nextLinks, nextPhone] = await Promise.all([api.links(), api.phoneStatus()]);
+      setLinks(nextLinks);
+      // "Off" must not hide the permission step, which only the page knows about.
+      setPhone((now) =>
+        now.kind === "needsPermission" && nextPhone.kind === "off" ? now : nextPhone,
+      );
+    } catch (reason) {
+      setError(`Couldn’t read connections: ${reason}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLinks();
+    const timer = setInterval(() => void refreshLinks(), 1000);
+    return () => clearInterval(timer);
+  }, [refreshLinks]);
+
   function saveLabel(fingerprint: string, label: Label) {
     const next = { ...labels, [fingerprint]: label };
     setLabels(next);
@@ -60,29 +82,34 @@ export function App() {
       await api
         .setListening(false)
         .then(() => api.setListening(true))
-        .catch((reason) => setError(`Connection tests are off: ${reason}`));
+        .catch((reason) => setError(`This computer stopped accepting connections: ${reason}`));
     }
     await refresh();
   }
 
   return (
     <div className="app">
+      <div className="drag" data-tauri-drag-region />
       <nav aria-label="Main">
         <div className="brand">NEXUS</div>
-        {PAGES.map((item) => (
+        {(Object.entries(PAGES) as [Page, IconName][]).map(([item, icon]) => (
           <button
             key={item}
             aria-current={page === item ? "page" : undefined}
             onClick={() => setPage(item)}
           >
+            <Icon name={icon} />
             {item}
           </button>
         ))}
-        <p>
-          Early build. It pairs computers and tests the link. Keyboard and mouse sharing isn’t
-          ready yet.
-        </p>
-        {isPreview && <p className="preview">Sample data</p>}
+        <div className="nav-foot">
+          {phone.kind === "on" && phone.phone && (
+            <button className="controlled" onClick={() => setPage("Phone")}>
+              <i /> {phone.phone} is in control
+            </button>
+          )}
+          {isPreview && <p>Preview with sample data</p>}
+        </div>
       </nav>
       <main>
         <ErrorNote>{error}</ErrorNote>
@@ -92,12 +119,15 @@ export function App() {
             identity={identity}
             peers={peers}
             labels={labels}
+            links={links}
+            refreshLinks={refreshLinks}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}
             onPair={setPairing}
             refresh={refresh}
           />
         )}
+        {status && page === "Phone" && <PhonePage phone={phone} setPhone={setPhone} />}
         {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
         {status && page === "Settings" && <Settings status={status} refresh={refresh} />}
       </main>
@@ -136,26 +166,30 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
       <header className="page-head">
         <h1>Diagnostics</h1>
       </header>
-      <section>
-        <div className="row">
-          <h2>Self-test</h2>
-          <button disabled={running} onClick={() => void run()}>
+      <section className="card">
+        <div className="line">
+          <span className="stack">
+            <h2>Self-test</h2>
+            <small>100 encrypted round trips inside this computer. Your network isn’t used.</small>
+          </span>
+          <button className="primary" disabled={running} onClick={() => void run()}>
             {running ? "Running…" : "Run self-test"}
           </button>
         </div>
-        <p className="muted">
-          Sends 100 encrypted round trips inside this computer. It doesn’t measure your network.
-        </p>
         <ErrorNote>{error}</ErrorNote>
         {timing && (
           <dl className="numbers" role="status">
             <div>
               <dt>Median</dt>
-              <dd>{timing.p50.toFixed(3)} ms</dd>
+              <dd>
+                {timing.p50.toFixed(3)} <small>ms</small>
+              </dd>
             </div>
             <div>
               <dt>95th percentile</dt>
-              <dd>{timing.p95.toFixed(3)} ms</dd>
+              <dd>
+                {timing.p95.toFixed(3)} <small>ms</small>
+              </dd>
             </div>
             <div>
               <dt>Round trips</dt>
@@ -164,26 +198,26 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
           </dl>
         )}
       </section>
-      <section>
-        <div className="row">
-          <h2>System permissions</h2>
+      <section className="card">
+        <div className="line">
+          <span className="stack">
+            <h2>System permissions</h2>
+            <small>“Input posting” lets your phone control this computer. The others aren’t used yet.</small>
+          </span>
           <button onClick={() => void refresh()}>Check again</button>
         </div>
-        <p className="muted">Nothing in this build uses these. They’ll matter for input sharing.</p>
-        <ul className="list">
-          {status.permissions.map(([name, value]) => (
-            <li key={name} className="row">
-              <span>{name}</span>
-              <span className={value === "granted" ? "good" : "muted"}>
-                {value[0].toUpperCase() + value.slice(1)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h2>System</h2>
-        <p className="mono">{status.platform}</p>
+        {status.permissions.map(([name, value]) => (
+          <div key={name} className="line">
+            <span>{name}</span>
+            <span className={value === "granted" ? "good" : "muted"}>
+              {value[0].toUpperCase() + value.slice(1)}
+            </span>
+          </div>
+        ))}
+        <div className="line">
+          <span>System</span>
+          <span className="muted">{status.platform}</span>
+        </div>
       </section>
     </>
   );
@@ -214,7 +248,7 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
         <h1>Settings</h1>
       </header>
       <form
-        className="narrow"
+        className="card form"
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -230,7 +264,7 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
               setMessage(undefined);
             }}
           />
-          <small>Others on the network see this while the computer is visible.</small>
+          <small>Others see this while “Visible nearby” is on.</small>
         </label>
         <ErrorNote>{error}</ErrorNote>
         <div className="actions">

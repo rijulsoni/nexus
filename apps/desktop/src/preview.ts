@@ -1,8 +1,11 @@
 // Sample data for working on the UI in a browser. Never included in a production build.
-const hex = (seed: number) =>
-  Array.from({ length: 64 }, (_, i) => ((seed * (i + 3) * 7 + i * i) % 16).toString(16))
-    .join("")
-    .toUpperCase();
+const hex = (seed: number) => {
+  let state = seed * 7919;
+  return Array.from({ length: 64 }, () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return "0123456789ABCDEF"[Math.floor(state / 65536) % 16];
+  }).join("");
+};
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const empty = new URLSearchParams(location.search).has("empty");
 
@@ -11,6 +14,9 @@ let mine: string | null = empty ? null : hex(5);
 let peers = empty ? [] : [hex(11)];
 let visible = false;
 let listening = false;
+let links: Record<string, unknown> = {};
+let allowed = 0;
+let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; received?: string | null } = { kind: "off" };
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -40,6 +46,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return [...peers];
     case "revoke":
       peers = peers.filter((peer) => peer !== args.fingerprint);
+      delete links[String(args.fingerprint)];
       return;
     case "set_visible":
       visible = Boolean(args.on);
@@ -51,6 +58,45 @@ export async function call(command: string, args: Record<string, unknown> = {}):
     case "discover":
       await wait(1200);
       return empty ? [] : [{ name: "Sample Laptop", address: "192.0.2.24" }];
+    case "connect": {
+      // Sample addresses: .99 is unreachable, .98 has removed trust.
+      const peer = String(args.fingerprint);
+      links[peer] = { kind: "connecting" };
+      setTimeout(() => {
+        if (!links[peer]) return;
+        const address = String(args.address);
+        links[peer] = address.endsWith(".99")
+          ? { kind: "waiting", reason: "the other computer did not answer", retry: 4 }
+          : address.endsWith(".98")
+            ? { kind: "ended", reason: "the other computer no longer trusts this one" }
+            : { kind: "connected", rtt: 1.234 };
+      }, 600);
+      return;
+    }
+    case "disconnect":
+      delete links[String(args.fingerprint)];
+      return;
+    case "links":
+      return { ...links };
+    case "phone_start":
+      // Permission arrives a few seconds after opening settings, then a sample phone joins.
+      if (!allowed || Date.now() < allowed) return { kind: "needsPermission", limited: true, split: true };
+      phone = { kind: "on", link: "nexus://phone?v=1&a=192.0.2.10:49050&k=sample", phone: null, received: null };
+      setTimeout(() => (phone = { ...phone, phone: "Sample phone", received: "Holiday photo.jpg" }), 2500);
+      return phone;
+    case "open_control_settings":
+      allowed = Date.now() + 3000;
+      return;
+    case "show_received":
+      return;
+    case "reopen":
+      location.reload();
+      return;
+    case "phone_stop":
+      phone = { kind: "off" };
+      return;
+    case "phone_status":
+      return phone;
     case "ping":
       await wait(500);
       if (String(args.address).endsWith(".99")) throw "deadline has elapsed";

@@ -60,6 +60,51 @@ pub fn preflight() -> Permissions {
     }
 }
 
+/// Whether the screen is locked. Systems without a check here report `false`.
+#[cfg(not(target_os = "macos"))]
+pub fn screen_locked() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn screen_locked() -> bool {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFStringCreateWithCString(
+            allocator: *const c_void,
+            text: *const c_char,
+            encoding: u32,
+        ) -> *const c_void;
+        fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFRelease(value: *const c_void);
+        static kCFBooleanTrue: *const c_void;
+    }
+    const UTF8: u32 = 0x0800_0100;
+    // SAFETY: Both created objects are checked for null and released once. The looked-up
+    // value is borrowed from the dictionary and only compared by address, which is valid
+    // because Core Foundation booleans are singletons.
+    unsafe {
+        let session = CGSessionCopyCurrentDictionary();
+        if session.is_null() {
+            // No graphical session, so nobody is at the screen.
+            return true;
+        }
+        let key =
+            CFStringCreateWithCString(std::ptr::null(), c"CGSSessionScreenIsLocked".as_ptr(), UTF8);
+        let locked = !key.is_null() && CFDictionaryGetValue(session, key) == kCFBooleanTrue;
+        if !key.is_null() {
+            CFRelease(key);
+        }
+        CFRelease(session);
+        locked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

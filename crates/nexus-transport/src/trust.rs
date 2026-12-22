@@ -123,6 +123,15 @@ pub fn get(fingerprint: &str) -> Result<CertificateDer<'static>> {
     Ok(CertificateDer::from(cert))
 }
 
+/// Succeeds only while exactly this certificate is trusted.
+pub(super) fn check(cert: &CertificateDer<'_>) -> Result<()> {
+    if get(&certificate_fingerprint(cert))?.as_ref() == cert.as_ref() {
+        Ok(())
+    } else {
+        Err(Error::other("peer trust changed").into())
+    }
+}
+
 pub fn list() -> Result<Vec<String>> {
     let directory = store_dir()?;
     if !directory.exists() {

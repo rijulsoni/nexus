@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "NEXUS",
+    "slug": "nexus",
+    "version": "0.1.0",
+    "scheme": "nexus",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#121c24",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "org.nexus.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "NEXUS connects to your computer on this network.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": { "package": "org.nexus.mobile", "permissions": ["android.permission.VIBRATE"] },
+    "plugins": [
+      ["expo-camera", {
+        "cameraPermission": "NEXUS uses the camera to scan the code on your computer.",
+        "recordAudioAndroid": false
+      }],
+      ["expo-image-picker", {
+        "photosPermission": "NEXUS sends the photos you choose to your computer.",
+        "cameraPermission": false,
+        "microphonePermission": false
+      }],
+      "expo-document-picker",
+      "expo-file-system",
+      "expo-status-bar"
+    ]
+  }
+}

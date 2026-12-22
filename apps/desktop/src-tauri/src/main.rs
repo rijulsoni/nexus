@@ -1,14 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
 use nexus_core::config::{self, Config};
-use nexus_transport::{discovery, pairing, trust};
+use nexus_transport::{
+    discovery, pairing,
+    session::{stay_connected, LinkState, Sessions},
+    trust,
+};
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     net::{IpAddr, SocketAddr, UdpSocket},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
-use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, State};
+use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, State};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 const SESSION_PORT: u16 = 49048;
@@ -30,10 +34,53 @@ struct Service {
 struct App {
     visible: AsyncMutex<Option<Service>>,
     session: AsyncMutex<Option<Service>>,
+    /// Sessions other devices opened to this one.
+    incoming: Sessions,
+    /// Sessions this device keeps open, by fingerprint.
+    links: Mutex<HashMap<String, Link>>,
+    phone: AsyncMutex<Option<nexus_phone::Remote>>,
     /// Held for the length of a pairing attempt, so only one can run.
     pairing: AsyncMutex<()>,
     cancel: Mutex<Option<oneshot::Sender<()>>>,
     answer: Mutex<Option<oneshot::Sender<bool>>>,
+}
+
+struct Link {
+    state: Arc<Mutex<LinkView>>,
+    /// Dropping this ends the session.
+    _stop: oneshot::Sender<()>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum LinkView {
+    Connecting,
+    /// `rtt` is in milliseconds, and absent when the other device opened the session.
+    Connected {
+        rtt: Option<f64>,
+    },
+    Waiting {
+        reason: String,
+        retry: f64,
+    },
+    Ended {
+        reason: String,
+    },
+}
+
+impl From<LinkState> for LinkView {
+    fn from(state: LinkState) -> Self {
+        match state {
+            LinkState::Connecting => Self::Connecting,
+            LinkState::Connected(rtt) => Self::Connected {
+                rtt: Some(rtt.as_secs_f64() * 1000.),
+            },
+            LinkState::Waiting { reason, retry } => Self::Waiting {
+                reason,
+                retry: retry.as_secs_f64(),
+            },
+        }
+    }
 }
 
 /// Wait until a new service reports its port, or return why it could not start.
@@ -162,8 +209,58 @@ async fn peers() -> Reply<Vec<String>> {
 }
 
 #[tauri::command]
-async fn revoke(fingerprint: String) -> Reply<()> {
-    trust::revoke(&fingerprint).map_err(text)
+async fn revoke(app: State<'_, App>, fingerprint: String) -> Reply<()> {
+    trust::revoke(&fingerprint).map_err(text)?;
+    app.links.lock().unwrap().remove(&fingerprint);
+    Ok(())
+}
+
+/// Open a session and keep it open, reconnecting as needed. Replaces an existing one.
+#[tauri::command]
+fn connect(app: State<'_, App>, address: String, fingerprint: String) {
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let state = Arc::new(Mutex::new(LinkView::Connecting));
+    let link = Link {
+        state: state.clone(),
+        _stop: stop_tx,
+    };
+    app.links.lock().unwrap().insert(fingerprint.clone(), link);
+    tauri::async_runtime::spawn(async move {
+        let find = || {
+            let address = address.clone();
+            async move { resolve(address, SESSION_PORT).await.map_err(Into::into) }
+        };
+        let stopped = async {
+            let _ = stop_rx.await;
+        };
+        let report = |next: LinkState| *state.lock().unwrap() = next.into();
+        if let Err(error) = stay_connected(&fingerprint, find, stopped, report).await {
+            let reason = text(error);
+            *state.lock().unwrap() = LinkView::Ended { reason };
+        }
+    });
+}
+
+#[tauri::command]
+fn disconnect(app: State<'_, App>, fingerprint: String) {
+    app.links.lock().unwrap().remove(&fingerprint);
+}
+
+#[tauri::command]
+fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
+    let mut views: HashMap<_, _> = app
+        .links
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(peer, link)| (peer.clone(), link.state.lock().unwrap().clone()))
+        .collect();
+    for peer in app.incoming.peers() {
+        views
+            .entry(peer)
+            .or_insert(LinkView::Connected { rtt: None });
+    }
+    views
 }
 
 #[tauri::command]
@@ -193,13 +290,14 @@ async fn set_listening(app: State<'_, App>, on: bool) -> Reply<()> {
     let mut slot = app.session.lock().await;
     stop(slot.take()).await;
     if on {
+        let incoming = app.incoming.clone();
         let (stop_tx, stop_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = oneshot::channel();
         let task = tauri::async_runtime::spawn(async move {
             let stopped = async {
                 let _ = stop_rx.await;
             };
-            nexus_transport::listen_trusted(SESSION_PORT, stopped, |port| {
+            nexus_transport::listen_trusted(SESSION_PORT, incoming, stopped, |port| {
                 let _ = ready_tx.send(port);
             })
             .await
@@ -277,6 +375,138 @@ async fn ping(address: String, fingerprint: String) -> Reply<Timing> {
 async fn loopback() -> Reply<Timing> {
     let report = nexus_transport::loopback().await;
     report.map(Timing::from).map_err(text)
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum PhoneView {
+    Off,
+    NeedsPermission {
+        limited: bool,
+        /// This macOS calls the setting System & App Protection Override.
+        split: bool,
+    },
+    On {
+        link: String,
+        phone: Option<String>,
+        /// The name of the last file it sent.
+        received: Option<String>,
+    },
+}
+
+fn phone_view(remote: &Option<nexus_phone::Remote>) -> PhoneView {
+    match remote {
+        None => PhoneView::Off,
+        Some(remote) => PhoneView::On {
+            link: remote.link().to_owned(),
+            phone: remote.phone(),
+            received: remote
+                .received()
+                .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
+        },
+    }
+}
+
+/// macOS 27.3 moved control of other apps out of the Accessibility setting.
+fn split_permission() -> bool {
+    static SPLIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPLIT.get_or_init(|| {
+        let output = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output();
+        output.is_ok_and(|output| is_split(&String::from_utf8_lossy(&output.stdout)))
+    })
+}
+
+fn is_split(version: &str) -> bool {
+    let mut parts = version
+        .trim()
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (27u32, 3u32)
+}
+
+/// Open the macOS settings page where the user allows phone control.
+#[tauri::command]
+async fn open_control_settings() -> Reply<()> {
+    let page = if split_permission() {
+        "Privacy_AccessibilityApps"
+    } else {
+        "Privacy_Accessibility"
+    };
+    let url =
+        format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}");
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .status()
+        .map_err(text)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Open System Settings, then Privacy & Security.".into())
+    }
+}
+
+/// macOS may apply a new permission only to a fresh process.
+#[tauri::command]
+async fn reopen(app: AppHandle) {
+    app.restart();
+}
+
+/// Let one phone control this computer. Always off until the user asks for it.
+#[tauri::command]
+async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Reply<PhoneView> {
+    let mut slot = app.phone.lock().await;
+    *slot = None;
+    let control = match nexus_phone::system_control(prompt) {
+        Ok(control) => control,
+        Err(nexus_phone::ControlError::Permission { limited }) => {
+            let split = split_permission();
+            return Ok(PhoneView::NeedsPermission { limited, split });
+        }
+        Err(error) => return Err(text(error)),
+    };
+    let address = local_ip().ok_or("Connect this computer to a network first.")?;
+    let locked = nexus_platform::screen_locked;
+    let port = nexus_phone::PORT;
+    let folder = handle.path().download_dir().map_err(text)?;
+    let name = device_name();
+    let remote = nexus_phone::start(&name, address, port, control, locked, &folder).await;
+    *slot = Some(remote.map_err(text)?);
+    Ok(phone_view(&slot))
+}
+
+#[tauri::command]
+async fn phone_stop(app: State<'_, App>) -> Reply<()> {
+    *app.phone.lock().await = None;
+    Ok(())
+}
+
+/// Show the last file from the phone in its folder, without opening it.
+#[tauri::command]
+async fn show_received(app: State<'_, App>) -> Reply<()> {
+    let slot = app.phone.lock().await;
+    let path = slot.as_ref().and_then(|remote| remote.received());
+    let path = path.ok_or("No file has arrived yet.")?;
+    #[cfg(target_os = "macos")]
+    let started = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let started = std::process::Command::new("explorer")
+        .arg(path.parent().unwrap_or(&path))
+        .spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let started = std::process::Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(&path))
+        .spawn();
+    started.map(drop).map_err(text)
+}
+
+#[tauri::command]
+async fn phone_status(app: State<'_, App>) -> Reply<PhoneView> {
+    Ok(phone_view(&*app.phone.lock().await))
 }
 
 /// Pair with the device whose fingerprint the user entered. Waits for the other
@@ -357,6 +587,15 @@ fn main() {
             discover,
             ping,
             loopback,
+            connect,
+            disconnect,
+            links,
+            open_control_settings,
+            reopen,
+            phone_start,
+            phone_stop,
+            phone_status,
+            show_received,
             pair,
             answer_pair,
             cancel_pair
@@ -368,6 +607,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_permission_starts_with_27_3() {
+        for (version, split) in [
+            ("27.3\n", true),
+            ("28.0", true),
+            ("27.2.1", false),
+            ("", false),
+        ] {
+            assert_eq!(is_split(version), split, "{version}");
+        }
+    }
 
     #[test]
     fn nearby_merges_addresses_and_hides_this_device() {

@@ -1,0 +1,138 @@
+//! Control this computer from a phone on the same network.
+//!
+//! The phone scans a QR code holding a random secret that lives only in memory. Both sides
+//! prove they know it in a Noise handshake, and everything after that is encrypted. Turning
+//! the feature off, or restarting the app, makes every earlier code useless.
+mod files;
+mod input;
+mod server;
+
+pub use input::{system_control, Control, ControlError};
+pub use server::{start, Remote};
+
+use serde::{Deserialize, Serialize};
+
+pub const PORT: u16 = 49050;
+const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
+const PROLOGUE: &[u8] = b"nexus-phone/1";
+const MAX_TEXT: usize = 32 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NamedKey {
+    Enter,
+    Backspace,
+    Tab,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "t", rename_all = "lowercase", deny_unknown_fields)]
+pub enum FromPhone {
+    Hello {
+        name: String,
+    },
+    Ping,
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Scroll {
+        x: f64,
+        y: f64,
+    },
+    Click {
+        b: MouseButton,
+    },
+    /// Hold or release the left button, for dragging.
+    Hold {
+        on: bool,
+    },
+    Text {
+        s: String,
+    },
+    Key {
+        k: NamedKey,
+    },
+    /// Three fingers: switch desktops, or show the open windows.
+    Swipe {
+        d: Way,
+    },
+    /// One step of a pinch.
+    Zoom {
+        r#in: bool,
+    },
+    /// Replace this computer's clipboard.
+    SetClip {
+        s: String,
+    },
+    /// A file follows, as sealed messages that start with a zero byte.
+    File {
+        name: String,
+        size: u64,
+    },
+    /// Give up on the file that is being sent.
+    FileStop,
+    /// Ask for this computer's clipboard.
+    GetClip,
+}
+
+impl FromPhone {
+    fn is_valid(&self) -> bool {
+        let near = |v: &f64| v.is_finite() && v.abs() <= 2000.;
+        match self {
+            Self::Move { x, y } | Self::Scroll { x, y } => near(x) && near(y),
+            Self::Text { s } | Self::SetClip { s } => s.len() <= MAX_TEXT,
+            Self::Hello { name } => name.len() <= 256,
+            Self::File { name, .. } => name.len() <= 1024,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+enum ToPhone {
+    Hello {
+        name: String,
+    },
+    Pong,
+    Clip {
+        s: String,
+    },
+    Error {
+        s: String,
+    },
+    /// How much of the file has been written.
+    Got {
+        n: u64,
+    },
+    /// The file is complete, under this name.
+    Saved {
+        name: String,
+    },
+    /// The file was given up.
+    FileError {
+        s: String,
+    },
+}

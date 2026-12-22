@@ -1,16 +1,16 @@
 //! Persistent local identity. The secret stays in the operating system credential store.
 use super::{Identity, Result};
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use sha2::{Digest, Sha256};
 use std::io::{Error, ErrorKind};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const SERVICE: &str = "org.nexus.local.identity.v1";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const ACCOUNT: &str = "device";
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn encode(identity: &Identity) -> Vec<u8> {
     let certificate = identity.cert.as_ref();
     let private_key = identity.key.secret_pkcs8_der();
@@ -22,7 +22,7 @@ fn encode(identity: &Identity) -> Vec<u8> {
     value
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn decode(value: &[u8]) -> Result<Identity> {
     let malformed = || Error::new(ErrorKind::InvalidData, "invalid stored identity");
     let (cert_len, rest) = value.split_first_chunk::<4>().ok_or_else(malformed)?;
@@ -51,17 +51,17 @@ pub(super) fn certificate_fingerprint(cert: &[u8]) -> String {
         .join(":")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn entry() -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(SERVICE, ACCOUNT)?)
 }
 
-/// The identity after its first successful read. Every Keychain read can show a system
+/// The identity after its first successful read. Every macOS Keychain read can show a system
 /// prompt, so one process reads it once. The lock also stops parallel prompts.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 static LOADED: std::sync::Mutex<Option<Identity>> = std::sync::Mutex::new(None);
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn load_once(
     slot: &std::sync::Mutex<Option<Identity>>,
     read: impl FnOnce() -> Result<Option<Identity>>,
@@ -76,8 +76,8 @@ fn load_once(
     }))
 }
 
-#[cfg(target_os = "macos")]
-fn read_keychain() -> Result<Option<Identity>> {
+#[cfg(any(target_os = "macos", windows))]
+fn read_store() -> Result<Option<Identity>> {
     match entry()?.get_secret() {
         Ok(value) => Ok(Some(decode(&value)?)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -86,15 +86,15 @@ fn read_keychain() -> Result<Option<Identity>> {
 }
 
 /// Create an identity only when explicitly requested. Never replace a stored identity.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn init_identity() -> Result<String> {
     let identity = load_once(&LOADED, || {
-        if let Some(existing) = read_keychain()? {
+        if let Some(existing) = read_store()? {
             return Ok(Some(existing));
         }
         let identity = Identity::temporary()?;
         entry()?.set_secret(&encode(&identity))?;
-        let saved = read_keychain()?;
+        let saved = read_store()?;
         if saved.as_ref().map(|saved| &saved.cert) != Some(&identity.cert) {
             return Err(Error::other("identity changed during initialization").into());
         }
@@ -105,9 +105,9 @@ pub fn init_identity() -> Result<String> {
         .ok_or_else(|| Error::other("identity was not saved").into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(super) fn stored_identity() -> Result<Identity> {
-    load_once(&LOADED, read_keychain)?.ok_or_else(|| {
+    load_once(&LOADED, read_store)?.ok_or_else(|| {
         Error::new(
             ErrorKind::NotFound,
             "no identity yet; run `nexus identity init`",
@@ -116,24 +116,24 @@ pub(super) fn stored_identity() -> Result<Identity> {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn identity_fingerprint() -> Result<String> {
     Ok(certificate_fingerprint(stored_identity()?.cert.as_ref()))
 }
 
 /// The saved fingerprint, or `None` when no identity has been created yet.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub fn find_identity() -> Result<Option<String>> {
-    Ok(load_once(&LOADED, read_keychain)?
+    Ok(load_once(&LOADED, read_store)?
         .map(|identity| certificate_fingerprint(identity.cert.as_ref())))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn find_identity() -> Result<Option<String>> {
     identity_fingerprint().map(Some)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(super) fn stored_identity() -> Result<Identity> {
     Err(Error::new(
         ErrorKind::Unsupported,
@@ -142,7 +142,7 @@ pub(super) fn stored_identity() -> Result<Identity> {
     .into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn init_identity() -> Result<String> {
     Err(Error::new(
         ErrorKind::Unsupported,
@@ -150,7 +150,7 @@ pub fn init_identity() -> Result<String> {
     )
     .into())
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn identity_fingerprint() -> Result<String> {
     Err(Error::new(
         ErrorKind::Unsupported,

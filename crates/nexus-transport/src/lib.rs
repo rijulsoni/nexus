@@ -44,7 +44,7 @@ impl Identity {
     }
 }
 
-fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) -> Result<Endpoint> {
+async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) -> Result<Endpoint> {
     let verifier = WebPkiClientVerifier::builder_with_provider(
         Arc::new(trusted),
         Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
@@ -56,24 +56,38 @@ fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) -> Resul
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_client_cert_verifier(verifier)
     .with_single_cert(vec![identity.cert], identity.key.into())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![ALPN.to_vec(), session::ALPN.to_vec()];
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     let mut limits = quinn::TransportConfig::default();
     limits
         .max_concurrent_bidi_streams(1u8.into())
         .max_concurrent_uni_streams(0u8.into());
     config.transport_config(Arc::new(limits));
+    // A listener that was just stopped can hold its port for a moment.
+    for _ in 0..20 {
+        match Endpoint::server(config.clone(), bind) {
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            result => return Ok(result?),
+        }
+    }
     Ok(Endpoint::server(config, bind)?)
 }
 
-fn client(identity: Identity, trusted: RootCertStore, bind: SocketAddr) -> Result<Endpoint> {
+fn client(
+    identity: Identity,
+    trusted: RootCertStore,
+    bind: SocketAddr,
+    alpn: &[u8],
+) -> Result<Endpoint> {
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_root_certificates(trusted)
     .with_client_auth_cert(vec![identity.cert], identity.key.into())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = vec![alpn.to_vec()];
     let mut endpoint = Endpoint::client(bind)?;
     endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(tls)?,
@@ -102,7 +116,7 @@ async fn write(stream: &mut SendStream, msg: Envelope) -> Result<()> {
     Ok(())
 }
 
-fn check_peer_trust(connection: &quinn::Connection) -> Result<()> {
+fn peer_certificate(connection: &quinn::Connection) -> Result<CertificateDer<'static>> {
     let identity = connection
         .peer_identity()
         .ok_or_else(|| Error::other("missing peer identity"))?;
@@ -112,12 +126,19 @@ fn check_peer_trust(connection: &quinn::Connection) -> Result<()> {
     let peer = chain
         .first()
         .ok_or_else(|| Error::other("empty peer certificate chain"))?;
-    let fingerprint = identity::certificate_fingerprint(peer.as_ref());
-    let trusted = trust::get(&fingerprint)?;
-    if trusted.as_ref() != peer.as_ref() {
-        return Err(Error::other("peer trust changed").into());
-    }
-    Ok(())
+    Ok(peer.clone())
+}
+
+fn check_peer_trust(connection: &quinn::Connection) -> Result<()> {
+    trust::check(&peer_certificate(connection)?)
+}
+
+/// Whether the peer asked for a long-lived session rather than a diagnostic run.
+fn wants_session(connection: &quinn::Connection) -> bool {
+    connection
+        .handshake_data()
+        .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+        .is_some_and(|data| data.protocol.as_deref() == Some(session::ALPN))
 }
 
 async fn serve_connection(connection: quinn::Connection, persistent: bool) -> Result<()> {
@@ -195,8 +216,8 @@ pub async fn loopback() -> Result<Report> {
     let trust_a = a.roots()?;
     let trust_b = b.roots()?;
     run(
-        client(a, trust_b, ([127, 0, 0, 1], 0).into())?,
-        server(b, trust_a, ([127, 0, 0, 1], 0).into())?,
+        client(a, trust_b, ([127, 0, 0, 1], 0).into(), ALPN)?,
+        server(b, trust_a, ([127, 0, 0, 1], 0).into()).await?,
     )
     .await
 }
@@ -220,8 +241,8 @@ mod tests {
             let trust_a = if wrong_client { &other } else { &a }.roots()?;
             let trust_b = if wrong_client { &b } else { &other }.roots()?;
             let err = run(
-                client(a, trust_b, ([127, 0, 0, 1], 0).into())?,
-                server(b, trust_a, ([127, 0, 0, 1], 0).into())?,
+                client(a, trust_b, ([127, 0, 0, 1], 0).into(), ALPN)?,
+                server(b, trust_a, ([127, 0, 0, 1], 0).into()).await?,
             )
             .await
             .unwrap_err();
@@ -244,10 +265,13 @@ pub mod discovery;
 
 pub mod trust;
 
-/// Listen for diagnostic sessions from certificates already imported by the user.
+pub mod session;
+
+/// Listen for diagnostic runs and long-lived sessions from certificates already imported by the user.
 /// Calls `ready` with the bound port and runs until `stop` completes.
 pub async fn listen_trusted(
     port: u16,
+    sessions: session::Sessions,
     stop: impl std::future::Future<Output = ()>,
     ready: impl FnOnce(u16),
 ) -> Result<()> {
@@ -259,15 +283,20 @@ pub async fn listen_trusted(
     if roots.is_empty() {
         return Err(Error::other("no trusted peers; import a certificate first").into());
     }
-    let endpoint = server(identity, roots, ([0, 0, 0, 0], port).into())?;
+    let endpoint = server(identity, roots, ([0, 0, 0, 0], port).into()).await?;
     ready(endpoint.local_addr()?.port());
     tokio::pin!(stop);
     loop {
         tokio::select! {
             incoming=endpoint.accept()=> {
                 let Some(incoming)=incoming else {break};
+                let sessions=sessions.clone();
                 tokio::spawn(async move {
                     if let Ok(connection)=incoming.await {
+                        if wants_session(&connection) {
+                            let _=session::serve(connection,sessions).await;
+                            return;
+                        }
                         let _=tokio::time::timeout(Duration::from_secs(15),serve_connection(connection,true)).await;
                     }
                 });
@@ -285,7 +314,7 @@ pub async fn ping_trusted(address: SocketAddr, fingerprint: &str) -> Result<Repo
     let identity = identity::stored_identity()?;
     let mut roots = RootCertStore::empty();
     roots.add(trust::get(fingerprint)?)?;
-    let endpoint = client(identity, roots, any_address(address))?;
+    let endpoint = client(identity, roots, any_address(address), ALPN)?;
     let report =
         tokio::time::timeout(Duration::from_secs(15), exchange(&endpoint, address)).await??;
     endpoint.close(0u32.into(), b"complete");
