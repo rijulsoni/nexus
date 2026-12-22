@@ -20,6 +20,9 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const ALPN: &[u8] = b"nexus-diagnostics/1";
 const SAMPLES: usize = 100;
+/// How many bytes may be on their way. More would let video pile up on a slow network, where
+/// it arrives late, instead of leaving pictures out.
+const UNSENT: u64 = 256 * 1024;
 
 pub mod control;
 mod identity;
@@ -61,8 +64,9 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     let mut limits = quinn::TransportConfig::default();
     limits
-        // The heartbeat, and one request to control this computer.
-        .max_concurrent_bidi_streams(2u8.into())
+        // The heartbeat, one request to control this computer, and its screen.
+        .max_concurrent_bidi_streams(3u8.into())
+        .send_window(UNSENT)
         // Copied text, one message at a time so that they stay in order.
         .max_concurrent_uni_streams(1u8.into());
     config.transport_config(Arc::new(limits));
@@ -96,7 +100,8 @@ fn client(
     let mut limits = quinn::TransportConfig::default();
     // The same for the other direction, where the heartbeat is ours.
     limits
-        .max_concurrent_bidi_streams(1u8.into())
+        .max_concurrent_bidi_streams(2u8.into())
+        .send_window(UNSENT)
         .max_concurrent_uni_streams(1u8.into());
     config.transport_config(Arc::new(limits));
     endpoint.set_default_client_config(config);

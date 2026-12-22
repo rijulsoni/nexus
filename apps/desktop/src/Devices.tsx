@@ -23,6 +23,7 @@ type Props = {
   onLabel: (fingerprint: string, label: Label) => void;
   onIdentity: (create: boolean) => void;
   onPair: (target: PairTarget) => void;
+  onView: (fingerprint: string) => void;
   refresh: () => Promise<void>;
 };
 
@@ -333,9 +334,14 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
           </button>
         )}
         {live && control?.supported && !control.outgoing && !control.hosted && (
-          <button className="primary" onClick={() => void takeControl()}>
-            Control
-          </button>
+          <>
+            <button className="quiet" onClick={() => props.onView(focus)}>
+              View screen
+            </button>
+            <button className="primary" onClick={() => void takeControl()}>
+              Control
+            </button>
+          </>
         )}
       </>
     );

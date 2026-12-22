@@ -42,6 +42,7 @@ extern "C" {
     fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
     fn CGEventGetLocation(event: Event) -> Point;
     fn CGEventPost(tap: u32, event: Event);
+    fn CGMainDisplayID() -> u32;
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> Rect;
     fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
@@ -298,6 +299,17 @@ impl Injector for MacInjector {
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
         let (x, y) = way_in(side, height, &screens()).ok_or("no display is on")?;
         let event = self.make_place(Point { x, y })?;
+        self.send(&event);
+        Ok(())
+    }
+    fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+        // SAFETY: takes no arguments, and any display number is allowed.
+        let area = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+        let wanted = Point {
+            x: area.origin.x + x * area.width,
+            y: area.origin.y + y * area.height,
+        };
+        let event = self.make_place(nearest(wanted, &[area]))?;
         self.send(&event);
         Ok(())
     }

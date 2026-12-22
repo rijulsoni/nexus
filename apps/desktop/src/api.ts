@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Status = {
@@ -21,15 +21,24 @@ export type Phone =
   | { kind: "on"; link: string; phone: string | null; received: string | null; sending: Sending | null; sent: Sent | null };
 export type Sending = { name: string; percent: number; waiting: number };
 export type Sent = { name: string; error: string | null };
-export type Permission = { limited: boolean; split: boolean };
+/** `screen` when only seeing the screen is missing. */
+export type Permission = { limited: boolean; split: boolean; screen: boolean };
+/** What is done in the picture of another screen. Places go from 0 to 1. */
+export type Input =
+  | { kind: "point"; x: number; y: number }
+  | { kind: "key"; usage: number; down: boolean }
+  | { kind: "button"; button: "left" | "right" | "middle"; down: boolean }
+  | { kind: "wheel"; x: number; y: number };
 export type Control = {
   supported: boolean;
   /** A computer waiting for an answer here. */
-  asked: { id: number; peer: string } | null;
+  asked: { id: number; peer: string; screen: boolean } | null;
   /** The computer that controls this one. */
   hosted: string | null;
+  /** That computer sees the screen too. */
+  watched: boolean;
   /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean } | null;
   note: { peer: string; text: string } | null;
 };
 export type Clip = {
@@ -71,6 +80,15 @@ export const api = {
   /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
   controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>
     call<Permission | null>("control_start", { fingerprint, onLeft, prompt }),
+  /** `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. */
+  async screenStart(fingerprint: string, onPicture: (message: ArrayBuffer) => void) {
+    if (isPreview) return (await import("./preview")).screen(fingerprint, onPicture);
+    const pictures = new Channel<ArrayBuffer>();
+    pictures.onmessage = onPicture;
+    await call<void>("screen_start", { fingerprint, pictures });
+  },
+  screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
+  openScreenSettings: () => call<void>("open_screen_settings"),
   controlLeave: () => call<void>("control_leave"),
   controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
     call<Permission | null>("control_answer", { id, allow, prompt }),

@@ -18,16 +18,50 @@ let links: Record<string, unknown> = {};
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 // Sample control: the other computer agrees after a moment. ?asked opens with its question.
-let control: { supported: boolean; asked: object | null; hosted: string | null; outgoing: object | null; note: object | null } = {
-  supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11) } : null, hosted: null, outgoing: null, note: null,
+let control: { supported: boolean; asked: object | null; hosted: string | null; watched: boolean; outgoing: object | null; note: object | null } = {
+  supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11), screen: new URLSearchParams(location.search).get("asked") === "screen" } : null, hosted: null, watched: false, outgoing: null, note: null,
 };
 // Sample copied text: macOS asks until settings were opened, the other computer joins later.
 let clip = { supported: true, on: false, blocked: "asks" as string | null, partners: [] as string[] };
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
+/** A drawn screen, encoded by the browser. It agrees after a moment. */
+export async function screen(peer: string, onPicture: (message: ArrayBuffer) => void) {
+  control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
+  await wait(1500);
+  if (!control.outgoing) return;
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true } };
+  const canvas = new OffscreenCanvas(1280, 800);
+  const draw = canvas.getContext("2d")!;
+  const encoder = new VideoEncoder({
+    output: (chunk) => {
+      const message = new Uint8Array(chunk.byteLength + 1);
+      message[0] = chunk.type === "key" ? 1 : 0;
+      chunk.copyTo(message.subarray(1));
+      onPicture(message.buffer);
+    },
+    error: console.error,
+  });
+  encoder.configure({ codec: "avc1.420028", width: 1280, height: 800, latencyMode: "realtime", avc: { format: "annexb" } });
+  for (let index = 0; control.outgoing; index++) {
+    draw.fillStyle = "#24485a";
+    draw.fillRect(0, 0, 1280, 800);
+    draw.fillStyle = "#fff";
+    draw.fillRect(200, 150, 640, 420);
+    draw.fillStyle = "#15212b";
+    draw.font = "32px sans-serif";
+    draw.fillText(`Sample screen ${index}`, 240, 220);
+    const frame = new VideoFrame(canvas, { timestamp: index * 33333 });
+    encoder.encode(frame);
+    frame.close();
+    await wait(33);
+  }
+  encoder.close();
+}
+
 export async function call(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
-  await wait(120);
+  await wait(command === "screen_input" ? 0 : 120);
   switch (command) {
     case "status":
       return {
@@ -104,6 +138,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       }, 2500);
       return null;
     }
+    case "screen_input":
+      ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
+      return;
+    case "open_screen_settings":
+      return;
     case "control_leave":
       control = { ...control, outgoing: null };
       return;

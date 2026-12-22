@@ -260,3 +260,15 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
   .flow.moving { animation: none; }
   [role="switch"], [role="switch"]::before, .display { transition: none; }
 }
+
+/* The screen of another computer */
+.viewer { position: fixed; inset: 0; z-index: 2; display: grid; grid-template-rows: 40px minmax(0, 1fr); background: #0b1014; color: #edf2f5; }
+.viewer header { display: flex; align-items: center; gap: 12px; padding: 0 8px 0 88px; background: #151d24; }
+.viewer header button { min-height: 28px; padding: 0 14px; background: #2b3a44; color: #edf2f5; }
+.viewer header button:hover { background: #3d505c; }
+.viewer .view { display: grid; place-items: center; min-height: 0; container-type: size; }
+.viewer canvas { display: block; width: min(100cqw, calc(100cqh * var(--ratio, 1.6))); aspect-ratio: var(--ratio, 1.6); outline: none; touch-action: none; }
+.viewer .wait { display: grid; gap: 6px; text-align: center; }
+.viewer .wait p { color: #a9bac5; }
+.viewer .view > * { grid-area: 1 / 1; }
+.viewer .unseen { opacity: 0; }

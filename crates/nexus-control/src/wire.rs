@@ -60,6 +60,15 @@ pub struct Enter {
     pub height: f64,
 }
 
+/// A place on the shared display, from 0 to 1 in each direction.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct Point {
+    #[prost(double, tag = "1")]
+    pub x: f64,
+    #[prost(double, tag = "2")]
+    pub y: f64,
+}
+
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Action {
     #[prost(uint64, tag = "1")]
@@ -70,7 +79,7 @@ pub struct Action {
     /// Where the pointer was at that moment.
     #[prost(message, optional, tag = "3")]
     pub at: Option<Position>,
-    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8")]
+    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8, 9")]
     pub what: Option<action::What>,
 }
 pub mod action {
@@ -87,6 +96,8 @@ pub mod action {
         Wheel(Wheel),
         #[prost(message, tag = "8")]
         Enter(Enter),
+        #[prost(message, tag = "9")]
+        Point(Point),
     }
 }
 
@@ -98,6 +109,10 @@ pub struct Request {
     /// The edge of the controlled computer that leads back: 1 left, 2 right.
     #[prost(uint32, tag = "2")]
     pub back: u32,
+    /// Also show the screen. The controlling computer then opens one more stream, writes a
+    /// single byte, and gets video on it.
+    #[prost(bool, tag = "3")]
+    pub screen: bool,
 }
 
 /// From the computer being controlled: a lease first, then the same lease each time the

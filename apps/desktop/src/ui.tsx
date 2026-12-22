@@ -126,6 +126,23 @@ export function Switch(props: {
   );
 }
 
+/** How to let NEXUS show the screen of this Mac. */
+export function ScreenSteps() {
+  return (
+    <ol className="allow">
+      <li>
+        Open settings and find <b>Screen & System Audio Recording</b>.
+      </li>
+      <li>
+        Turn on <b>NEXUS</b>. If it is missing, add it with <b>+</b>.
+      </li>
+      <li>
+        If macOS wants to quit NEXUS, let it. Then the other computer has to connect and ask again.
+      </li>
+    </ol>
+  );
+}
+
 /** How to let NEXUS control this Mac, which macOS 27.3 moved to another setting. */
 export function AllowSteps({ split, last }: { split: boolean; last: string }) {
   return (

@@ -91,6 +91,19 @@ pub enum Event {
     Enter {
         height: f64,
     },
+    /// The pointer is at this place of the shared display, from 0 to 1 in each direction.
+    Point {
+        x: f64,
+        y: f64,
+    },
+}
+
+/// A piece of H.264 video, with start codes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// It needs no frame before it.
+    pub key: bool,
+    pub data: Vec<u8>,
 }
 
 /// Acts on the computer being controlled. Tests use a recorder.
@@ -103,6 +116,8 @@ pub trait Injector: Send {
     fn edge(&mut self, side: Side) -> Option<f64>;
     /// Put the pointer just inside the edge on that side.
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String>;
+    /// Put the pointer at a place of the main display, from 0 to 1 in each direction.
+    fn point(&mut self, x: f64, y: f64) -> Result<(), String>;
 }
 
 /// The controlling side. Numbers every input and remembers how far the pointer went.
@@ -169,8 +184,13 @@ impl Sender {
             }
             Event::Wheel { x, y } => What::Wheel(wire::Wheel { x, y }),
             Event::Enter { height } => What::Enter(wire::Enter { height }),
+            Event::Point { x, y } => return Some(self.place(x, y)),
         };
         Some(self.number(what))
+    }
+    /// Like `action`, for events that always make one.
+    pub fn place(&mut self, x: f64, y: f64) -> Action {
+        self.number(What::Point(wire::Point { x, y }))
     }
     /// The pointer left the other computer. What is still held here was let go of there.
     pub fn left(&mut self) {
@@ -271,6 +291,12 @@ impl<I: Injector> Lease<I> {
             What::Enter(enter) => self.enter(enter),
             // Sent before the other side knew that the pointer had left.
             _ if self.away() => Ok(()),
+            What::Point(wire::Point { x, y }) => {
+                if !(0. ..=1.).contains(&x) || !(0. ..=1.).contains(&y) {
+                    return Err("impossible place".into());
+                }
+                self.injector.point(x, y)
+            }
             What::Key(key) => self.key(key),
             What::Button(button) => self.button(button),
             What::Wheel(wheel) => {
@@ -450,6 +476,9 @@ mod tests {
         fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
             self.add(format!("enter {side:?} {height}"))
         }
+        fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.add(format!("point {x} {y}"))
+        }
     }
     fn pair() -> (Sender, Lease<Recorder>, Recorder) {
         let recorder = Recorder::default();
@@ -501,7 +530,8 @@ mod tests {
     fn bad_input_ends_the_lease_and_nothing_follows() {
         let good = |sender: &mut Sender| sender.action(key(5, true)).unwrap();
         type Spoil = fn(&mut Action);
-        let spoils: [Spoil; 8] = [
+        let spoils: [Spoil; 9] = [
+            |a| a.what = Some(What::Point(wire::Point { x: 0.5, y: 1.01 })),
             |a| a.lease = 6,
             |a| a.sequence = 1,
             |a| a.sequence = 9,

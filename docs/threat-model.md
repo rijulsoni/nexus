@@ -28,6 +28,12 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - Closing the window leaves NEXUS running in the menu bar, with everything that was turned on. **Quit NEXUS** ends all of it, and releases held keys and buttons first.
 - A reconnected session never resumes control. It has to be asked for again.
 
+### Showing the screen
+
+- The screen is captured only after someone at that computer pressed **Allow** on a question that says so, and only until control ends. Trust and the screen lock are checked as for control.
+- Everything on the main display is sent, including notifications and passwords that are shown. The window and macOS both show that it goes on.
+- Pictures are sent over the authenticated session only, and never stored on either side.
+
 ### Copied text
 
 - Sharing is off at every launch. Text moves only while it is on at both computers, trust holds and neither screen is locked. It needs no approval per copy, so a trusted computer that shares can replace what is on this clipboard.

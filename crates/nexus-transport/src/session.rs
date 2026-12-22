@@ -539,7 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn either_side_can_ask_for_control_while_the_heartbeat_goes_on() -> Result<()> {
-        use crate::control::{drive, host as serve_control, Owner};
+        use crate::control::{drive, host as serve_control, Owner, Way};
         let (a, b) = (Identity::temporary()?, Identity::temporary()?);
         let (opened, mut incoming) = mpsc::unbounded_channel();
         let sessions = Sessions::default().on_open(move |peer, connection| {
@@ -556,9 +556,17 @@ mod tests {
             let owner = Owner::default();
             let forever = std::future::pending::<()>();
             let deny = || Err::<Nobody, _>("asked and answered".to_owned());
-            let served = serve_control(to, &owner, async { true }, || true, forever, deny);
+            let served = serve_control(
+                to,
+                &owner,
+                async |_| true,
+                || true,
+                forever,
+                deny,
+                || Err("no screen".into()),
+            );
             let (asked, served) = tokio::join!(
-                drive(from, nexus_control::Side::Right, inbox, |_| {}),
+                drive(from, Way::Beside(nexus_control::Side::Right), inbox, |_| {}),
                 served
             );
             assert!(served.is_err());
@@ -590,6 +598,9 @@ mod tests {
             None
         }
         fn enter(&mut self, _: nexus_control::Side, _: f64) -> std::result::Result<(), String> {
+            Ok(())
+        }
+        fn point(&mut self, _: f64, _: f64) -> std::result::Result<(), String> {
             Ok(())
         }
     }

@@ -11,6 +11,8 @@ pub mod keys;
 mod mac_capture;
 #[cfg(target_os = "macos")]
 mod mac_input;
+#[cfg(target_os = "macos")]
+mod mac_screen;
 #[cfg(any(windows, all(test, target_os = "macos")))]
 mod pc;
 #[cfg(any(target_os = "macos", windows))]
@@ -28,6 +30,7 @@ pub use {
     edge::{come_back, EdgeWatch},
     mac_capture::Capture,
     mac_input::MacInjector as SystemInjector,
+    mac_screen::{may_see_screen, ScreenShare},
 };
 #[cfg(windows)]
 pub use {

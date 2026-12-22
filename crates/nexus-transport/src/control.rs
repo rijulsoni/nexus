@@ -2,7 +2,7 @@
 use super::{Error, Result};
 use nexus_control::{
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
-    Event, Injector, Lease, Sender, Side,
+    Event, Frame, Injector, Lease, Sender, Side,
 };
 use prost::Message;
 pub use quinn::Connection;
@@ -20,8 +20,10 @@ use tokio::{
     time::{interval, timeout, MissedTickBehavior},
 };
 
-/// 2 added the way back over an edge.
-const VERSION: u32 = 2;
+/// 2 added the way back over an edge, and 3 the screen.
+const VERSION: u32 = 3;
+/// Far more than one picture takes.
+const LARGEST_FRAME: usize = 8 * 1024 * 1024;
 const BEAT: Duration = Duration::from_millis(250);
 /// How long keys can stay pressed after the controlling computer vanishes.
 const SILENCE: Duration = Duration::from_millis(1500);
@@ -71,22 +73,33 @@ impl Drop for Claim {
     }
 }
 
-/// Where the pointer is now.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// How the other computer is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// With the keyboard and mouse alone. It stands on that side of this one.
+    Beside(Side),
+    /// From anywhere, by looking at its screen.
+    Screen,
+}
+
+/// What `drive` reports.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Turn {
     /// The other user agreed, so the pointer is there.
     Granted,
     /// It came back over the edge at this height, from 0 to 1. Control goes on: after an
     /// `Event::Enter`, the pointer is on the other computer again.
     Back { height: f64 },
+    /// The next piece of its screen.
+    Picture(Frame),
 }
 
-/// Control the computer at the other end until `events` closes. It lies on that `side` of this
-/// one. `turn` runs once its user has agreed, and whenever the pointer comes back. Returns an
-/// error with the reason when the other side refuses or stops it.
+/// Control the computer at the other end until `events` closes. `turn` runs once its user has
+/// agreed, and whenever the pointer comes back or a picture arrives. Returns an error with the
+/// reason when the other side refuses or stops it.
 pub async fn drive(
     connection: &Connection,
-    side: Side,
+    way: Way,
     mut events: mpsc::Receiver<Event>,
     mut turn: impl FnMut(Turn),
 ) -> Result<()> {
@@ -96,7 +109,11 @@ pub async fn drive(
         .map_err(|_| Error::other("the other computer needs a newer version of NEXUS"))??;
     let request = Request {
         version: VERSION,
-        back: side.opposite().number(),
+        back: match way {
+            Way::Beside(side) => side.opposite().number(),
+            Way::Screen => 0,
+        },
+        screen: way == Way::Screen,
     };
     write(&mut tx, &request).await?;
     // A little longer than the other side waits, so that its answer arrives.
@@ -114,12 +131,31 @@ pub async fn drive(
     beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (left, mut leaving) = mpsc::unbounded_channel();
     let over = follow(&mut rx, left);
+    // One waits while one is shown. The rest waits at the other end, or is left out there.
+    let (show, mut pictures) = mpsc::channel(1);
+    let watch = async {
+        match way {
+            Way::Beside(_) => std::future::pending().await,
+            Way::Screen => watch(connection, show).await,
+        }
+    };
+    tokio::pin!(watch);
     tokio::pin!(over);
     // The pointer is on this computer, so what happens here is not for the other one.
     let mut resting = false;
     loop {
         tokio::select! {
             reason = &mut over => return Err(Error::other(reason?).into()),
+            result = &mut watch => {
+                // Control may be over too, and then its reason says more.
+                if let Ok(reason) = timeout(BEAT, &mut over).await {
+                    return Err(Error::other(reason?).into());
+                }
+                return Err(result.err().unwrap_or_else(|| {
+                    Error::other("the other computer stopped showing its screen").into()
+                }));
+            }
+            Some(frame) = pictures.recv() => turn(Turn::Picture(frame)),
             Some(height) = leaving.recv() => {
                 resting = true;
                 sender.left();
@@ -139,6 +175,14 @@ pub async fn drive(
                         continue;
                     }
                     resting = false;
+                }
+                // Of several places only the last one matters.
+                while let Event::Point { x, y } = event {
+                    let Ok(next) = events.try_recv() else { break };
+                    if !matches!(next, Event::Point { .. }) {
+                        write(&mut tx, &sender.place(x, y)).await?;
+                    }
+                    event = next;
                 }
                 // Join movements that piled up, so that the pointer never lags behind.
                 let mut moved = false;
@@ -180,16 +224,72 @@ async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result
     }
 }
 
+/// Gets the screen of the other computer.
+async fn watch(connection: &Connection, show: mpsc::Sender<Frame>) -> Result<()> {
+    let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi()).await??;
+    // The other side only learns of the stream when something arrives on it.
+    tx.write_all(&[1]).await?;
+    loop {
+        let mut header = [0; 5];
+        rx.read_exact(&mut header).await?;
+        let [key, size @ ..] = header;
+        let size = u32::from_be_bytes(size) as usize;
+        if size > LARGEST_FRAME {
+            return Err(Error::other("a picture is too large").into());
+        }
+        let mut data = vec![0; size];
+        rx.read_exact(&mut data).await?;
+        let frame = Frame {
+            key: key == 1,
+            data,
+        };
+        if show.send(frame).await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// The screen of this computer as video, or the reason why there is no more of it. `keep` is
+/// dropped once nobody watches any more.
+pub struct Pictures {
+    pub frames: mpsc::Receiver<std::result::Result<Frame, String>>,
+    pub keep: Box<dyn std::any::Any + Send>,
+}
+
+/// Sends the screen of this computer. Returns only when that is not possible any more.
+async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::Result<(), String> {
+    let gone = |_| "the screen could not be sent".to_owned();
+    let opened = timeout(SILENCE, connection.accept_bi()).await;
+    let (mut tx, _rx) = opened
+        .map_err(|_| "nobody looked at the screen".to_owned())?
+        .map_err(|_| "the screen could not be sent".to_owned())?;
+    while let Some(frame) = pictures.frames.recv().await {
+        let frame = frame.map_err(|reason| format!("the screen cannot be shown: {reason}"))?;
+        let mut header = [frame.key.into(), 0, 0, 0, 0];
+        header[1..].copy_from_slice(&(frame.data.len() as u32).to_be_bytes());
+        tx.write_all(&header).await.map_err(gone)?;
+        tx.write_all(&frame.data).await.map_err(gone)?;
+    }
+    Err("the screen is not shown any more".into())
+}
+
+/// What the other computer asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wish {
+    pub screen: bool,
+}
+
 /// Wait for the other computer to ask for control, let the user decide with `approve`, and
 /// carry its input out until it stops, goes silent, or `stop` completes. `allowed` is checked
 /// all the time, and covers trust and the screen lock.
 pub async fn host<I: Injector>(
     connection: &Connection,
     owner: &Owner,
-    approve: impl Future<Output = bool>,
+    approve: impl AsyncFnOnce(Wish) -> bool,
     allowed: impl Fn() -> bool,
     stop: impl Future<Output = ()>,
     injector: impl FnOnce() -> std::result::Result<I, String>,
+    screen: impl FnOnce() -> std::result::Result<Pictures, String>,
 ) -> Result<()> {
     let (mut tx, mut rx) = connection.accept_bi().await?;
     let request: Request = timeout(SILENCE, read(&mut rx)).await??;
@@ -207,7 +307,7 @@ pub async fn host<I: Injector>(
         }
         let turn = owner.claim().ok_or("someone else controls that computer")?;
         let agreed = tokio::select! {
-            agreed = timeout(DECISION, approve) => agreed.unwrap_or(false),
+            agreed = timeout(DECISION, approve(Wish { screen: request.screen })) => agreed.unwrap_or(false),
             _ = connection.closed() => false,
             // The other side stopped waiting, so a late yes must not start anything.
             _ = tx.stopped() => false,
@@ -215,9 +315,11 @@ pub async fn host<I: Injector>(
         if !agreed || !allowed() {
             return Err("the other computer declined".to_owned());
         }
-        Ok((turn, injector()?))
+        // First, because it is the one that can fail.
+        let pictures = request.screen.then(screen).transpose()?;
+        Ok((turn, injector()?, pictures))
     };
-    let (_turn, injector) = match ready.await {
+    let (_turn, injector, pictures) = match ready.await {
         Ok(ready) => ready,
         Err(reason) => {
             if write(&mut tx, &refuse(&reason)).await.is_ok() && tx.finish().is_ok() {
@@ -289,7 +391,14 @@ pub async fn host<I: Injector>(
             }
         }
     };
+    let showing = async {
+        match pictures {
+            Some(pictures) => show(connection, pictures).await,
+            None => std::future::pending().await,
+        }
+    };
     let result = tokio::select! {
+        result = showing => result,
         result = actions => result,
         result = motions => result,
         result = watch => result,
@@ -353,6 +462,9 @@ mod tests {
         fn enter(&mut self, side: Side, height: f64) -> std::result::Result<(), String> {
             self.add(format!("enter {side:?} {height}"))
         }
+        fn point(&mut self, x: f64, y: f64) -> std::result::Result<(), String> {
+            self.add(format!("point {x} {y}"))
+        }
     }
 
     struct Pair {
@@ -384,18 +496,34 @@ mod tests {
         task: JoinHandle<Result<()>>,
     }
     fn serve(far: &Connection, owner: &Owner) -> Host {
+        serve_screen(far, owner, || Err("no screen".into()))
+    }
+    fn serve_screen(
+        far: &Connection,
+        owner: &Owner,
+        screen: impl FnOnce() -> std::result::Result<Pictures, String> + Send + 'static,
+    ) -> Host {
         let (seen, allowed) = (Recorder::default(), Arc::new(AtomicBool::new(true)));
         let (stop, stopped) = oneshot::channel::<()>();
         let (answer, answered) = oneshot::channel();
         let (far, owner) = (far.clone(), owner.clone());
         let (recorder, flag) = (seen.clone(), allowed.clone());
         let task = tokio::spawn(async move {
-            let approve = async { answered.await.unwrap_or(false) };
+            let approve = async |_| answered.await.unwrap_or(false);
             let stop = async {
                 let _ = stopped.await;
             };
             let allowed = || flag.load(Ordering::SeqCst);
-            host(&far, &owner, approve, allowed, stop, || Ok(recorder)).await
+            host(
+                &far,
+                &owner,
+                approve,
+                allowed,
+                stop,
+                || Ok(recorder),
+                screen,
+            )
+            .await
         });
         Host {
             seen,
@@ -418,9 +546,10 @@ mod tests {
         let mut tell = Some(tell);
         let near = near.clone();
         let task = tokio::spawn(async move {
-            drive(&near, Side::Right, inbox, |turn| match turn {
+            drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
+                Turn::Picture(_) => panic!("nobody asked for pictures"),
             })
             .await
         });
@@ -511,6 +640,93 @@ mod tests {
         host.stop.take().unwrap().send(()).unwrap();
         assert!(reason(guest.task).await?.contains("stopped"));
         reason(host.task).await?;
+        Ok(())
+    }
+
+    fn picture(size: usize, key: bool) -> Frame {
+        Frame {
+            key,
+            data: vec![7; size],
+        }
+    }
+
+    #[tokio::test]
+    async fn the_screen_is_seen_and_used_after_approval_and_ends_with_control() -> Result<()> {
+        let pair = pair().await?;
+        let (tell, asked_for) = oneshot::channel();
+        let mut host = serve_screen(&pair.far, &Owner::default(), move || {
+            let (give, frames) = mpsc::channel(1);
+            let (keep, dropped) = oneshot::channel::<()>();
+            let _ = tell.send((give, dropped));
+            Ok(Pictures {
+                frames,
+                keep: Box::new(keep),
+            })
+        });
+        let (events, inbox) = mpsc::channel(1000);
+        let (seen, mut shown) = mpsc::unbounded_channel();
+        let near = pair.near.clone();
+        let guest = tokio::spawn(async move {
+            drive(&near, Way::Screen, inbox, |turn| seen.send(turn).unwrap()).await
+        });
+        sleep(Duration::from_millis(100)).await;
+        // Nothing of the screen is even captured before the yes.
+        assert!(shown.try_recv().is_err());
+        host.answer.take().unwrap().send(true).unwrap();
+        assert_eq!(shown.recv().await, Some(Turn::Granted));
+        let (give, dropped) = asked_for.await?;
+        // Larger than what may be on its way at once.
+        for frame in [
+            picture(900_000, true),
+            picture(10, false),
+            picture(0, false),
+        ] {
+            give.send(Ok(frame.clone())).await?;
+            assert_eq!(shown.recv().await, Some(Turn::Picture(frame)));
+        }
+        for step in 1..=100 {
+            let x = f64::from(step) / 100.;
+            events.send(Event::Point { x, y: 0.5 }).await?;
+        }
+        let button = Button::Left;
+        events.send(Event::Button { button, down: true }).await?;
+        host.seen.until("Left true").await;
+        let log = host.seen.log();
+        assert_eq!(log[log.len() - 2..], ["point 1 0.5", "Left true"]);
+        drop(events);
+        timeout(Duration::from_secs(5), guest).await???;
+        timeout(Duration::from_secs(5), host.task).await???;
+        assert_eq!(host.seen.log().last().unwrap(), "Left false");
+        assert!(dropped.await.is_err() && give.is_closed());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_cannot_be_shown_says_why() -> Result<()> {
+        for later in [false, true] {
+            let pair = pair().await?;
+            let mut host = serve_screen(&pair.far, &Owner::default(), move || {
+                let (give, frames) = mpsc::channel(1);
+                give.try_send(Err("the display is off".into())).unwrap();
+                let keep = Box::new(());
+                if later {
+                    Ok(Pictures { frames, keep })
+                } else {
+                    Err("only a Mac can show its screen yet".into())
+                }
+            });
+            host.answer.take().unwrap().send(true).unwrap();
+            let (_events, inbox) = mpsc::channel(1);
+            let near = pair.near.clone();
+            let guest = tokio::spawn(async move { drive(&near, Way::Screen, inbox, |_| {}).await });
+            let wanted = if later {
+                "display is off"
+            } else {
+                "only a Mac"
+            };
+            assert!(reason(guest).await?.contains(wanted));
+            assert!(reason(host.task).await?.contains(wanted));
+        }
         Ok(())
     }
 
@@ -608,6 +824,7 @@ mod tests {
         let request = Request {
             version: VERSION,
             back: 0,
+            screen: false,
         };
         write(&mut tx, &request).await?;
         let lease = read::<Answer>(&mut rx).await?.lease;

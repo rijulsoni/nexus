@@ -204,6 +204,13 @@ impl Injector for WindowsInjector {
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
         self.place(way_in(side, height, &screens()).ok_or("no display is on")?)
     }
+    fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+        // The main display begins at 0, 0.
+        let Area([left, top, right, bottom]) = display_at(0., 0.).ok_or("no display is on")?;
+        let (width, height) = (f64::from(right - left), f64::from(bottom - top));
+        let area = Area([left, top, right, bottom]);
+        self.place(area.nearest(f64::from(left) + x * width, f64::from(top) + y * height))
+    }
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         keyboard(usage, press != Press::Up).map_or(Ok(()), send)
     }

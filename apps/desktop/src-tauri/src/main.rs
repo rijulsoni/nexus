@@ -496,11 +496,20 @@ fn is_split(version: &str) -> bool {
 /// Open the macOS settings page where the user allows phone control.
 #[tauri::command]
 async fn open_control_settings() -> Reply<()> {
-    let page = if split_permission() {
+    open_privacy(if split_permission() {
         "Privacy_AccessibilityApps"
     } else {
         "Privacy_Accessibility"
-    };
+    })
+}
+
+/// Open the macOS settings page where the user lets NEXUS show the screen.
+#[tauri::command]
+async fn open_screen_settings() -> Reply<()> {
+    open_privacy("Privacy_ScreenCapture")
+}
+
+fn open_privacy(page: &str) -> Reply<()> {
     let url =
         format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}");
     let status = std::process::Command::new("/usr/bin/open")
@@ -756,6 +765,9 @@ fn main() {
             control::control_leave,
             control::control_answer,
             control::control_stop,
+            control::screen_start,
+            control::screen_input,
+            open_screen_settings,
             open_control_settings,
             reopen,
             phone_start,

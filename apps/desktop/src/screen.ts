@@ -1,0 +1,200 @@
+import { api, type Input } from "./api";
+
+/** Physical keys by their USB number, which means the same on every system. */
+const KEYS: Record<string, number> = {
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c, Minus: 0x2d, Equal: 0x2e,
+  BracketLeft: 0x2f, BracketRight: 0x30, Backslash: 0x31, Semicolon: 0x33, Quote: 0x34,
+  Backquote: 0x35, Comma: 0x36, Period: 0x37, Slash: 0x38, CapsLock: 0x39, PrintScreen: 0x46,
+  ScrollLock: 0x47, Pause: 0x48, Insert: 0x49, Home: 0x4a, PageUp: 0x4b, Delete: 0x4c, End: 0x4d,
+  PageDown: 0x4e, ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52, NumLock: 0x53,
+  NumpadDivide: 0x54, NumpadMultiply: 0x55, NumpadSubtract: 0x56, NumpadAdd: 0x57,
+  NumpadEnter: 0x58, Numpad0: 0x62, NumpadDecimal: 0x63, IntlBackslash: 0x64, ContextMenu: 0x65,
+  NumpadEqual: 0x67, ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
+  ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
+};
+export function usageOf(code: string): number | undefined {
+  if (/^Key[A-Z]$/.test(code)) return 0x04 + code.charCodeAt(3) - 65;
+  const digit = /^(Digit|Numpad)([1-9])$/.exec(code);
+  if (digit) return (digit[1] === "Digit" ? 0x1e : 0x59) + Number(digit[2]) - 1;
+  if (code === "Digit0") return 0x27;
+  const f = /^F(\d+)$/.exec(code);
+  if (f && Number(f[1]) <= 12) return 0x3a + Number(f[1]) - 1;
+  if (f && Number(f[1]) <= 24) return 0x68 + Number(f[1]) - 13;
+  return KEYS[code];
+}
+
+/** Shows H.264 with start codes on a canvas, each picture as soon as it is there. */
+export class Player {
+  private decoder?: VideoDecoder;
+  private codec = "";
+  private count = 0;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private onShown: () => void,
+    private onError: (reason: string) => void,
+  ) {}
+
+  add(message: ArrayBuffer) {
+    const bytes = new Uint8Array(message);
+    const key = bytes[0] === 1;
+    const data = bytes.subarray(1);
+    try {
+      if (key) this.prepare(data);
+      // Without the first whole picture there is nothing to build on.
+      if (this.decoder?.state !== "configured") return;
+      this.decoder.decode(
+        new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: this.count++, data }),
+      );
+    } catch (reason) {
+      this.onError(String(reason));
+    }
+  }
+
+  private prepare(data: Uint8Array) {
+    // The unit after the first start code says which kind of H.264 follows.
+    const kind = [...data.subarray(5, 8)].map((byte) => byte.toString(16).padStart(2, "0"));
+    const codec = `avc1.${kind.join("")}`;
+    if (codec === this.codec) return;
+    this.close();
+    const draw = this.canvas.getContext("2d");
+    this.decoder = new VideoDecoder({
+      output: (picture) => {
+        const { displayWidth: width, displayHeight: height } = picture;
+        if (this.canvas.width !== width || this.canvas.height !== height) {
+          this.canvas.width = width;
+          this.canvas.height = height;
+          this.canvas.style.setProperty("--ratio", String(width / height));
+        }
+        draw?.drawImage(picture, 0, 0);
+        picture.close();
+        this.onShown();
+      },
+      error: (reason) => this.onError(reason.message),
+    });
+    this.decoder.configure({ codec, optimizeForLatency: true });
+    this.codec = codec;
+  }
+
+  close() {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder = undefined;
+    this.codec = "";
+  }
+}
+
+const BUTTONS = ["left", "middle", "right"] as const;
+
+/** Sends what is done on the canvas. Returns what ends it. */
+export function follow(canvas: HTMLCanvasElement): () => void {
+  let waiting: Input[] = [];
+  let busy = false;
+  const keys = new Set<number>();
+  const buttons = new Set<"left" | "middle" | "right">();
+  const end = new AbortController();
+
+  // One message at a time, so that they arrive in order.
+  async function flush() {
+    if (busy) return;
+    busy = true;
+    while (waiting.length) {
+      const inputs = waiting;
+      waiting = [];
+      await api.screenInput(inputs).catch(() => {});
+    }
+    busy = false;
+  }
+  function send(input: Input) {
+    const last = waiting[waiting.length - 1];
+    if (input.kind === "point" && last?.kind === "point") waiting.pop();
+    waiting.push(input);
+    void flush();
+  }
+  function point(event: PointerEvent) {
+    const area = canvas.getBoundingClientRect();
+    const share = (at: number, size: number) => Math.min(1, Math.max(0, at / size));
+    send({
+      kind: "point",
+      x: share(event.clientX - area.left, area.width),
+      y: share(event.clientY - area.top, area.height),
+    });
+  }
+  function key(usage: number, down: boolean) {
+    if (down) keys.add(usage);
+    else if (!keys.delete(usage)) return;
+    send({ kind: "key", usage, down });
+  }
+  function letGo() {
+    for (const usage of [...keys].reverse()) key(usage, false);
+    for (const button of buttons) send({ kind: "button", button, down: false });
+    buttons.clear();
+  }
+  function press(event: PointerEvent, down: boolean) {
+    const button = BUTTONS[event.button];
+    if (!button) return;
+    event.preventDefault();
+    point(event);
+    if (down) buttons.add(button);
+    else if (!buttons.delete(button)) return;
+    send({ kind: "button", button, down });
+  }
+
+  const on = { signal: end.signal };
+  canvas.addEventListener("pointermove", point, on);
+  canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      canvas.focus();
+      canvas.setPointerCapture(event.pointerId);
+      press(event, true);
+    },
+    on,
+  );
+  canvas.addEventListener("pointerup", (event) => press(event, false), on);
+  canvas.addEventListener("pointercancel", letGo, on);
+  // A second button during a press is reported as a movement.
+  canvas.addEventListener(
+    "pointermove",
+    (event) => event.button >= 0 && press(event, (event.buttons & [1, 4, 2][event.button]) !== 0),
+    on,
+  );
+  canvas.addEventListener("contextmenu", (event) => event.preventDefault(), on);
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      const step = event.deltaMode === 1 ? 33 : 1;
+      send({ kind: "wheel", x: 0 - event.deltaX * step, y: 0 - event.deltaY * step });
+    },
+    { ...on, passive: false },
+  );
+  canvas.addEventListener(
+    "keydown",
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const usage = usageOf(event.code);
+      if (usage === undefined) return;
+      key(usage, true);
+      // macOS does not report the release of a key while Command is held, nor that of Caps Lock.
+      if (usage === 0x39 || (event.metaKey && usage < 0xe0)) key(usage, false);
+    },
+    on,
+  );
+  canvas.addEventListener(
+    "keyup",
+    (event) => {
+      event.preventDefault();
+      const usage = usageOf(event.code);
+      if (usage !== undefined) key(usage, false);
+    },
+    on,
+  );
+  canvas.addEventListener("blur", letGo, on);
+  window.addEventListener("blur", letGo, on);
+  canvas.focus();
+  return () => {
+    letGo();
+    end.abort();
+  };
+}

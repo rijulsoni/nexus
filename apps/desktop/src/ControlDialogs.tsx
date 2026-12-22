@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Permission } from "./api";
-import { AllowSteps, ErrorNote, Modal } from "./ui";
+import { AllowSteps, ErrorNote, Modal, ScreenSteps } from "./ui";
 
 /** Calls `retry` until macOS allows control, so that nobody has to come back and press again. */
 function PermissionBody(props: {
@@ -8,6 +8,8 @@ function PermissionBody(props: {
   retry: (prompt: boolean) => Promise<Permission | null>;
   onDone: () => void;
   onCancel: () => void;
+  /** One thing was allowed and another is still missing. */
+  onMissing?: (permission: Permission) => void;
 }) {
   const [error, setError] = useState<string>();
   // The page redraws every second. Depending on these would restart the timer each time.
@@ -17,7 +19,7 @@ function PermissionBody(props: {
     let current = true;
     const timer = setInterval(() => {
       latest.current.retry(false).then(
-        (missing) => current && !missing && latest.current.onDone(),
+        (missing) => current && (missing ? latest.current.onMissing?.(missing) : latest.current.onDone()),
         (reason) => current && setError(String(reason)),
       );
     }, 2000);
@@ -31,8 +33,9 @@ function PermissionBody(props: {
     setError(undefined);
     try {
       // Asking first puts NEXUS in the list that the settings page offers.
-      if (await props.retry(true)) await api.openControlSettings();
-      else props.onDone();
+      const missing = await props.retry(true);
+      if (!missing) props.onDone();
+      else await (missing.screen ? api.openScreenSettings() : api.openControlSettings());
     } catch (reason) {
       setError(String(reason));
     }
@@ -41,10 +44,16 @@ function PermissionBody(props: {
   return (
     <>
       <p className="muted">
-        macOS has to let NEXUS use the keyboard and mouse. This gives it full control of this Mac.
+        {props.permission.screen
+          ? "macOS has to let NEXUS see the screen of this Mac. "
+          : "macOS has to let NEXUS use the keyboard and mouse. This gives it full control of this Mac. "}
         Already allowed it? Reopen NEXUS.
       </p>
-      <AllowSteps split={props.permission.split} last="Come back here. It goes on by itself." />
+      {props.permission.screen ? (
+        <ScreenSteps />
+      ) : (
+        <AllowSteps split={props.permission.split} last="Come back here. It goes on by itself." />
+      )}
       <ErrorNote>{error}</ErrorNote>
       <footer>
         <button onClick={props.onCancel}>Cancel</button>
@@ -77,8 +86,8 @@ export function ControlPermission(props: {
 }
 
 /** Another computer wants to use this one. Closing it in any way means no. */
-export function ControlQuestion(props: { id: number; name: string; onAnswered: () => void }) {
-  const { id, name, onAnswered } = props;
+export function ControlQuestion(props: { id: number; name: string; screen: boolean; onAnswered: () => void }) {
+  const { id, name, screen, onAnswered } = props;
   const [permission, setPermission] = useState<Permission>();
   const [error, setError] = useState<string>();
   const [retry] = useState(() => (prompt: boolean) => api.controlAnswer(id, true, prompt));
@@ -97,13 +106,14 @@ export function ControlQuestion(props: { id: number; name: string; onAnswered: (
   if (permission) {
     return (
       <Modal title="Allow NEXUS first" onClose={deny}>
-        <PermissionBody permission={permission} retry={retry} onDone={onAnswered} onCancel={deny} />
+        <PermissionBody permission={permission} retry={retry} onDone={onAnswered} onCancel={deny} onMissing={setPermission} />
       </Modal>
     );
   }
   return (
-    <Modal title={`Let ${name} control this computer?`} onClose={deny}>
+    <Modal title={`Let ${name} ${screen ? "see and control" : "control"} this computer?`} onClose={deny}>
       <p className="muted">
+        {screen && "It will see everything on the main screen. "}
         Its keyboard and mouse will work here, as if someone sat at this computer. They can come
         and go until you press Stop in NEXUS, lock the screen or disconnect.
       </p>

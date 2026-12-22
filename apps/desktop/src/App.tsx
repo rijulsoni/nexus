@@ -4,6 +4,7 @@ import { ControlQuestion } from "./ControlDialogs";
 import { Devices, type IdentityState } from "./Devices";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
+import { Viewer } from "./Viewer";
 import { ErrorNote, Icon, type IconName } from "./ui";
 
 const PAGES = { Devices: "devices", Phone: "phone", Diagnostics: "pulse", Settings: "settings" } as const;
@@ -19,6 +20,7 @@ export function App() {
   const [phone, setPhone] = useState<Phone>({ kind: "off" });
   const [control, setControl] = useState<Control>();
   const [clip, setClip] = useState<Clip>();
+  const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
 
@@ -133,7 +135,8 @@ export function App() {
         {control?.hosted && (
           <div className="hosted" role="status">
             <span className="grow">
-              <b>{labels[control.hosted]?.name || "An unnamed computer"}</b> is controlling this computer
+              <b>{labels[control.hosted]?.name || "An unnamed computer"}</b>{" "}
+              {control.watched ? "sees and controls this computer" : "is controlling this computer"}
             </span>
             <button onClick={() => void api.controlStop().then(refreshLinks)}>Stop</button>
           </div>
@@ -149,6 +152,7 @@ export function App() {
             control={control}
             clip={clip}
             refreshLinks={refreshLinks}
+            onView={setViewing}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}
             onPair={setPairing}
@@ -163,8 +167,20 @@ export function App() {
         <ControlQuestion
           key={control.asked.id}
           id={control.asked.id}
+          screen={control.asked.screen}
           name={nameOf(control.asked.peer)}
           onAnswered={() => void refreshLinks()}
+        />
+      )}
+      {viewing && (
+        <Viewer
+          key={viewing}
+          peer={viewing}
+          name={nameOf(viewing)}
+          onClose={() => {
+            setViewing(undefined);
+            void refreshLinks();
+          }}
         />
       )}
       {pairing && identity.kind === "ready" && (

@@ -3,10 +3,14 @@
 #[cfg(any(target_os = "macos", windows))]
 use crate::show;
 use crate::{split_permission, text, App, Reply};
+use nexus_control::{Button, Event};
 use nexus_transport::control::Connection;
-use serde::Serialize;
-use tauri::{AppHandle, State};
-use tokio::sync::oneshot;
+use serde::{Deserialize, Serialize};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, State,
+};
+use tokio::sync::{mpsc, oneshot};
 
 #[derive(Default)]
 pub struct Control {
@@ -23,12 +27,14 @@ pub struct Control {
 struct Asked {
     id: u64,
     peer: String,
+    screen: bool,
     answer: oneshot::Sender<bool>,
 }
 struct Hosted {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
     peer: String,
+    screen: bool,
     stop: oneshot::Sender<()>,
 }
 struct Outgoing {
@@ -39,6 +45,8 @@ struct Outgoing {
     granted: bool,
     /// The keyboard and mouse are there now, and not here.
     driving: bool,
+    /// Its screen is shown here, and this takes what is done in that picture.
+    input: Option<mpsc::Sender<Event>>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -51,12 +59,15 @@ struct Note {
 struct Question {
     id: u64,
     peer: String,
+    /// It also wants to see the screen.
+    screen: bool,
 }
 #[derive(Serialize)]
 struct Target {
     peer: String,
     granted: bool,
     driving: bool,
+    screen: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -65,6 +76,8 @@ pub struct View {
     asked: Option<Question>,
     /// The computer that controls this one.
     hosted: Option<String>,
+    /// That computer sees the screen too.
+    watched: bool,
     outgoing: Option<Target>,
     note: Option<Note>,
 }
@@ -76,12 +89,15 @@ impl Control {
             asked: self.asked.as_ref().map(|asked| Question {
                 id: asked.id,
                 peer: asked.peer.clone(),
+                screen: asked.screen,
             }),
             hosted: self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
+            watched: self.hosted.as_ref().is_some_and(|hosted| hosted.screen),
             outgoing: self.outgoing.as_ref().map(|outgoing| Target {
                 peer: outgoing.peer.clone(),
                 granted: outgoing.granted,
                 driving: outgoing.driving,
+                screen: outgoing.input.is_some(),
             }),
             note: self.note.clone(),
         }
@@ -95,8 +111,8 @@ impl Control {
             outgoing.map(|outgoing| (outgoing.peer.clone(), outgoing.driving)),
         )
     }
-    fn is_asking(&self, id: u64) -> bool {
-        self.asked.as_ref().is_some_and(|asked| asked.id == id)
+    fn asking(&self, id: u64) -> Option<&Asked> {
+        self.asked.as_ref().filter(|asked| asked.id == id)
     }
     /// False when that question is gone.
     fn answer(&mut self, id: u64, allow: bool) -> bool {
@@ -111,6 +127,8 @@ impl Control {
 pub struct Permission {
     limited: bool,
     split: bool,
+    /// Only seeing the screen is missing.
+    screen: bool,
 }
 
 /// What macOS still has to allow, if anything. With `prompt` it shows its own dialog. Windows
@@ -121,9 +139,26 @@ fn missing(prompt: bool) -> Reply<Option<Permission>> {
         Err(nexus_phone::ControlError::Permission { limited }) => Ok(Some(Permission {
             limited,
             split: split_permission(),
+            screen: false,
         })),
         Err(error) => Err(text(error)),
     }
+}
+
+/// The same for showing the screen of this computer.
+fn missing_screen(prompt: bool) -> Option<Permission> {
+    #[cfg(target_os = "macos")]
+    let seen = nexus_platform::may_see_screen(prompt);
+    #[cfg(not(target_os = "macos"))]
+    let seen = {
+        let _ = prompt;
+        true
+    };
+    (!seen).then_some(Permission {
+        limited: false,
+        split: false,
+        screen: true,
+    })
 }
 
 #[tauri::command]
@@ -155,6 +190,78 @@ pub async fn control_start(
     Ok(None)
 }
 
+/// Ask a connected computer to show its screen here and to be used through it. Each picture is
+/// sent as one byte, 1 if it needs none before it, followed by the video.
+#[tauri::command]
+pub async fn screen_start(
+    handle: AppHandle,
+    app: State<'_, App>,
+    fingerprint: String,
+    pictures: Channel<InvokeResponseBody>,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    look(handle, fingerprint, pictures, connection)
+}
+
+/// What the user does in the picture of the other screen.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Input {
+    Point { x: f64, y: f64 },
+    Key { usage: u32, down: bool },
+    Button { button: Pressed, down: bool },
+    Wheel { x: f64, y: f64 },
+}
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pressed {
+    Left,
+    Right,
+    Middle,
+}
+impl From<Input> for Event {
+    fn from(input: Input) -> Self {
+        match input {
+            Input::Point { x, y } => Self::Point { x, y },
+            Input::Key { usage, down } => Self::Key { usage, down },
+            Input::Wheel { x, y } => Self::Wheel { x, y },
+            Input::Button { button, down } => Self::Button {
+                button: match button {
+                    Pressed::Left => Button::Left,
+                    Pressed::Right => Button::Right,
+                    Pressed::Middle => Button::Middle,
+                },
+                down,
+            },
+        }
+    }
+}
+
+/// Not async, because the order matters.
+#[tauri::command]
+pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
+    let mut state = app.control.lock().unwrap();
+    let Some(events) = state.outgoing.as_ref().and_then(|now| now.input.as_ref()) else {
+        return;
+    };
+    let kept_up = inputs
+        .into_iter()
+        .all(|input| events.try_send(input.into()).is_ok());
+    if !kept_up {
+        // A lost release would leave a key down over there. The end lets go of everything.
+        if let Some(outgoing) = state.outgoing.take() {
+            let text = "the other computer could not keep up".into();
+            state.note = Some(Note {
+                peer: outgoing.peer,
+                text,
+            });
+            let _ = outgoing.stop.send(());
+        }
+    }
+}
+
 /// Give up asking, or take the keyboard and mouse back.
 #[tauri::command]
 pub fn control_leave(app: State<'_, App>) {
@@ -172,8 +279,17 @@ pub async fn control_answer(
     allow: bool,
     prompt: bool,
 ) -> Reply<Option<Permission>> {
-    if allow && app.control.lock().unwrap().is_asking(id) {
+    let asked = app
+        .control
+        .lock()
+        .unwrap()
+        .asking(id)
+        .map(|asked| asked.screen);
+    if let (true, Some(screen)) = (allow, asked) {
         if let Some(permission) = missing(prompt)? {
+            return Ok(Some(permission));
+        }
+        if let Some(permission) = screen.then(|| missing_screen(prompt)).flatten() {
             return Ok(Some(permission));
         }
     }
@@ -196,28 +312,33 @@ pub fn control_stop(app: State<'_, App>) {
 fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
+#[cfg(not(any(target_os = "macos", windows)))]
+fn look(_: AppHandle, _: String, _: Channel<InvokeResponseBody>, _: Connection) -> Reply<()> {
+    Err("Using another computer through its screen works only on macOS and Windows.".into())
+}
 /// Without an adapter nothing answers, so a request is refused after a while.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn welcome(_: &AppHandle, _: String, _: Connection) {}
 
 #[cfg(any(target_os = "macos", windows))]
-use live::start;
-#[cfg(any(target_os = "macos", windows))]
 pub use live::welcome;
+#[cfg(any(target_os = "macos", windows))]
+use live::{look, start};
 
 #[cfg(any(target_os = "macos", windows))]
 mod live {
     use super::*;
-    use nexus_control::{Event, Side};
+    use nexus_control::Side;
     use nexus_platform::{come_back, screen_locked, Capture, EdgeWatch, SystemInjector};
     use nexus_transport::{
-        control::{self, Turn},
+        control::{self, Pictures, Turn, Way},
         trust,
     };
-    use std::time::Duration;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
     use tauri::{async_runtime::spawn, Manager};
-    use tokio::sync::mpsc;
-
     /// About a second of the fastest mice. More than this waiting means the other side hangs.
     const QUEUE: usize = 1024;
 
@@ -228,44 +349,108 @@ mod live {
         connection: Connection,
     ) -> Reply<()> {
         let side = if on_left { Side::Left } else { Side::Right };
-        let app = handle.state::<App>();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let id = {
-            let mut state = app.control.lock().unwrap();
-            if state.outgoing.is_some() {
-                return Err("You are already using or asking another computer.".into());
-            }
-            if state.hosted.is_some() || state.asked.is_some() {
-                return Err("Another computer is using this one, or asking to.".into());
-            }
-            state.last += 1;
-            state.note = None;
-            state.outgoing = Some(Outgoing {
-                id: state.last,
-                peer: peer.clone(),
-                granted: false,
-                driving: false,
-                stop,
-            });
-            state.last
-        };
+        let (id, stopped) = begin(&handle, &peer, None)?;
         spawn({
             let handle = handle.clone();
             async move {
-                let result = tokio::select! {
-                    result = drive(&handle, id, side, &connection) => Some(result),
-                    _ = stopped => None,
-                };
-                let app = handle.state::<App>();
-                let mut state = app.control.lock().unwrap();
-                state.outgoing.take_if(|outgoing| outgoing.id == id);
-                if let Some(result) = result {
-                    let text = result.unwrap_or_else(|reason| reason);
-                    state.note = Some(Note { peer, text });
-                }
+                finish(
+                    &handle,
+                    id,
+                    peer,
+                    stopped,
+                    drive(&handle, id, side, &connection),
+                )
+                .await
             }
         });
         Ok(())
+    }
+
+    pub fn look(
+        handle: AppHandle,
+        peer: String,
+        pictures: Channel<InvokeResponseBody>,
+        connection: Connection,
+    ) -> Reply<()> {
+        let (events, inbox) = mpsc::channel(QUEUE);
+        let (id, stopped) = begin(&handle, &peer, Some(events))?;
+        spawn(async move {
+            let show = |turn| match turn {
+                Turn::Granted => mark(&handle, id, true),
+                Turn::Picture(frame) => {
+                    let mut message = vec![frame.key.into()];
+                    message.extend(frame.data);
+                    let _ = pictures.send(InvokeResponseBody::Raw(message));
+                }
+                Turn::Back { .. } => {}
+            };
+            let work = async {
+                match control::drive(&connection, Way::Screen, inbox, show).await {
+                    Ok(()) => Ok("control ended".into()),
+                    Err(error) => Err(text(error)),
+                }
+            };
+            finish(&handle, id, peer, stopped, work).await;
+        });
+        Ok(())
+    }
+
+    /// Notes that this computer uses another one now, unless something else is going on.
+    fn begin(
+        handle: &AppHandle,
+        peer: &str,
+        input: Option<mpsc::Sender<Event>>,
+    ) -> Reply<(u64, oneshot::Receiver<()>)> {
+        let app = handle.state::<App>();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let mut state = app.control.lock().unwrap();
+        if state.outgoing.is_some() {
+            return Err("You are already using or asking another computer.".into());
+        }
+        if state.hosted.is_some() || state.asked.is_some() {
+            return Err("Another computer is using this one, or asking to.".into());
+        }
+        state.last += 1;
+        state.note = None;
+        state.outgoing = Some(Outgoing {
+            id: state.last,
+            peer: peer.to_owned(),
+            granted: false,
+            driving: false,
+            input,
+            stop,
+        });
+        Ok((state.last, stopped))
+    }
+
+    fn mark(handle: &AppHandle, id: u64, driving: bool) {
+        let app = handle.state::<App>();
+        let mut state = app.control.lock().unwrap();
+        if let Some(outgoing) = state.outgoing.as_mut().filter(|now| now.id == id) {
+            outgoing.granted = true;
+            outgoing.driving = driving;
+        }
+    }
+
+    /// Does the work until it ends or is stopped, and notes how it ended.
+    async fn finish(
+        handle: &AppHandle,
+        id: u64,
+        peer: String,
+        stopped: oneshot::Receiver<()>,
+        work: impl std::future::Future<Output = Reply<String>>,
+    ) {
+        let result = tokio::select! {
+            result = work => Some(result),
+            _ = stopped => None,
+        };
+        let app = handle.state::<App>();
+        let mut state = app.control.lock().unwrap();
+        state.outgoing.take_if(|outgoing| outgoing.id == id);
+        if let Some(result) = result {
+            let text = result.unwrap_or_else(|reason| reason);
+            state.note = Some(Note { peer, text });
+        }
     }
 
     /// What moves the keyboard and mouse from one computer to the other.
@@ -286,7 +471,7 @@ mod live {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (tell, news) = mpsc::unbounded_channel();
         let turned = tell.clone();
-        let link = control::drive(connection, side, inbox, move |turn| {
+        let link = control::drive(connection, Way::Beside(side), inbox, move |turn| {
             let _ = turned.send(News::Turn(turn));
         });
         tokio::pin!(link);
@@ -330,14 +515,6 @@ mod live {
                 let _ = tell.send(News::Reached(height));
             })
         };
-        let show_driving = |driving| {
-            let app = handle.state::<App>();
-            let mut state = app.control.lock().unwrap();
-            if let Some(outgoing) = state.outgoing.as_mut().filter(|now| now.id == id) {
-                outgoing.granted = true;
-                outgoing.driving = driving;
-            }
-        };
         let mut captured = None;
         let mut watching = None;
         while let Some(next) = news.recv().await {
@@ -365,9 +542,10 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
+                News::Turn(Turn::Picture(_)) => {}
                 News::Ended(why) => return why,
             }
-            show_driving(captured.is_some());
+            mark(handle, id, captured.is_some());
         }
         "control ended".into()
     }
@@ -382,6 +560,21 @@ mod live {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    fn screen() -> Reply<Pictures> {
+        let (give, frames) = mpsc::channel(1);
+        let share =
+            nexus_platform::ScreenShare::start(move |frame| give.blocking_send(frame).is_ok());
+        Ok(Pictures {
+            frames,
+            keep: Box::new(share),
+        })
+    }
+    #[cfg(windows)]
+    fn screen() -> Reply<Pictures> {
+        Err("a Windows PC cannot show its screen yet".into())
     }
 
     /// Clears what one request left behind, however it ended.
@@ -405,10 +598,17 @@ mod live {
         let _tidy = Tidy(handle, id);
         let (stop, stopped) = oneshot::channel::<()>();
         // Runs only once the other computer has asked.
-        let approve = async {
+        let watched = AtomicBool::new(false);
+        let approve = async |wish: control::Wish| {
+            watched.store(wish.screen, Ordering::SeqCst);
             let (answer, answered) = oneshot::channel();
             let peer = peer.to_owned();
-            app.control.lock().unwrap().asked = Some(Asked { id, peer, answer });
+            app.control.lock().unwrap().asked = Some(Asked {
+                id,
+                peer,
+                screen: wish.screen,
+                answer,
+            });
             show(handle);
             answered.await.unwrap_or(false)
         };
@@ -422,12 +622,19 @@ mod live {
         };
         let injector = || {
             let peer = peer.to_owned();
-            app.control.lock().unwrap().hosted = Some(Hosted { id, peer, stop });
+            app.control.lock().unwrap().hosted = Some(Hosted {
+                id,
+                peer,
+                screen: watched.load(Ordering::SeqCst),
+                stop,
+            });
             Ok(SystemInjector::default())
         };
-        control::host(connection, &app.owner, approve, allowed, stopped, injector)
-            .await
-            .map_err(text)
+        control::host(
+            connection, &app.owner, approve, allowed, stopped, injector, screen,
+        )
+        .await
+        .map_err(text)
     }
 }
 
@@ -443,10 +650,11 @@ mod tests {
         state.asked = Some(Asked {
             id: 2,
             peer,
+            screen: false,
             answer,
         });
         assert!(!state.answer(1, true));
-        assert!(state.is_asking(2) && answered.try_recv().is_err());
+        assert!(state.asking(2).is_some() && answered.try_recv().is_err());
         assert!(state.answer(2, true));
         assert_eq!(answered.try_recv(), Ok(true));
         assert!(!state.answer(2, true));
