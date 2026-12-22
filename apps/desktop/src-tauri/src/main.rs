@@ -732,6 +732,9 @@ fn cancel_pair(app: State<'_, App>) {
 
 fn main() {
     tauri::Builder::default()
+        // Otherwise the window registers for raw keyboard input while it is in front, and then
+        // Windows keeps every key from the hook that sends them to the other computer.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .on_window_event(on_window)

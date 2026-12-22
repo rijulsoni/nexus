@@ -32,6 +32,7 @@
 - Pointer: exact places with display scaling and two displays, and no drift while a Mac is controlled from the PC.
 - Keys: AltGr, right Shift, Num Lock, Pause, Print Screen, and that the Windows key opens nothing here while it is used on the other computer.
 - Coming back: Control + Alt + Windows + Escape, Windows + L, and Control + Alt + Delete.
+- Windows gives a program's keyboard hook nothing while its own window is in front and registered for raw input. The app therefore turns that registration off.
 - Windows drops hooks that answer too slowly, without saying so. The keyboard and mouse then work here again, but a key held at that moment stays down on the other computer until control ends.
 - Programs run as administrator neither receive shared input nor let it be captured, unless NEXUS runs that way too.
 
