@@ -80,10 +80,12 @@ export function FilesBar(props: { files?: Files; nameOf: (peer: string) => strin
             {ended.error
               ? `${ended.incoming ? "Files from" : "Files to"} ${nameOf(ended.peer)}: ${ended.error}.`
               : ended.incoming
-                ? `${count(ended.count)} from ${nameOf(ended.peer)} saved in Downloads.`
+                ? ended.copied
+                  ? `Paste ${count(ended.count)} from ${nameOf(ended.peer)} where you want ${ended.count === 1 ? "it" : "them"}.`
+                  : `${count(ended.count)} from ${nameOf(ended.peer)} saved in Downloads.`
                 : `${nameOf(ended.peer)} has ${count(ended.count)}.`}
           </span>
-          {ended.incoming && !ended.error && <button onClick={() => void api.filesShow()}>Show</button>}
+          {ended.incoming && !ended.copied && !ended.error && <button onClick={() => void api.filesShow()}>Show</button>}
           <button onClick={() => setSeen(result)}>Close</button>
         </div>
       )}

@@ -823,6 +823,7 @@ fn main() {
             if let Err(error) = overlay::start(app.handle()) {
                 eprintln!("no island: {error}");
             }
+            files::clean(app.handle());
             // Nobody may be here to turn it on after a restart.
             if expects_someone() {
                 let handle = app.handle().clone();

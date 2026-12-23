@@ -58,11 +58,12 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
 - Received files carry no mark that they came from elsewhere, so macOS and Windows do not warn before one is opened.
 
-### Copied text and pictures
+### Copied text, pictures and files
 
 - Sharing is off at every launch. Copies move only while it is on at both computers, trust holds and neither screen is locked. It needs no approval per copy, so a trusted computer that shares can replace what is on this clipboard.
 - Text copied before sharing was turned on is not sent. Text that programs mark as secret or short-lived, as password managers do, is not read. A password copied from a program that does not mark it is sent like any other text.
 - Only text up to 1 MiB and pictures up to 32 MiB are shared. They are never logged, stored or shown. A picture that arrives must be a PNG of at most 50 million pixels, and is unpacked by macOS or by the `image` library before it goes on the clipboard. A picture may carry notes of the program it was copied from. The latest copy stays in memory until the next one or until sharing is turned off.
+- Copied files up to 100 MiB in all follow the same rules, and they are read from the disk and sent without a question. At the other computer they wait in the cache folder of NEXUS and never open or replace anything by themselves. Only the latest ones are kept, until the next start. So a trusted computer that shares can put files on this disk, one lot at a time.
 - On macOS, NEXUS reads the clipboard only after the user has always allowed it, apart from one read when sharing is turned on, which lets macOS ask. That text is dropped.
 
 ### Phone control

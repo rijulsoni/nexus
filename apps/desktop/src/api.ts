@@ -55,7 +55,7 @@ export type Files = {
   asked: { id: number; peer: string; names: string[]; more: number; count: number; size: number } | null;
   incoming: Moving | null;
   outgoing: Moving | null;
-  ended: { peer: string; incoming: boolean; count: number; error: string | null } | null;
+  ended: { peer: string; incoming: boolean; copied: boolean; count: number; error: string | null } | null;
 };
 /** Whose camera is on, by fingerprint: this one for another computer, or the other way round. */
 export type Camera = {

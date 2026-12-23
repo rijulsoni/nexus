@@ -1,24 +1,27 @@
-//! Copied text and pictures on this computer. Pictures are PNG here. Reading it is held back on macOS until the user has chosen
+//! Copied text, pictures and files on this computer. Pictures are PNG here. Reading it is held back on macOS until the user has chosen
 //! to allow it always, because macOS would otherwise ask again after every copy.
 
-use std::sync::{Mutex, MutexGuard};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
 
 /// The largest picture, in pixels. Little data can unpack to far more than fits in memory.
 const MOST_PIXELS: u64 = 50_000_000;
 
-/// The clipboard's version after `write_picture`. Held while that writes.
+/// The clipboard's version after `write_picture` or `write_files`. Held while that writes.
 static OURS: Mutex<Option<u64>> = Mutex::new(None);
 fn ours() -> MutexGuard<'static, Option<u64>> {
     OURS.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-/// Counts changes of the clipboard. Never seen in the middle of `write_picture`.
+/// Counts changes of the clipboard. Never seen in the middle of a write.
 pub fn version() -> u64 {
     let _whole = ours();
     system::version()
 }
-/// Whether that version is a picture that `write_picture` put there. Systems convert pictures,
-/// so it cannot be recognized by its contents.
+/// Whether that version is a picture or files that were put there from here. Systems convert
+/// pictures, so it cannot be recognized by its contents.
 pub fn is_ours(version: u64) -> bool {
     *ours() == Some(version)
 }
@@ -34,6 +37,21 @@ pub fn write_picture(png: &[u8]) -> Result<(), String> {
     // Also after a failure, which can leave a part of it.
     *ours = Some(system::version());
     written
+}
+/// Files and folders, as when they are copied to be pasted in another folder.
+pub fn read_files() -> Option<Vec<PathBuf>> {
+    system::read_files().filter(|paths| !paths.is_empty())
+}
+/// The files must stay where they are for as long as they may be pasted. Does nothing and
+/// returns false if something was copied since `version`.
+pub fn write_files(paths: &[PathBuf], version: u64) -> Result<bool, String> {
+    let mut ours = ours();
+    if system::version() != version {
+        return Ok(false);
+    }
+    let written = system::write_files(paths);
+    *ours = Some(system::version());
+    written.map(|()| true)
 }
 /// Whether it begins like a PNG of a size that can be unpacked.
 fn fits(png: &[u8]) -> bool {
@@ -62,12 +80,18 @@ pub enum ClipAccess {
 #[cfg(target_os = "macos")]
 mod system {
     use super::ClipAccess;
-    use objc2::{rc::autoreleasepool, runtime::NSObjectProtocol, sel};
+    use objc2::{
+        rc::{autoreleasepool, Retained},
+        runtime::{NSObjectProtocol, ProtocolObject},
+        sel,
+    };
     use objc2_app_kit::{
         NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardAccessBehavior,
-        NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+        NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+        NSPasteboardWriting,
     };
-    use objc2_foundation::{ns_string, NSData, NSDictionary, NSString};
+    use objc2_foundation::{ns_string, NSArray, NSData, NSDictionary, NSString, NSURL};
+    use std::path::PathBuf;
 
     pub fn access() -> ClipAccess {
         autoreleasepool(|_| {
@@ -103,6 +127,45 @@ mod system {
 
     pub fn write_picture(png: &[u8]) -> Result<(), String> {
         autoreleasepool(|_| picture_to(&NSPasteboard::generalPasteboard(), png))
+    }
+
+    pub fn read_files() -> Option<Vec<PathBuf>> {
+        autoreleasepool(|_| files_from(&NSPasteboard::generalPasteboard()))
+    }
+
+    pub fn write_files(paths: &[PathBuf]) -> Result<(), String> {
+        autoreleasepool(|_| files_to(&NSPasteboard::generalPasteboard(), paths))
+    }
+
+    pub(super) fn files_from(board: &NSPasteboard) -> Option<Vec<PathBuf>> {
+        if is_private(board) {
+            return None;
+        }
+        // SAFETY: a constant string that AppKit sets before any of our code runs.
+        let kind = unsafe { NSPasteboardTypeFileURL };
+        let path = |text: Retained<NSString>| {
+            // Finder names files by number here, which this turns into their path.
+            let path = NSURL::URLWithString(&text)?.filePathURL()?.path()?;
+            Some(PathBuf::from(path.to_string()))
+        };
+        let items = board.pasteboardItems()?;
+        let texts = items.iter().filter_map(|item| item.stringForType(kind));
+        Some(texts.filter_map(path).collect())
+    }
+
+    pub(super) fn files_to(board: &NSPasteboard, paths: &[PathBuf]) -> Result<(), String> {
+        let object = |path: &PathBuf| -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            let path = NSString::from_str(path.to_str()?);
+            Some(ProtocolObject::from_retained(NSURL::fileURLWithPath(&path)))
+        };
+        let objects: Option<Vec<_>> = paths.iter().map(object).collect();
+        let objects = objects.ok_or("a name is not text")?;
+        board.clearContents();
+        if board.writeObjects(&NSArray::from_retained_slice(&objects)) {
+            Ok(())
+        } else {
+            Err("macOS did not take the copied files".into())
+        }
     }
 
     /// Whether something there is not meant for programs that watch.
@@ -183,6 +246,7 @@ mod system {
 mod system {
     use super::ClipAccess;
     use image::{ExtendedColorType, ImageEncoder, ImageFormat};
+    use std::path::PathBuf;
     use windows_sys::{
         w,
         Win32::System::DataExchange::{
@@ -240,6 +304,19 @@ mod system {
             .map_err(|error| error.to_string())
     }
 
+    pub fn read_files() -> Option<Vec<PathBuf>> {
+        if is_private() {
+            return None;
+        }
+        arboard::Clipboard::new().ok()?.get().file_list().ok()
+    }
+
+    pub fn write_files(paths: &[PathBuf]) -> Result<(), String> {
+        arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set().file_list(paths))
+            .map_err(|error| error.to_string())
+    }
+
     pub fn read() -> Option<String> {
         if is_private() {
             return None;
@@ -261,7 +338,7 @@ mod tests {
     //! On a clipboard of their own. The real one is neither read nor changed.
     use super::{
         fits,
-        system::{picture_from, picture_to, read_from, write_to},
+        system::{files_from, files_to, picture_from, picture_to, read_from, write_to},
     };
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeTIFF};
     use objc2_foundation::{ns_string, NSArray};
@@ -297,6 +374,28 @@ mod tests {
         write_to(&board, "still here").unwrap();
         assert!(picture_to(&board, b"nonsense").is_err());
         assert_eq!(read_from(&board).as_deref(), Some("still here"));
+        // SAFETY: ours alone, and not used afterwards.
+        let () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
+    }
+
+    #[test]
+    fn files_survive_with_unusual_names() {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        assert_eq!(files_from(&board), None.or(Some(vec![])));
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let folder = folder.join(format!("nexus-clip-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("a folder")).unwrap();
+        let paths = [folder.join("नमक 100% #1?.txt"), folder.join("a folder")];
+        std::fs::write(&paths[0], b"x").unwrap();
+        files_to(&board, &paths).unwrap();
+        assert_eq!(files_from(&board).unwrap(), paths);
+        assert_eq!(picture_from(&board), None);
+        write_to(&board, "text").unwrap();
+        assert_eq!(
+            files_from(&board).unwrap(),
+            [""; 0].map(std::path::PathBuf::from)
+        );
+        std::fs::remove_dir_all(folder).unwrap();
         // SAFETY: ours alone, and not used afterwards.
         let () = unsafe { objc2::msg_send![&*board, releaseGlobally] };
     }

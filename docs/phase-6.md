@@ -9,7 +9,14 @@
 | Dropping files on the window | Done. They go to the phone if one is connected, or else to the only connected computer |
 | Folders, dropped on the window | Done. Tested over loopback. Links in them, empty folders and permissions are not sent, and names lose a leading dot |
 | Copied pictures, with **Share clipboard** | Done. Tested over loopback and on a separate clipboard of a Mac; the Windows part is only compiled |
-| Resuming, copied files | Open |
+| Copied files and folders, with **Share clipboard** | Written, up to 100 MB in all. Sending is tested over loopback, the clipboard of a Mac on one of its own; the Windows part is only compiled |
+| Resuming | Open |
+
+## Copied files
+
+Copying files in Finder or Explorer sends them to the connected computers that share the clipboard. Once they are there they are on its clipboard, and NEXUS says that they can be pasted. If something else was copied there in the meantime, that stays and the files are dropped. A new copy replaces one that is still on its way.
+
+They wait in the cache folder of NEXUS until the next files are copied over or NEXUS starts again. After that they cannot be pasted any more. An older NEXUS at the other end asks as for **Send files**.
 
 ## Why not Phases 4 and 5 yet
 

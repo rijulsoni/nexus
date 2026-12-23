@@ -750,6 +750,7 @@ mod tests {
     }
 
     /// Changes this PC and needs an administrator and Windows 11, so it only runs when asked:
+    /// `cargo build -p nexus-webcam`, then
     /// `cargo test -p nexus-platform the_webcam_of_windows -- --ignored --nocapture`
     #[test]
     #[ignore]

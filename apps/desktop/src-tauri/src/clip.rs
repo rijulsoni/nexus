@@ -1,4 +1,4 @@
-//! Sharing copied text and pictures with connected computers. Off until the user turns it on,
+//! Sharing copied text, pictures and files with connected computers. Off until the user turns it on,
 //! and they go only to a computer where it is on as well. Nothing is kept, logged or shown here.
 #[cfg(any(target_os = "macos", windows))]
 use crate::{camera, files};
@@ -16,6 +16,13 @@ pub struct Clip {
     sharing: Sharing,
     /// Present while sharing is on. Cleared to end the thread that watches.
     watching: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl Clip {
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    pub fn is_on(&self) -> bool {
+        self.sharing.is_on()
+    }
 }
 
 #[derive(Serialize)]
@@ -39,7 +46,7 @@ pub fn clip_status(app: State<'_, App>) -> View {
 }
 
 #[tauri::command]
-pub fn clip_set(app: State<'_, App>, on: bool) -> Reply<()> {
+pub fn clip_set(handle: AppHandle, app: State<'_, App>, on: bool) -> Reply<()> {
     if on && !cfg!(any(target_os = "macos", windows)) {
         return Err("Sharing the clipboard works only on macOS and Windows.".into());
     }
@@ -49,13 +56,14 @@ pub fn clip_set(app: State<'_, App>, on: bool) -> Reply<()> {
     }
     if let Some(running) = watching.take() {
         running.store(false, Ordering::SeqCst);
+        crate::files::forget_copy(&handle);
     }
     app.clip.sharing.set(on);
     if on {
         let run = Arc::new(AtomicBool::new(true));
         *watching = Some(run.clone());
         let sharing = app.clip.sharing.clone();
-        std::thread::spawn(move || live::watch(&sharing, &run));
+        std::thread::spawn(move || live::watch(&handle, &sharing, &run));
     }
     Ok(())
 }
@@ -84,7 +92,7 @@ mod live {
     pub fn blocked() -> Option<&'static str> {
         None
     }
-    pub fn watch(_: &Sharing, _: &AtomicBool) {}
+    pub fn watch(_: &AppHandle, _: &Sharing, _: &AtomicBool) {}
     pub fn welcome(_: &AppHandle, _: String, _: Connection) {}
 }
 
@@ -110,7 +118,7 @@ mod live {
     }
 
     /// Runs on a thread of its own, because reading waits while macOS asks the user.
-    pub fn watch(sharing: &Sharing, run: &AtomicBool) {
+    pub fn watch(handle: &AppHandle, sharing: &Sharing, run: &AtomicBool) {
         // What was copied before sharing began stays here.
         let mut seen = board::version();
         if board::access() == ClipAccess::Untried {
@@ -126,6 +134,14 @@ mod live {
             seen = version;
             // Reading now would make macOS ask after every single copy.
             if board::is_ours(version) || blocked().is_some() {
+                continue;
+            }
+            files::forget_copy(handle);
+            // With files come their names as text and a picture of what they look like.
+            if let Some(paths) = board::read_files() {
+                if run.load(Ordering::SeqCst) {
+                    files::copied(handle, sharing.partners(), paths);
+                }
                 continue;
             }
             // Programs often add a picture of the text, which is not what people mean.

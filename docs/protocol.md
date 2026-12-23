@@ -51,6 +51,7 @@ What is copied on one computer goes to the other on one-way QUIC streams of an a
 Files use one-way streams of an authenticated session as well. Their first byte tells them from copied text: `F` for an offer, `A` for the answers to one. The Rust definitions in `crates/nexus-transport/src/transfer.rs` are authoritative.
 
 - `F`, a four-byte length and `Offer`: a random 16-byte number and 1 to 10,000 files with name, size and the folders they are in, at most 32 deep. A file has at most 64 GiB and an offer 4 MiB. Once accepted, the same stream carries each file in turn, followed by its SHA-256.
+- An offer can be marked as copied. Then it has at most 100 MiB in all, and is meant for the clipboard of a computer that shares it. An older version does not know the mark and asks as usual.
 - `A`, the number of the offer, and then messages with a four-byte length: `Asking`, `Accepted`, `Taken` (bytes written so far), and `Saved` or `Failed` with a reason.
 - At most 2 MiB are on their way to the other disk. While the keyboard or a screen uses the session it is 128 KiB, at up to 3 MB a second, and other streams go first.
 - Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.

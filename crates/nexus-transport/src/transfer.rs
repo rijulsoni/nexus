@@ -28,7 +28,12 @@ pub const KINDS: [u8; 2] = [FILES, ANSWERS];
 const MOST: usize = 10_000;
 /// How many folders a file may be in.
 const DEEPEST: usize = 32;
+/// Why files did not arrive when someone ended it here or over there.
+pub const STOPPED: &str = "stopped";
+pub const STOPPED_THERE: &str = "the other computer stopped";
 const LARGEST: u64 = 64 * 1024 * 1024 * 1024;
+/// The most that a copy brings along, in all. Nobody asked for it to be sent, so it stays small.
+pub const LARGEST_COPY: u64 = 100 * 1024 * 1024;
 const LONGEST_NAME: usize = 200;
 const LONGEST_OFFER: usize = 4 * 1024 * 1024;
 const LONGEST_ANSWER: usize = 4 * 1024;
@@ -48,6 +53,9 @@ struct Offer {
     id: Vec<u8>,
     #[prost(message, repeated, tag = "2")]
     files: Vec<Item>,
+    /// Copied over there, for the clipboard here. An older version takes it for a usual offer.
+    #[prost(bool, tag = "3")]
+    copied: bool,
 }
 /// A file that is offered.
 #[derive(Clone, PartialEq, Message)]
@@ -91,8 +99,13 @@ pub struct Progress {
     /// How many more files follow.
     pub waiting: usize,
 }
+fn total(files: &[Item]) -> u64 {
+    files
+        .iter()
+        .fold(0, |sum, file| sum.saturating_add(file.size))
+}
 fn progress(files: &[Item], done: u64) -> Progress {
-    let total: u64 = files.iter().map(|file| file.size).sum();
+    let total = total(files);
     let mut before = 0;
     let at = files.iter().position(|file| {
         before += file.size;
@@ -144,6 +157,8 @@ pub struct Offered {
     id: Vec<u8>,
     /// With names that are safe to show and to use.
     pub files: Vec<Item>,
+    /// For the clipboard, and then not more than `LARGEST_COPY`.
+    pub copied: bool,
     rx: RecvStream,
 }
 
@@ -266,7 +281,8 @@ impl Transfers {
             && offer
                 .files
                 .iter()
-                .all(|file| file.size <= LARGEST && file.folders.len() <= DEEPEST);
+                .all(|file| file.size <= LARGEST && file.folders.len() <= DEEPEST)
+            && (!offer.copied || total(&offer.files) <= LARGEST_COPY);
         let files = offer.files.into_iter().map(|file| Item {
             name: safe_name(&file.name),
             folders: file.folders.iter().map(|name| safe_name(name)).collect(),
@@ -276,6 +292,7 @@ impl Transfers {
             connection: connection.clone(),
             id: offer.id,
             files: files.collect(),
+            copied: offer.copied,
             rx,
         })
     }
@@ -291,9 +308,35 @@ impl Transfers {
         tell: impl Fn(Progress),
         stop: impl Future<Output = ()>,
     ) -> Said<usize> {
+        self.offer(connection, paths, false, busy, tell, stop).await
+    }
+    /// The same for the clipboard over there.
+    pub async fn send_copied(
+        &self,
+        connection: &Connection,
+        paths: Vec<PathBuf>,
+        busy: impl Fn() -> bool,
+        tell: impl Fn(Progress),
+        stop: impl Future<Output = ()>,
+    ) -> Said<usize> {
+        self.offer(connection, paths, true, busy, tell, stop).await
+    }
+
+    async fn offer(
+        &self,
+        connection: &Connection,
+        paths: Vec<PathBuf>,
+        copied: bool,
+        busy: impl Fn() -> bool,
+        tell: impl Fn(Progress),
+        stop: impl Future<Output = ()>,
+    ) -> Said<usize> {
         // Large folders take a while.
         let looking = tokio::task::spawn_blocking(move || look(&paths));
         let (paths, files): (Vec<_>, Vec<_>) = looking.await.map_err(text)??.into_iter().unzip();
+        if copied && total(&files) > LARGEST_COPY {
+            return Err("more than 100 MB is not copied over. Use Send files for it".into());
+        }
         let count = files.len();
         let mut id = vec![0; 16];
         getrandom::fill(&mut id).map_err(text)?;
@@ -318,6 +361,7 @@ impl Transfers {
             let offer = Offer {
                 id,
                 files: files.clone(),
+                copied,
             };
             let long = offer.encoded_len();
             if long > LONGEST_OFFER {
@@ -344,7 +388,7 @@ impl Transfers {
         };
         let result = tokio::select! {
             result = work => result,
-            _ = stop => Err("stopped".into()),
+            _ = stop => Err(STOPPED.into()),
             _ = connection.closed() => Err(lost("")),
         };
         if result.is_err() {
@@ -376,7 +420,7 @@ async fn deliver(
             let _ = give.blocking_send(Err(reason));
         }
     });
-    let total: u64 = files.iter().map(|file| file.size).sum();
+    let total = total(files);
     let (wrote, mut taken) = watch::channel(0u64);
     let push = async {
         let mut sent = 0;
@@ -525,7 +569,7 @@ impl Offered {
         let agreed = tokio::select! {
             agreed = timeout(DECISION, decide) => agreed.unwrap_or(Ok(false)),
             // The other side gave up, so a late yes must not start anything.
-            _ = self.rx.received_reset() => return Err("the other computer stopped".into()),
+            _ = self.rx.received_reset() => return Err(STOPPED_THERE.into()),
             _ = connection.closed() => return Err(lost("")),
         };
         let result = match agreed {
@@ -535,7 +579,7 @@ impl Offered {
                     .map_err(lost)?;
                 tokio::select! {
                     result = self.save(folder, &mut tx, tell) => result,
-                    _ = stop => Err("stopped".into()),
+                    _ = stop => Err(STOPPED.into()),
                     _ = connection.closed() => Err(lost("")),
                 }
             }
@@ -571,7 +615,7 @@ impl Offered {
             }
         });
         let feed = async {
-            let gone = |_| "the other computer stopped".to_owned();
+            let gone = |_| STOPPED_THERE.to_owned();
             for file in files {
                 let mut left = file.size;
                 while left > 0 {
@@ -708,6 +752,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn copied_files_are_marked_and_stay_small() -> Result<()> {
+        let mut two = two().await?;
+        let (from, to) = (Folder::new("copied-from"), Folder::new("copied-to"));
+        let small = from.put("a.txt", b"hello");
+        let sending = two
+            .here
+            .send_copied(&two.near, vec![small], || false, |_| {}, pending());
+        let taking = async {
+            let offer = two.offers.recv().await.unwrap();
+            assert!(offer.copied);
+            offer.receive(&to.0, yes(), |_| {}, pending()).await
+        };
+        let (sent, saved) = tokio::join!(sending, taking);
+        assert_eq!((sent?, saved?), (1, vec![to.0.join("a.txt")]));
+
+        // Sparse, so it takes no room.
+        let large = from.0.join("large");
+        File::create(&large)?.set_len(LARGEST_COPY + 1)?;
+        let refused = two
+            .here
+            .send_copied(&two.near, vec![large], || false, |_| {}, pending())
+            .await;
+        assert!(refused.unwrap_err().contains("100 MB"));
+
+        // Nor does it take the word of the other side.
+        let mut tx = two.near.open_uni().await?;
+        tx.write_all(&[FILES]).await?;
+        let item = |size| Item {
+            name: "x".into(),
+            size,
+            folders: vec![],
+        };
+        let offer = Offer {
+            id: vec![1; 16],
+            files: vec![item(LARGEST_COPY), item(1)],
+            copied: true,
+        };
+        write(&mut tx, &offer).await?;
+        let wait = Duration::from_millis(200);
+        assert!(timeout(wait, two.offers.recv()).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn files_arrive_whole_and_replace_none() -> Result<()> {
         let mut two = two().await?;
         let (from, to) = (Folder::new("from"), Folder::new("to"));
@@ -814,6 +902,7 @@ mod tests {
         let offer = |id: usize, files| Offer {
             id: vec![1; id],
             files,
+            copied: false,
         };
         let open = async |offer: &Offer| -> Result<SendStream> {
             let mut tx = two.near.open_uni().await?;
@@ -913,6 +1002,7 @@ mod tests {
         let offer = Offer {
             id: vec![1; 16],
             files: vec![climbing],
+            copied: false,
         };
         write(&mut tx, &offer).await?;
         tx.write_all(&[7; 33]).await?;

@@ -21,6 +21,8 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: |
+          # Tests alone do not make the library that Windows loads.
+          cargo build --locked -p nexus-webcam
           # The reason goes beside the result, where it can be read without the log.
           cargo test --locked -p nexus-platform the_webcam_of_windows -- --ignored --nocapture 2>&1 | tee webcam.log || {
             echo "::warning title=Webcam::$(grep -A3 -E 'panicked|^camera:|^error' webcam.log | head -20 | tr '\r\n' '  ')"
