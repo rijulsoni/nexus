@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn the_pointer_comes_in_on_a_real_display() {
         let mut mac = MacInjector::for_tests();
-        for side in [Side::Left, Side::Right] {
+        for side in [Side::Left, Side::Right, Side::Above, Side::Below] {
             // Without a display, as on a build server, there is no way in.
             let Some((x, y)) = way_in(side, 0.5, &screens()) else {
                 return;

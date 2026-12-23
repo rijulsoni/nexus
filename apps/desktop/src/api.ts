@@ -105,8 +105,8 @@ export const api = {
   setNames: (names: Record<string, string>) => call<void>("set_names", { names }),
   controlStatus: () => call<Control>("control_status"),
   /** Resolves to what macOS still has to allow, or null once the other computer is asked. */
-  controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>
-    call<Permission | null>("control_start", { fingerprint, onLeft, prompt }),
+  controlStart: (fingerprint: string, place: Place, prompt: boolean) =>
+    call<Permission | null>("control_start", { fingerprint, place, prompt }),
   /**
    * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. Or it gets
    * `SOUND`, and then what the other computer plays. More are
@@ -220,13 +220,19 @@ export function onApproval(handler: (fingerprint: string) => void): () => void {
 export const compact = (value: string) => value.replace(/[\s:]/g, "").toUpperCase();
 export const isFingerprint = (value: string) => /^[0-9A-F]{64}$/.test(compact(value));
 
+/** Where the other computer stands, seen from this one. */
+export type Place = "left" | "right" | "above" | "below";
+
 /** Labels are local conveniences. Trust itself is keyed only by fingerprint, in Rust. */
 export type Label = {
   name: string;
   address: string;
-  /** Where the computer stands, seen from this one. Without it, on the right. */
+  /** Without it, on the right. */
+  place?: Place;
+  /** From versions that knew only left and right. */
   onLeft?: boolean;
 };
+export const placeOf = (label?: Label): Place => label?.place ?? (label?.onLeft ? "left" : "right");
 const LABELS = "nexus.labels";
 export function readLabels(): Record<string, Label> {
   try {

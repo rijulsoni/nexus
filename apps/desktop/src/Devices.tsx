@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Status } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf } from "./api";
 import { ShareChoice } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
@@ -212,13 +212,33 @@ export function Devices(props: Props) {
 }
 
 /** Both computers and the link between them. */
+const OPPOSITE: Record<Place, Place> = { left: "right", right: "left", above: "below", below: "above" };
+const EDGE: Record<Place, string> = { left: "left", right: "right", above: "top", below: "bottom" };
+
+/** The desk from the front, with this computer in the middle. */
+function Placing(props: { name: string; place: Place; onChoose: (place: Place) => void; onClose: () => void }) {
+  return (
+    <Modal title={`Where is ${props.name}?`} onClose={props.onClose}>
+      <div className="desk">
+        {(["above", "left", "right", "below"] as const).map((place) => (
+          <button key={place} className={place} aria-pressed={place === props.place} onClick={() => props.onChoose(place)}>
+            {place[0].toUpperCase() + place.slice(1)}
+          </button>
+        ))}
+        <span>This computer</span>
+      </div>
+    </Modal>
+  );
+}
+
 function Stage(props: Props & { focus?: string; code?: string; onOpen: () => void }) {
   const { status, identity, labels, focus, control, refreshLinks } = props;
   const [error, setError] = useState<string>();
   const [permission, setPermission] = useState<{ peer: string; missing: Permission }>();
   const label = (focus && props.labels[focus]) || NO_LABEL;
   const link = focus ? props.links[focus] : undefined;
-  const onLeft = Boolean(label.onLeft);
+  const place = placeOf(label);
+  const [placing, setPlacing] = useState(false);
   const active = link !== undefined && link.kind !== "ended";
   const live = link?.kind === "connected";
   // Only the computer that opened a session can close it.
@@ -239,7 +259,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const target = permission?.peer ?? focus ?? "";
   const ask = useCallback(
     async (prompt: boolean) => {
-      const missing = await api.controlStart(target, Boolean(labels[target]?.onLeft), prompt);
+      const missing = await api.controlStart(target, placeOf(labels[target]), prompt);
       await refreshLinks();
       return missing;
     },
@@ -323,14 +343,14 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     );
   } else if (outgoing?.driving) {
     title = `You are using ${other}`;
-    detail = `Push the pointer past its ${onLeft ? "right" : "left"} edge to come back, or press ${
+    detail = `Push the pointer past its ${EDGE[OPPOSITE[place]]} edge to come back, or press ${
       status.platform.startsWith("windows")
         ? "Control + Alt + Esc"
         : "Control + Option + Esc"
     } to end.`;
   } else if (outgoing?.granted) {
     title = `${sentence(other).slice(0, -1)} is ready`;
-    detail = `Hold the pointer at the ${onLeft ? "left" : "right"} edge of this screen to go there.`;
+    detail = `Hold the pointer at the ${EDGE[place]} edge of this screen to go there.`;
     action = (
       <button className="quiet" onClick={() => void api.controlLeave().then(refreshLinks)}>
         End
@@ -398,8 +418,19 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
       {cameras && (
         <ShareChoice cameras={cameras} mic={Boolean(mic)} name={other} onChoose={(id) => void share(id)} onClose={() => setCameras(undefined)} />
       )}
+      {placing && focus && (
+        <Placing
+          name={other}
+          place={place}
+          onChoose={(place) => {
+            props.onLabel(focus, { ...label, place, onLeft: undefined });
+            setPlacing(false);
+          }}
+          onClose={() => setPlacing(false)}
+        />
+      )}
     <section className={live ? "stage live" : "stage"} aria-label="Connection">
-      <div className={onLeft ? "duo swapped" : "duo"}>
+      <div className={`duo ${place}`}>
         <figure>
           <Laptop fingerprint={props.code} />
           <figcaption>
@@ -412,9 +443,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
           {focus && !control?.outgoing && (
             <button
               className="round"
-              title="Swap sides, to match your desk"
-              aria-label={`Move ${other} to the ${onLeft ? "right" : "left"}`}
-              onClick={() => props.onLabel(focus, { ...label, onLeft: !onLeft })}
+              title="Where it stands on your desk"
+              aria-label={`Where ${other} stands`}
+              onClick={() => setPlacing(true)}
             >
               <Icon name="swap" />
             </button>

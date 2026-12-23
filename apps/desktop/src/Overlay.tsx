@@ -1,10 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
+import type { Place } from "./api";
 
 type Shown =
   | { kind: "island"; name: string; screen: boolean; arrivals: number }
-  | { kind: "away"; name: string; on_left: boolean }
+  | { kind: "away"; name: string; place: Place }
   | null;
 
 /** How long the island stays open after the pointer arrives or touches it. Then it closes by itself,
@@ -54,7 +55,7 @@ export function Overlay() {
 
   if (shown.kind === "away") {
     return (
-      <div className={`away ${shown.on_left ? "left" : "right"}`}>
+      <div className={`away ${shown.place}`}>
         <div className="edge" />
         <div className="note">
           <span className="live" />

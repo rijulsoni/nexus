@@ -4,7 +4,10 @@
 //! it. On the computer that uses another one, the edge the pointer went over lights up.
 //! The window never takes the keyboard. Windows draws no transparent window that lets clicks
 //! through, so it covers only the island, or the whole screen while the pointer is elsewhere.
-use crate::{control::Over, App};
+use crate::{
+    control::{Over, Place},
+    App,
+};
 use serde::Serialize;
 use std::time::Duration;
 use tauri::{
@@ -31,7 +34,7 @@ enum Shown {
     },
     Away {
         name: String,
-        on_left: bool,
+        place: Place,
     },
 }
 
@@ -106,9 +109,9 @@ fn current(handle: &AppHandle) -> Option<Shown> {
             screen,
             arrivals,
         },
-        Over::Away { peer, on_left } => Shown::Away {
+        Over::Away { peer, place } => Shown::Away {
             name: name(&peer),
-            on_left,
+            place,
         },
     })
 }

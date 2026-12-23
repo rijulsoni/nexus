@@ -11,10 +11,10 @@
 | Pointer movement in datagrams, loss and stale state | Done |
 | macOS: carry out input | Written. Its events are checked without posting them; not yet tried for real |
 | macOS: capture input and an emergency shortcut | Written. Real macOS events are read in tests; the tap itself has not been switched on yet |
-| Screen edges and arrangement | Done for left and right, in the engine and the app. The rules and the way over the network are tested, the real pointer is not. Above and below are open |
+| Screen edges and arrangement | Done for all four sides, in the engine and the app. The rules and the way over the network are tested. Left and right have been used between a Mac and a PC, above and below have not |
 | Text clipboard between computers | Done in the engine and the app. Its rules are tested over loopback. Not yet tried between two computers |
 | Dashboard: ask, approve, stop, permission steps | Done |
-| Dashboard: left or right | Done |
+| Dashboard: left, right, above or below | Done |
 | Menu bar icon: who is in control, stop, quit | Done. What it shows is tested, stopping from it is not yet tried between two computers |
 | Windows: carry out and capture input | Written. Key tables, shortcut and pointer rules are tested on a Mac. The Windows calls are only type-checked and have never run |
 
@@ -25,6 +25,7 @@
 
 3. Turn on **Share clipboard** on both, then copy and paste each way, also after a reconnect and with a locked screen. On a Mac, check that macOS asks once and that **Open settings** leads to the right list.
 4. Go over the edge and back, with the other computer on the left and on the right, at several heights, with a second display, and while dragging. See whether 150 ms at the edge here and a push of 30 pixels there feel right.
+5. The same above and below. Menus, the Dock and the taskbar are there, so it takes 400 ms here, and there a push of 100 pixels that lasts 300 ms. See whether the menu bar, a hidden Dock and a hidden taskbar can still be used without going over.
 
 ## To check on the PC
 

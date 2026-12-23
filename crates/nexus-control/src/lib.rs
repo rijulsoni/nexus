@@ -4,7 +4,10 @@
 pub mod habits;
 pub mod wire;
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 use wire::{action::What, Action, Motion, Position};
 
 /// Keys are USB HID usages, which name the physical key and not what a layout prints on it.
@@ -36,28 +39,39 @@ impl Button {
 pub enum Side {
     Left,
     Right,
+    Above,
+    Below,
 }
 impl Side {
     pub fn opposite(self) -> Self {
         match self {
             Self::Left => Self::Right,
             Self::Right => Self::Left,
+            Self::Above => Self::Below,
+            Self::Below => Self::Above,
         }
     }
     pub fn number(self) -> u32 {
         self as u32 + 1
     }
     pub fn from_number(number: u32) -> Option<Self> {
-        [Self::Left, Self::Right]
+        [Self::Left, Self::Right, Self::Above, Self::Below]
             .into_iter()
             .find(|side| side.number() == number)
     }
     /// How far a movement goes towards this side. Negative when it goes away from it.
-    fn towards(self, x: f64) -> f64 {
+    fn towards(self, (x, y): (f64, f64)) -> f64 {
         match self {
             Self::Left => -x,
             Self::Right => x,
+            Self::Above => -y,
+            Self::Below => y,
         }
+    }
+    /// Menus, the Dock and the taskbar are at the top and bottom, where the pointer often
+    /// arrives with a swing. Going over takes more there.
+    pub fn is_busy(self) -> bool {
+        matches!(self, Self::Above | Self::Below)
     }
 }
 
@@ -88,7 +102,8 @@ pub enum Event {
         x: f64,
         y: f64,
     },
-    /// The pointer went over the edge to the other computer, at this height from 0 to 1.
+    /// The pointer went over the edge to the other computer, at this height from 0 to 1. Above
+    /// and below it is how far from the left.
     Enter {
         height: f64,
     },
@@ -113,7 +128,8 @@ pub trait Injector: Send {
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String>;
     fn button(&mut self, button: Button, down: bool) -> Result<(), String>;
     fn wheel(&mut self, x: f64, y: f64) -> Result<(), String>;
-    /// How high the pointer is, from 0 to 1, if it touches the outer edge on that side.
+    /// How high the pointer is, from 0 to 1, if it touches the outer edge on that side. Above
+    /// and below it is how far from the left.
     fn edge(&mut self, side: Side) -> Option<f64>;
     /// Put the pointer just inside the edge on that side.
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String>;
@@ -228,11 +244,15 @@ pub struct Lease<I: Injector> {
 /// How far the pointer must be pushed against the edge before it leaves, so that reaching
 /// for something at the edge does not end up on the other computer.
 const PUSH: f64 = 30.;
+/// The same at the top and bottom, where it must also last this long.
+const LONG_PUSH: f64 = 100.;
+const PUSH_FOR: Duration = Duration::from_millis(300);
 
 struct WayBack {
     side: Side,
-    /// How far it was pushed so far. Absent while the pointer is not at the edge.
-    pushed: Option<f64>,
+    /// How far it was pushed so far, and since when. Absent while the pointer is not at the
+    /// edge.
+    pushed: Option<(f64, Instant)>,
     /// The pointer is on the controlling computer. Nothing is carried out here meanwhile.
     away: bool,
     /// Where it left, until the controlling computer is told.
@@ -338,16 +358,16 @@ impl<I: Injector> Lease<I> {
             return Ok(());
         }
         self.injector.motion(x, y)?;
-        self.push(x);
+        self.push((x, y), Instant::now());
         Ok(())
     }
 
     /// Notice a pointer that is pushed over the edge leading back.
-    fn push(&mut self, x: f64) {
+    fn push(&mut self, by: (f64, f64), now: Instant) {
         let Some(way) = &mut self.way_back else {
             return;
         };
-        let force = way.side.towards(x);
+        let force = way.side.towards(by);
         // A drag or a held key stays on the computer where it began.
         let busy = !self.held.keys.is_empty() || !self.held.buttons.is_empty();
         if busy || force < 0. {
@@ -359,9 +379,17 @@ impl<I: Injector> Lease<I> {
             return;
         };
         // The movement that arrives at the edge does not count yet.
-        let pushed = way.pushed.map_or(0., |pushed| pushed + force);
-        way.pushed = Some(pushed);
-        if pushed >= PUSH {
+        let (pushed, since) = match way.pushed {
+            Some((pushed, since)) => (pushed + force, since),
+            None => (0., now),
+        };
+        way.pushed = Some((pushed, since));
+        let enough = if way.side.is_busy() {
+            pushed >= LONG_PUSH && now - since >= PUSH_FOR
+        } else {
+            pushed >= PUSH
+        };
+        if enough {
             way.pushed = None;
             way.away = true;
             way.news = Some(height);
@@ -474,7 +502,7 @@ mod tests {
             self.add(format!("wheel {x} {y}"))
         }
         fn edge(&mut self, side: Side) -> Option<f64> {
-            assert_eq!(side, Side::Left);
+            assert!(matches!(side, Side::Left | Side::Above));
             *self.at_edge.lock().unwrap()
         }
         fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
@@ -614,6 +642,44 @@ mod tests {
         let bad = sender.action(Event::Enter { height: 1.5 }).unwrap();
         assert!(lease.apply(bad).is_err());
         assert_eq!(recorder.take(), ["key 5 Up"]);
+    }
+
+    #[test]
+    fn sides_have_an_opposite_and_a_number() {
+        for number in 1..=4 {
+            let side = Side::from_number(number).unwrap();
+            assert_eq!(side.number(), number);
+            assert_ne!(side.opposite(), side);
+            assert_eq!(side.opposite().opposite(), side);
+            assert_eq!(side.is_busy(), side.opposite().is_busy());
+        }
+        assert_eq!(Side::from_number(0), None);
+        assert_eq!(Side::from_number(5), None);
+    }
+
+    #[test]
+    fn a_swing_to_the_menu_does_not_leave_over_the_top() {
+        let (_, lease, recorder) = pair();
+        let mut lease = lease.with_way_back(Some(Side::Above));
+        *recorder.at_edge.lock().unwrap() = Some(0.5);
+        let start = Instant::now();
+        let mut push = |y, ms| {
+            lease.push((0., y), start + Duration::from_millis(ms));
+            lease.take_leaving()
+        };
+        // Far, but over at once. Then along the menu, with hardly any push.
+        assert_eq!(push(-400., 0), None);
+        assert_eq!(push(-400., 50), None);
+        assert_eq!(push(1., 60), None);
+        assert_eq!(push(-5., 100), None);
+        assert_eq!(push(-20., 900), None);
+        // Down is not up.
+        assert_eq!(push(300., 1000), None);
+        // On purpose.
+        assert_eq!(push(-10., 2000), None);
+        assert_eq!(push(-60., 2150), None);
+        assert_eq!(push(-60., 2290), None);
+        assert_eq!(push(-1., 2300), Some(0.5));
     }
 
     #[test]

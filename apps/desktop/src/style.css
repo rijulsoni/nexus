@@ -152,14 +152,35 @@ figcaption strong { font-size: 15px; }
   background: repeating-linear-gradient(90deg, #5ff0be 0 8px, transparent 8px 14px) 0 0 / 14px 100%;
   animation: flow 0.7s linear infinite;
 }
-.duo.swapped { flex-direction: row-reverse; }
+.duo.left { flex-direction: row-reverse; }
+/* One above the other, with the names beside the screens so that it stays low. */
+.duo.above, .duo.below { gap: 12px; }
+.duo.above { flex-direction: column-reverse; }
+.duo.below { flex-direction: column; }
+.stage .duo.above, .stage .duo.below { padding-block: 22px 18px; }
+.duo:is(.above, .below) figure { display: grid; grid-template-columns: 132px 150px; align-items: center; gap: 18px; width: auto; text-align: left; }
+.duo:is(.above, .below) figcaption { margin: 0; }
+.duo:is(.above, .below) .between { flex: none; width: 132px; margin: 0 168px 0 0; }
+.duo:is(.above, .below) .flow { width: 3px; min-width: 0; height: 62px; background: repeating-linear-gradient(#5c6f7c 0 6px, transparent 6px 14px); }
+.duo:is(.above, .below) .flow.moving { background: repeating-linear-gradient(#5ff0be 0 8px, transparent 8px 14px) 0 0 / 100% 14px; animation-name: flow-down; }
+.duo:is(.above, .below) button.round svg { transform: rotate(90deg); }
+.above .flow.moving { animation-direction: reverse; }
+.desk { display: grid; grid-template: "a a a" 44px "l t r" 72px "b b b" 44px / 1fr 1.3fr 1fr; gap: 10px; }
+.desk > * { min-width: 0; }
+.desk .above { grid-area: a; justify-self: center; width: 40%; }
+.desk .left { grid-area: l; }
+.desk .right { grid-area: r; }
+.desk .below { grid-area: b; justify-self: center; width: 40%; }
+.desk span { grid-area: t; display: grid; place-items: center; border-radius: 12px; background: var(--ground); box-shadow: inset 0 0 0 1px var(--line); }
+.desk [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
 .between { flex: 1; display: grid; justify-items: center; max-width: 232px; margin-bottom: 44px; }
 .between > * { grid-area: 1 / 1; align-self: center; }
 .between .flow { width: calc(100% - 12px); margin: 0; }
-.swapped .flow.moving { animation-direction: reverse; }
+.duo.left .flow.moving { animation-direction: reverse; }
 .stage .between button.round { width: 34px; min-height: 34px; padding: 0; border-radius: 50%; background: #2b3a44; color: #cfe0e8; }
 .stage .between button.round:hover { background: #3d505c; }
 .live .flow { box-shadow: 0 0 18px #5ff0be66; }
+@keyframes flow-down { to { background-position-y: 14px; } }
 @keyframes flow { to { background-position-x: 14px; } }
 .stage-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 20px;
@@ -324,11 +345,18 @@ html.overlay, html.overlay body { background: transparent; overflow: hidden; }
   box-shadow: 0 0 18px 4px rgb(79 216 171 / .6); }
 .away.left .edge { left: 0; border-radius: 0 4px 4px 0; }
 .away.right .edge { right: 0; border-radius: 4px 0 0 4px; }
+.away:is(.above, .below) .edge { left: 15%; right: 15%; width: auto; height: 4px; }
+.away.above .edge { top: 0; bottom: auto; border-radius: 0 0 4px 4px; }
+.away.below .edge { top: auto; bottom: 0; border-radius: 4px 4px 0 0; }
 .away .note { position: absolute; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px;
   padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; color: #eafff6; white-space: nowrap;
   background: rgb(8 30 24 / .78); border: 1px solid rgb(79 216 171 / .45); box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
 .away.left .note { left: 22px; }
 .away.right .note { right: 22px; }
+.away:is(.above, .below) .note { left: 50%; transform: translateX(-50%); }
+/* Clear of the menu bar, the Dock and the taskbar. */
+.away.above .note { top: 60px; }
+.away.below .note { top: auto; bottom: 100px; }
 @media (prefers-reduced-motion: reduce) {
   .island, .island .mini, .island .full { transition: none; }
   .overlay .live { animation: none; }

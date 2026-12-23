@@ -106,7 +106,7 @@ pub mod action {
 pub struct Request {
     #[prost(uint32, tag = "1")]
     pub version: u32,
-    /// The edge of the controlled computer that leads back: 1 left, 2 right.
+    /// The edge of the controlled computer that leads back: 1 left, 2 right, 3 top, 4 bottom.
     #[prost(uint32, tag = "2")]
     pub back: u32,
     /// Also show the screen. The controlling computer then opens one more stream, writes a

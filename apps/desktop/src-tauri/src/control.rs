@@ -66,6 +66,16 @@ impl Presence {
     }
 }
 
+/// Where the other computer stands, seen from this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
 /// What to show over everything else.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Over {
@@ -76,7 +86,7 @@ pub enum Over {
         arrivals: u64,
     },
     /// The pointer of this computer is on another one, which lies on that side.
-    Away { peer: String, on_left: bool },
+    Away { peer: String, place: Place },
 }
 
 struct Outgoing {
@@ -89,7 +99,7 @@ struct Outgoing {
     driving: bool,
     /// Where the other computer lies. None when it is used through its screen.
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
-    on_left: Option<bool>,
+    place: Option<Place>,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
     /// How many displays it has, and whether it can add one.
@@ -177,7 +187,7 @@ impl Control {
         let outgoing = self.outgoing.as_ref().filter(|now| now.driving)?;
         Some(Over::Away {
             peer: outgoing.peer.clone(),
-            on_left: outgoing.on_left?,
+            place: outgoing.place?,
         })
     }
     /// Whether someone here stopped that computer a short while ago.
@@ -241,15 +251,14 @@ pub fn control_status(app: State<'_, App>) -> View {
     app.control.lock().unwrap().view()
 }
 
-/// Ask a connected computer for control. It lies to the right of this one, or to the left with
-/// `on_left`, and the pointer goes over that edge. Returns the missing permission instead of asking
-/// when this one could not follow through.
+/// Ask a connected computer for control. The pointer goes over the edge where that computer stands.
+/// Returns the missing permission instead of asking when this one could not follow through.
 #[tauri::command]
 pub async fn control_start(
     handle: AppHandle,
     app: State<'_, App>,
     fingerprint: String,
-    on_left: bool,
+    place: Place,
     prompt: bool,
 ) -> Reply<Option<Permission>> {
     if !cfg!(any(target_os = "macos", windows)) {
@@ -261,7 +270,7 @@ pub async fn control_start(
     if let Some(permission) = missing(prompt)? {
         return Ok(Some(permission));
     }
-    start(handle, fingerprint, on_left, connection)?;
+    start(handle, fingerprint, place, connection)?;
     Ok(None)
 }
 
@@ -510,11 +519,16 @@ mod live {
     pub fn start(
         handle: AppHandle,
         peer: String,
-        on_left: bool,
+        place: Place,
         connection: Connection,
     ) -> Reply<()> {
-        let side = if on_left { Side::Left } else { Side::Right };
-        let (id, stopped) = begin(&handle, &peer, None, Some(on_left))?;
+        let side = match place {
+            Place::Left => Side::Left,
+            Place::Right => Side::Right,
+            Place::Above => Side::Above,
+            Place::Below => Side::Below,
+        };
+        let (id, stopped) = begin(&handle, &peer, None, Some(place))?;
         spawn({
             let handle = handle.clone();
             async move {
@@ -581,7 +595,7 @@ mod live {
         handle: &AppHandle,
         peer: &str,
         input: Option<mpsc::Sender<Event>>,
-        on_left: Option<bool>,
+        place: Option<Place>,
     ) -> Reply<(u64, oneshot::Receiver<()>)> {
         let app = handle.state::<App>();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -599,7 +613,7 @@ mod live {
             peer: peer.to_owned(),
             granted: false,
             driving: false,
-            on_left,
+            place,
             input,
             displays: (0, false),
             pictures: None,

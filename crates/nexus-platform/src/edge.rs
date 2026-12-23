@@ -24,6 +24,24 @@ impl Screen {
     fn level(&self, y: f64) -> bool {
         (self.top..self.bottom).contains(&y)
     }
+    fn turned(&self) -> Self {
+        Self {
+            left: self.top,
+            top: self.left,
+            right: self.bottom,
+            bottom: self.right,
+        }
+    }
+}
+
+/// With x and y exchanged, the top is on the left and the bottom on the right.
+fn turned(side: Side, screens: &[Screen]) -> Option<(Side, Vec<Screen>)> {
+    let side = match side {
+        Side::Left | Side::Right => return None,
+        Side::Above => Side::Left,
+        Side::Below => Side::Right,
+    };
+    Some((side, screens.iter().map(Screen::turned).collect()))
 }
 
 /// Corners are left alone. Both systems and many people use them for something else.
@@ -32,19 +50,25 @@ const CORNER: f64 = 12.;
 const INSIDE: f64 = 8.;
 /// How long the pointer rests against the edge before it goes over.
 const REST: Duration = Duration::from_millis(150);
+/// The same at the top and bottom, where menus, the Dock and the taskbar are.
+const LONG_REST: Duration = Duration::from_millis(400);
 const LOOK: Duration = Duration::from_millis(15);
 
-/// How high the pointer is, from 0 to 1, if it touches an edge with no display behind it.
+/// How high the pointer is, from 0 to 1, if it touches an edge with no display behind it. Above
+/// and below it is how far from the left.
 pub(crate) fn touching(side: Side, at: (f64, f64), screens: &[Screen]) -> Option<f64> {
+    if let Some((side, screens)) = turned(side, screens) {
+        return touching(side, (at.1, at.0), &screens);
+    }
     let here = screens.iter().find(|screen| screen.has(at))?;
     let (x, y) = at;
     let beyond = |other: &Screen| match side {
         Side::Left => other.left < here.left,
-        Side::Right => other.right > here.right,
+        _ => other.right > here.right,
     };
     let touches = match side {
         Side::Left => x < here.left + 1.,
-        Side::Right => x >= here.right - 1.,
+        _ => x >= here.right - 1.,
     };
     let corner = y < here.top + CORNER || y >= here.bottom - CORNER;
     let outermost = !screens.iter().any(|other| beyond(other) && other.level(y));
@@ -53,14 +77,17 @@ pub(crate) fn touching(side: Side, at: (f64, f64), screens: &[Screen]) -> Option
 
 /// The place where the pointer comes in: on the outermost display of that side.
 pub(crate) fn way_in(side: Side, height: f64, screens: &[Screen]) -> Option<(f64, f64)> {
+    if let Some((side, screens)) = turned(side, screens) {
+        return way_in(side, height, &screens).map(|(y, x)| (x, y));
+    }
     let far = |screen: &&Screen| match side {
         Side::Left => -screen.left,
-        Side::Right => screen.right,
+        _ => screen.right,
     };
     let screen = screens.iter().max_by(|a, b| far(a).total_cmp(&far(b)))?;
     let x = match side {
         Side::Left => screen.left + INSIDE,
-        Side::Right => screen.right - 1. - INSIDE,
+        _ => screen.right - 1. - INSIDE,
     };
     let y = screen.top + height * (screen.bottom - screen.top);
     // The height of a corner on one computer may be none on the other, so keep out of them.
@@ -69,13 +96,21 @@ pub(crate) fn way_in(side: Side, height: f64, screens: &[Screen]) -> Option<(f64
 }
 
 /// Decides when a pointer at the edge means to go over.
-#[derive(Default)]
 struct Rest {
+    /// How long it takes.
+    lasting: Duration,
     /// The pointer was away from the edge since watching began.
     armed: bool,
     since: Option<Instant>,
 }
 impl Rest {
+    fn new(side: Side) -> Self {
+        Self {
+            lasting: if side.is_busy() { LONG_REST } else { REST },
+            armed: false,
+            since: None,
+        }
+    }
     fn look(&mut self, height: Option<f64>, dragging: bool, now: Instant) -> Option<f64> {
         let Some(height) = height else {
             self.armed = true;
@@ -90,7 +125,7 @@ impl Rest {
             return None;
         }
         let since = *self.since.get_or_insert(now);
-        (now - since >= REST).then_some(height)
+        (now - since >= self.lasting).then_some(height)
     }
 }
 
@@ -105,7 +140,7 @@ impl EdgeWatch {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let thread = std::thread::spawn(move || {
-            let mut rest = Rest::default();
+            let mut rest = Rest::new(side);
             while !flag.load(Ordering::SeqCst) {
                 std::thread::sleep(LOOK);
                 let (at, dragging) = crate::pointer_now();
@@ -114,7 +149,7 @@ impl EdgeWatch {
                     continue;
                 };
                 if crate::screen_locked() {
-                    rest = Rest::default();
+                    rest = Rest::new(side);
                     continue;
                 }
                 return reached(height);
@@ -183,7 +218,7 @@ mod tests {
         let all = [screen(0., 0., 1000., 800.), screen(-500., -200., 0., 200.)];
         assert_eq!(way_in(Side::Right, 0.5, &all), Some((991., 400.)));
         assert_eq!(way_in(Side::Left, 0.5, &all), Some((-492., 0.)));
-        for side in [Side::Left, Side::Right] {
+        for side in [Side::Left, Side::Right, Side::Above, Side::Below] {
             for height in [0., 0.3, 1.] {
                 let at = way_in(side, height, &all).unwrap();
                 assert!(all.iter().any(|screen| screen.has(at)));
@@ -197,7 +232,7 @@ mod tests {
     fn going_over_takes_a_moment_at_the_edge_and_no_drag() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let mut rest = Rest::default();
+        let mut rest = Rest::new(Side::Left);
         // Already there when watching began.
         assert_eq!(rest.look(Some(0.5), false, at(0)), None);
         assert_eq!(rest.look(Some(0.5), false, at(900)), None);
@@ -212,5 +247,32 @@ mod tests {
         rest.look(None, true, at(2000));
         assert_eq!(rest.look(Some(0.5), true, at(2010)), None);
         assert_eq!(rest.look(Some(0.5), false, at(2900)), None);
+
+        let mut rest = Rest::new(Side::Above);
+        rest.look(None, false, at(0));
+        assert_eq!(rest.look(Some(0.5), false, at(10)), None);
+        assert_eq!(rest.look(Some(0.5), false, at(400)), None);
+        assert_eq!(rest.look(Some(0.5), false, at(410)), Some(0.5));
+    }
+
+    #[test]
+    fn the_top_and_bottom_lead_over_too() {
+        // A smaller display above the main one, further left.
+        let all = [screen(0., 0., 1000., 800.), screen(-200., -500., 200., 0.)];
+        let above = |x, y| touching(Side::Above, (x, y), &all);
+        let below = |x, y| touching(Side::Below, (x, y), &all);
+        assert_eq!(below(250., 799.), Some(0.25));
+        assert_eq!(below(250., 799.9), Some(0.25));
+        assert_eq!(below(250., 798.), None);
+        assert_eq!(above(750., 0.), Some(0.75));
+        // Between the displays the pointer goes on to the next one.
+        assert_eq!(above(100., 0.), None);
+        assert_eq!(below(100., -1.), None);
+        assert_eq!(above(0., -500.), Some(0.5));
+        for corner in [0., 11., 988., 999.] {
+            assert_eq!(below(corner, 799.), None);
+        }
+        assert_eq!(way_in(Side::Above, 0.5, &all), Some((0., -492.)));
+        assert_eq!(way_in(Side::Below, 0.25, &all), Some((250., 791.)));
     }
 }
