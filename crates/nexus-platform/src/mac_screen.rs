@@ -4,6 +4,7 @@
 use crate::{
     mac_extra::Extra,
     mac_input::numbered,
+    sound::{from_floats, RATE as RATE_OF_SOUND},
     video::{bits, fit, Room, AGAIN, EXTRA, PAUSE, RATE, START, USUAL},
 };
 use block2::RcBlock;
@@ -12,12 +13,13 @@ use nexus_control::Frame;
 use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, AnyThread, DefinedClass,
 };
+use objc2_core_audio_types::{kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved};
 use objc2_core_foundation::{
     kCFBooleanFalse, kCFBooleanTrue, CFDictionary, CFNumber, CFRetained, CFString, CFType,
 };
 use objc2_core_media::{
-    kCMTimeInvalid, CMFormatDescription, CMSampleBuffer, CMTime,
-    CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
+    kCMTimeInvalid, CMAudioFormatDescriptionGetStreamBasicDescription, CMFormatDescription,
+    CMSampleBuffer, CMTime, CMVideoFormatDescriptionGetH264ParameterSetAtIndex,
 };
 use objc2_core_video::{
     kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferTransferFunction_ITU_R_709_2,
@@ -145,21 +147,30 @@ impl Slot {
     }
 }
 
+/// Gets what this Mac plays. Must not wait.
+type Hear = dyn Fn(Vec<u8>) + Send + Sync;
+
 define_class!(
     // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop.
     #[unsafe(super(NSObject))]
     #[name = "NexusScreenOutput"]
-    #[ivars = Arc<Slot>]
+    #[ivars = (Arc<Slot>, Arc<Hear>)]
     struct Output;
 
     unsafe impl NSObjectProtocol for Output {}
 
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn output(&self, _: &SCStream, sample: &CMSampleBuffer, _: SCStreamOutputType) {
+        fn output(&self, _: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
+            if kind == SCStreamOutputType::Audio {
+                if let Some(sound) = sound_of(sample) {
+                    self.ivars().1(sound);
+                }
+                return;
+            }
             // SAFETY: the sample is valid. One without a picture says that nothing changed.
             if let Some(picture) = unsafe { sample.image_buffer() } {
-                self.ivars().change(|state| state.picture = Some(Picture(picture)));
+                self.ivars().0.change(|state| state.picture = Some(Picture(picture)));
             }
         }
     }
@@ -168,7 +179,7 @@ define_class!(
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _: &SCStream, error: &NSError) {
             let reason = error.localizedDescription().to_string();
-            self.ivars().change(|state| state.failed = Some(reason));
+            self.ivars().0.change(|state| state.failed = Some(reason));
         }
     }
 );
@@ -192,13 +203,16 @@ impl ScreenShare {
         self.0.change(|state| state.share = Some(share));
     }
     /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
-    /// false once nobody is watching.
-    pub fn start(give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static) -> Self {
+    /// false once nobody is watching. `hear` gets what this Mac plays, and must not wait.
+    pub fn start(
+        give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static,
+        hear: impl Fn(Vec<u8>) + Send + Sync + 'static,
+    ) -> Self {
         let slot = Arc::new(Slot::default());
         let shared = slot.clone();
         std::thread::spawn(move || {
             let mut give = give;
-            if let Err(reason) = share(&shared, &mut give) {
+            if let Err(reason) = share(&shared, &mut give, Arc::new(hear)) {
                 give(Err(reason));
             }
         });
@@ -209,6 +223,7 @@ impl ScreenShare {
 fn share(
     slot: &Arc<Slot>,
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
+    hear: Arc<Hear>,
 ) -> Result<(), String> {
     let mut room = slot.state().room.take().unwrap_or(USUAL);
     loop {
@@ -226,7 +241,7 @@ fn share(
         };
         // SAFETY: reads plain values.
         let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
-        let stream = Stream::start(&display, fit(width, height, DENSE, room), slot)?;
+        let stream = Stream::start(&display, fit(width, height, DENSE, room), slot, &hear)?;
         let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
         let next = pump(slot, room.2, WHOLE, &mut resize, give)?;
         drop((stream, extra));
@@ -331,8 +346,9 @@ impl Stream {
         display: &SCDisplay,
         (width, height): (i32, i32),
         slot: &Arc<Slot>,
+        hear: &Arc<Hear>,
     ) -> Result<Self, String> {
-        let output = Output::alloc().set_ivars(slot.clone());
+        let output = Output::alloc().set_ivars((slot.clone(), hear.clone()));
         // SAFETY: init of NSObject.
         let output: Retained<Output> = unsafe { msg_send![super(output), init] };
         // SAFETY: valid objects and plain values throughout.
@@ -354,6 +370,9 @@ impl Stream {
             settings.setShowsCursor(false);
             // One waits, one is kept to be sent again, and the rest is for macOS to fill.
             settings.setQueueDepth(6);
+            settings.setCapturesAudio(true);
+            settings.setSampleRate(RATE_OF_SOUND as isize);
+            settings.setChannelCount(2);
             let stream = SCStream::initWithFilter_configuration_delegate(
                 SCStream::alloc(),
                 &filter,
@@ -367,6 +386,12 @@ impl Stream {
                     Some(&DispatchQueue::new("org.nexus.screen", None)),
                 )
                 .map_err(|error| error.localizedDescription().to_string())?;
+            // Without it the screen is still worth showing.
+            let _ = stream.addStreamOutput_type_sampleHandlerQueue_error(
+                ProtocolObject::from_ref(&*output),
+                SCStreamOutputType::Audio,
+                Some(&DispatchQueue::new("org.nexus.sound", None)),
+            );
             (stream, settings)
         };
         let stream = Self(stream, settings, output);
@@ -399,6 +424,28 @@ impl Drop for Stream {
     fn drop(&mut self) {
         // SAFETY: a stream that is not running only reports an error, to nobody.
         unsafe { self.0.stopCaptureWithCompletionHandler(None) };
+    }
+}
+
+/// Absent for silence, and for what is not in the form that was asked for.
+fn sound_of(sample: &CMSampleBuffer) -> Option<Vec<u8>> {
+    // SAFETY: the sample is valid, its description lives as long as it does, and the buffer is as
+    // large as the data.
+    unsafe {
+        let format = sample.format_description()?;
+        let about = CMAudioFormatDescriptionGetStreamBasicDescription(&format).as_ref()?;
+        let floats = about.mFormatFlags & kAudioFormatFlagIsFloat != 0;
+        if !floats || about.mBitsPerChannel != 32 || about.mChannelsPerFrame != 2 {
+            return None;
+        }
+        let block = sample.data_buffer()?;
+        let mut data = vec![0u8; block.data_length()];
+        let to = NonNull::new(data.as_mut_ptr())?;
+        if data.is_empty() || block.copy_data_bytes(0, data.len(), to.cast()) != 0 {
+            return None;
+        }
+        let apart = about.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0;
+        from_floats(&data, apart)
     }
 }
 

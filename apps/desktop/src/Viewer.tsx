@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA } from "./api";
-import { follow, FULL_SCREEN, place, Player, roomIn } from "./screen";
+import { api, EXTRA, SOUND } from "./api";
+import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
 export function Viewer(props: { peer: string; name: string; onClose: () => void }) {
@@ -10,6 +10,9 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [reason, setReason] = useState<string>();
   const [full, setFull] = useState(false);
   const [flow, setFlow] = useState("");
+  const [heard, setHeard] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const sound = useRef<Sound>(undefined);
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
@@ -79,10 +82,15 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const start = setTimeout(() => {
       started = true;
       api.screenStart(peer, roomIn(view), async (picture) => {
-        if (current) await player.add(picture);
+        if (current && picture[0] === SOUND) {
+          speaker.add(picture.subarray(1));
+          setHeard(true);
+        } else if (current) await player.add(picture);
         return current;
       }).catch((why) => over(String(why)));
     });
+    const speaker = new Sound();
+    sound.current = speaker;
     let before = { at: performance.now(), shown: 0 };
     const timer = setInterval(() => {
       if (!started) return;
@@ -110,6 +118,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       clearInterval(timer);
       release?.();
       player.close();
+      speaker.close();
       if (started) void api.controlLeave();
     };
   }, [peer]);
@@ -142,6 +151,17 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
             onClick={() => show(shown === EXTRA ? 0 : EXTRA)}
           >
             {shown === EXTRA ? "Main display" : "Extra display"}
+          </button>
+        )}
+        {state === "shown" && heard && (
+          <button
+            onClick={() => {
+              sound.current?.mute(!muted);
+              setMuted(!muted);
+              canvas.current?.focus();
+            }}
+          >
+            {muted ? "Unmute" : "Mute"}
           </button>
         )}
         {state === "shown" && (

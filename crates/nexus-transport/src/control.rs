@@ -31,6 +31,8 @@ const UNTAKEN: usize = 4;
 /// and display.
 const TAKEN: u8 = 1;
 const ROOM: u8 = 2;
+/// Instead of the 0 or 1 of a picture, in the other direction.
+const SOUND: u8 = 2;
 /// Far more than one picture takes.
 const LARGEST_FRAME: usize = 8 * 1024 * 1024;
 const BEAT: Duration = Duration::from_millis(250);
@@ -105,6 +107,15 @@ pub enum Turn {
     Back { height: f64 },
     /// The next piece of its screen. Only a few come until some are reported as taken.
     Picture(Frame, Taken),
+    /// What it plays meanwhile: 48,000 times a second two bytes for the left and two for the
+    /// right, the low one first. Silence is left out.
+    Sound(Vec<u8>),
+}
+
+/// What comes over the stream of the screen.
+enum Piece {
+    Picture(Frame),
+    Sound(Vec<u8>),
 }
 
 /// The width and height in pixels that the viewer has, and the number of the display it wants,
@@ -149,6 +160,7 @@ pub async fn drive(
         },
         screen: matches!(way, Way::Screen(_)),
         system: System::here().map_or(0, System::number),
+        sound: matches!(way, Way::Screen(_)),
     };
     write(&mut tx, &request).await?;
     // A little longer than the other side waits, so that its answer arrives.
@@ -195,7 +207,10 @@ pub async fn drive(
                     Error::other("the other computer stopped showing its screen").into()
                 }));
             }
-            Some(frame) = pictures.recv() => turn(Turn::Picture(frame, tell.clone())),
+            Some(piece) = pictures.recv() => turn(match piece {
+                Piece::Picture(frame) => Turn::Picture(frame, tell.clone()),
+                Piece::Sound(sound) => Turn::Sound(sound),
+            }),
             Some(height) = leaving.recv() => {
                 resting = true;
                 sender.left();
@@ -267,7 +282,7 @@ async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result
 /// Gets the screen of the other computer.
 async fn look(
     connection: &Connection,
-    show: mpsc::Sender<Frame>,
+    show: mpsc::Sender<Piece>,
     mut taken: mpsc::UnboundedReceiver<()>,
     mut room: watch::Receiver<Room>,
 ) -> Result<()> {
@@ -294,7 +309,7 @@ async fn look(
     }
 }
 
-async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Frame>) -> Result<()> {
+async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Piece>) -> Result<()> {
     loop {
         let mut header = [0; 5];
         rx.read_exact(&mut header).await?;
@@ -305,11 +320,14 @@ async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Frame>) -> Result<()> {
         }
         let mut data = vec![0; size];
         rx.read_exact(&mut data).await?;
-        let frame = Frame {
-            key: key == 1,
-            data,
+        let piece = match key {
+            SOUND => Piece::Sound(data),
+            key => Piece::Picture(Frame {
+                key: key == 1,
+                data,
+            }),
         };
-        if show.send(frame).await.is_err() {
+        if show.send(piece).await.is_err() {
             return Ok(());
         }
     }
@@ -325,6 +343,9 @@ pub struct Pictures {
     /// Whether `EXTRA` can be asked for.
     pub extra: bool,
     pub quality: Box<dyn Fn(f32) + Send + Sync>,
+    /// What this computer plays, as in `Turn::Sound`. Whoever fills it must leave out what finds
+    /// no room, so that it is never late.
+    pub sound: mpsc::Receiver<Vec<u8>>,
 }
 
 /// How many pictures were taken, and the last room that was named. Leaves what is incomplete.
@@ -355,7 +376,11 @@ fn gone() -> String {
 }
 
 /// Sends the screen of this computer. Returns only when that is not possible any more.
-async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::Result<(), String> {
+async fn show(
+    connection: &Connection,
+    mut pictures: Pictures,
+    sound: bool,
+) -> std::result::Result<(), String> {
     let opened = timeout(SILENCE, connection.accept_bi()).await;
     let (mut tx, mut rx) = opened
         .map_err(|_| "nobody looked at the screen".to_owned())?
@@ -378,19 +403,31 @@ async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::R
                 }
                 continue;
             }
+            Some(sound) = pictures.sound.recv(), if sound => {
+                write_piece(&mut tx, SOUND, &sound).await?;
+                continue;
+            }
             // Meanwhile the encoder waits, and leaves out what is no longer new.
             frame = pictures.frames.recv(), if untaken < UNTAKEN => frame,
         };
         let Some(frame) = frame else { break };
         untaken += 1;
         let frame = frame.map_err(|reason| format!("the screen cannot be shown: {reason}"))?;
-        let mut header = [frame.key.into(), 0, 0, 0, 0];
-        header[1..].copy_from_slice(&(frame.data.len() as u32).to_be_bytes());
         pace.sent(Instant::now());
-        tx.write_all(&header).await.map_err(|_| gone())?;
-        tx.write_all(&frame.data).await.map_err(|_| gone())?;
+        write_piece(&mut tx, frame.key.into(), &frame.data).await?;
     }
     Err("the screen is not shown any more".into())
+}
+
+async fn write_piece(
+    tx: &mut SendStream,
+    kind: u8,
+    data: &[u8],
+) -> std::result::Result<(), String> {
+    let mut header = [kind, 0, 0, 0, 0];
+    header[1..].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    tx.write_all(&header).await.map_err(|_| gone())?;
+    tx.write_all(data).await.map_err(|_| gone())
 }
 
 /// What the other computer asks for.
@@ -523,7 +560,7 @@ pub async fn host<I: Injector>(
     };
     let showing = async {
         match pictures {
-            Some(pictures) => show(connection, pictures).await,
+            Some(pictures) => show(connection, pictures, request.sound).await,
             None => std::future::pending().await,
         }
     };
@@ -679,7 +716,9 @@ mod tests {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
-                Turn::Displays(..) | Turn::Picture(..) => panic!("nobody asked for pictures"),
+                Turn::Displays(..) | Turn::Picture(..) | Turn::Sound(_) => {
+                    panic!("nobody asked for pictures")
+                }
             })
             .await
         });
@@ -787,13 +826,15 @@ mod tests {
         let mut host = serve_screen(&pair.far, &Owner::default(), move || {
             let (give, frames) = mpsc::channel(1);
             let (resize, rooms) = mpsc::unbounded_channel();
-            let _ = tell.send((give, rooms));
+            let (play, sound) = mpsc::channel(1);
+            let _ = tell.send((give, rooms, play));
             Ok(Pictures {
                 frames,
                 resize: Box::new(move |room| resize.send(room).unwrap()),
                 displays: 2,
                 extra: true,
                 quality: Box::new(|_| {}),
+                sound,
             })
         });
         let (events, inbox) = mpsc::channel(1000);
@@ -811,7 +852,7 @@ mod tests {
         assert!(shown.try_recv().is_err());
         host.answer.take().unwrap().send(true).unwrap();
         assert_eq!(shown.recv().await, Some(Turn::Granted));
-        let (give, mut rooms) = asked_for.await?;
+        let (give, mut rooms, play) = asked_for.await?;
         assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
         assert_eq!(shown.recv().await, Some(Turn::Displays(2, true)));
         window.send((2560, 258, 1))?;
@@ -848,6 +889,9 @@ mod tests {
         assert!(timeout(Duration::from_millis(100), shown.recv())
             .await
             .is_err());
+        // Sound does not wait for that.
+        play.send(vec![1, 2, 3, 4]).await?;
+        assert_eq!(shown.recv().await, Some(Turn::Sound(vec![1, 2, 3, 4])));
         late.unwrap().tell();
         assert!(matches!(shown.recv().await, Some(Turn::Picture(..))));
         for step in 1..=100 {
@@ -892,6 +936,7 @@ mod tests {
                         displays: 1,
                         extra: false,
                         quality: Box::new(|_| {}),
+                        sound: mpsc::channel(1).1,
                     })
                 } else {
                     Err("only a Mac can show its screen yet".into())
@@ -1010,6 +1055,7 @@ mod tests {
         host.answer.take().unwrap().send(true).unwrap();
         let (mut tx, mut rx) = pair.near.open_bi().await?;
         let request = Request {
+            sound: false,
             version: VERSION,
             back: 0,
             screen: false,
@@ -1044,6 +1090,7 @@ mod tests {
         // Connected and well behaved, except that it never sends a beat.
         let (mut tx, mut rx) = pair.near.open_bi().await?;
         let request = Request {
+            sound: false,
             version: VERSION,
             back: 0,
             screen: false,

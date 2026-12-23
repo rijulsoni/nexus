@@ -96,7 +96,8 @@ export const api = {
   controlStart: (fingerprint: string, onLeft: boolean, prompt: boolean) =>
     call<Permission | null>("control_start", { fingerprint, onLeft, prompt }),
   /**
-   * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. More are
+   * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. Or it gets
+   * `SOUND`, and then what the other computer plays. More are
    * fetched only once it is done, so that they cannot pile up here. False ends it.
    */
   async screenStart(fingerprint: string, room: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
@@ -165,6 +166,7 @@ export const api = {
 export type Room = [number, number, number];
 /** The number of a display that the other computer adds, only to be shown here. */
 export const EXTRA = 255;
+export const SOUND = 2;
 
 /** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
 export function* split(all: Uint8Array) {

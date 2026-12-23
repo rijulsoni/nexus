@@ -337,15 +337,20 @@ pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
     }
 }
 
-/// Pictures on their way to the page.
+enum Piece {
+    Picture(Frame, Taken),
+    Sound(Vec<u8>),
+}
+
+/// Pictures and sound on their way to the page.
 struct Pictures {
-    next: mpsc::UnboundedReceiver<(Frame, Taken)>,
+    next: mpsc::UnboundedReceiver<Piece>,
     /// Those that the page has now.
     handed: Vec<Taken>,
 }
 
 /// All pictures that are there, or the next one: for each a byte, 1 if it needs none before it,
-/// four for its length, and H.264. Asking again says that the page has dealt with the last ones.
+/// four for its length, and H.264. Sound comes among them, with 2 for the byte. Asking again says that the page has dealt with the last ones.
 /// Nothing at all means that it is over.
 #[tauri::command]
 pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
@@ -362,11 +367,17 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
         taken.tell();
     }
     let mut next = pictures.next.recv().await;
-    while let Some((frame, taken)) = next {
-        message.push(frame.key.into());
-        message.extend((frame.data.len() as u32).to_be_bytes());
-        message.extend(frame.data);
-        pictures.handed.push(taken);
+    while let Some(piece) = next {
+        let (kind, data) = match piece {
+            Piece::Sound(sound) => (2, sound),
+            Piece::Picture(frame, taken) => {
+                pictures.handed.push(taken);
+                (frame.key.into(), frame.data)
+            }
+        };
+        message.push(kind);
+        message.extend((data.len() as u32).to_be_bytes());
+        message.extend(data);
         next = pictures.next.try_recv().ok();
     }
     Ok(Response::new(message))
@@ -493,6 +504,8 @@ mod live {
     use tauri::{async_runtime::spawn, Manager};
     /// About a second of the fastest mice. More than this waiting means the other side hangs.
     const QUEUE: usize = 1024;
+    /// Pieces of sound that may wait, of 10 to 20 milliseconds each.
+    const SOUNDS: usize = 10;
 
     pub fn start(
         handle: AppHandle,
@@ -548,7 +561,8 @@ mod live {
                     };
                 }
                 // Fails once the page is gone, and then this ends too.
-                Turn::Picture(frame, taken) => drop(give.send((frame, taken))),
+                Turn::Picture(frame, taken) => drop(give.send(Piece::Picture(frame, taken))),
+                Turn::Sound(sound) => drop(give.send(Piece::Sound(sound))),
                 Turn::Back { .. } => {}
             };
             let work = async {
@@ -714,7 +728,7 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
-                News::Turn(Turn::Displays(..) | Turn::Picture(..)) => {}
+                News::Turn(Turn::Displays(..) | Turn::Picture(..) | Turn::Sound(_)) => {}
                 News::Ended(why) => return why,
             }
             mark(handle, id, captured.is_some());
@@ -738,8 +752,12 @@ mod live {
     fn screen(display: &Arc<AtomicU8>) -> Reply<Pictures> {
         let display = display.clone();
         let (give, frames) = mpsc::channel(1);
-        let share =
-            nexus_platform::ScreenShare::start(move |frame| give.blocking_send(frame).is_ok());
+        let (play, sound) = mpsc::channel(SOUNDS);
+        let share = nexus_platform::ScreenShare::start(
+            move |frame| give.blocking_send(frame).is_ok(),
+            // What finds no room is left out. Late sound is worse than none.
+            move |sound| drop(play.try_send(sound)),
+        );
         // Showing ends once both of these are gone.
         let share = Arc::new(share);
         let same = share.clone();
@@ -752,6 +770,7 @@ mod live {
             displays: nexus_platform::display_count() as u32,
             extra: nexus_platform::can_add_display(),
             quality: Box::new(move |part| same.quality(part)),
+            sound,
         })
     }
 

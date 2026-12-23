@@ -117,6 +117,9 @@ pub struct Request {
     /// then its shortcuts are not translated.
     #[prost(uint32, tag = "4")]
     pub system: u32,
+    /// Also send what the other computer plays, among the pictures of its screen.
+    #[prost(bool, tag = "5")]
+    pub sound: bool,
 }
 
 /// From the computer being controlled: a lease first, then the same lease each time the

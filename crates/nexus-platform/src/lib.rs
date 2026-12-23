@@ -23,6 +23,8 @@ mod mac_screen;
 mod pc;
 #[cfg(any(target_os = "macos", windows))]
 mod reader;
+#[cfg(any(target_os = "macos", windows))]
+mod sound;
 pub mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod video;
@@ -32,6 +34,8 @@ mod win_capture;
 mod win_input;
 #[cfg(windows)]
 mod win_screen;
+#[cfg(windows)]
+mod win_sound;
 #[cfg(target_os = "macos")]
 use mac_input::{place_pointer, pointer_now, screens};
 #[cfg(windows)]

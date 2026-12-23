@@ -174,6 +174,52 @@ export class Player {
   }
 }
 
+/** How long sound waits, so that pieces which come a little late leave no gap. */
+const AHEAD = 0.06;
+const LATE = 0.3;
+const HERTZ = 48_000;
+
+/** Plays the sound that comes among the pictures: two bytes for the left, two for the right. */
+export class Sound {
+  private context?: AudioContext;
+  /** When the last piece ends. */
+  private until = 0;
+  muted = false;
+
+  add(bytes: Uint8Array) {
+    const length = Math.floor(bytes.length / 4);
+    if (this.muted || !length) return;
+    // Only now, because a computer that plays nothing needs none.
+    const context = (this.context ??= new AudioContext({ sampleRate: HERTZ, latencyHint: "interactive" }));
+    if (context.state === "suspended") void context.resume().catch(() => {});
+    const now = context.currentTime;
+    if (this.until < now) this.until = now + AHEAD;
+    // Rather a gap than sound that runs behind the picture.
+    if (this.until > now + LATE) return;
+    const piece = context.createBuffer(2, length, HERTZ);
+    const values = new DataView(bytes.buffer, bytes.byteOffset, length * 4);
+    for (const side of [0, 1]) {
+      const to = piece.getChannelData(side);
+      for (let at = 0; at < length; at++) to[at] = values.getInt16(at * 4 + side * 2, true) / 32768;
+    }
+    const source = context.createBufferSource();
+    source.buffer = piece;
+    source.connect(context.destination);
+    source.start(this.until);
+    this.until += length / HERTZ;
+  }
+
+  mute(muted: boolean) {
+    this.muted = muted;
+    // What was planned already goes quiet as well.
+    void (muted ? this.context?.suspend() : this.context?.resume())?.catch(() => {});
+  }
+
+  close() {
+    void this.context?.close().catch(() => {});
+  }
+}
+
 export const FULL_SCREEN = "F11";
 const BUTTONS = ["left", "middle", "right"] as const;
 

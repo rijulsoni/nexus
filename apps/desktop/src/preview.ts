@@ -49,7 +49,16 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
   await wait(1500);
   if (!control.outgoing) return;
   control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: true } };
+  // A quiet hum, ten milliseconds at a time.
+  const hum = setInterval(() => {
+    const message = new Uint8Array(1 + 480 * 4);
+    message[0] = 2;
+    const values = new DataView(message.buffer, 1);
+    for (let at = 0; at < 960; at++) values.setInt16(at * 2, Math.sin((Math.floor(at / 2) / 480) * 2 * Math.PI * 2) * 300, true);
+    void onPicture(message);
+  }, 10);
   await draw(onPicture, 800, () => control.outgoing !== null);
+  clearInterval(hum);
 }
 async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height: number, on: () => boolean) {
   const canvas = new OffscreenCanvas(1280, height);

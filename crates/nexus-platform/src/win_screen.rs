@@ -5,6 +5,7 @@
 use crate::{
     video::{bits, fit, tidy, Room, AGAIN, PAUSE, RATE, USUAL},
     win_input::numbered,
+    win_sound::SoundShare,
 };
 use nexus_control::Frame;
 use std::{
@@ -57,7 +58,7 @@ fn wish(wishes: &Wishes) -> MutexGuard<'_, Wish> {
 type Give<'a> = &'a mut dyn FnMut(Result<Frame, String>) -> bool;
 
 /// Shows the screen until dropped.
-pub struct ScreenShare(Wishes);
+pub struct ScreenShare(Wishes, #[allow(dead_code)] SoundShare);
 impl Drop for ScreenShare {
     fn drop(&mut self) {
         wish(&self.0).stop = true;
@@ -74,8 +75,11 @@ impl ScreenShare {
         wish(&self.0).share = Some(share);
     }
     /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
-    /// false once nobody is watching.
-    pub fn start(give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static) -> Self {
+    /// false once nobody is watching. `hear` gets what this PC plays, and must not wait.
+    pub fn start(
+        give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static,
+        hear: impl Fn(Vec<u8>) + Send + Sync + 'static,
+    ) -> Self {
         let wishes = Wishes::default();
         let shared = wishes.clone();
         std::thread::spawn(move || {
@@ -84,14 +88,14 @@ impl ScreenShare {
                 give(Err(reason));
             }
         });
-        Self(wishes)
+        Self(wishes, SoundShare::start(hear))
     }
 }
 
 /// Windows needs this on the thread for as long as anything below is in use.
-struct Media;
+pub(crate) struct Media;
 impl Media {
-    fn start() -> Done<Self> {
+    pub fn start() -> Done<Self> {
         // SAFETY: undone once, by Drop or here.
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
