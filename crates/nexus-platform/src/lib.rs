@@ -10,6 +10,8 @@ pub mod clip;
 mod edge;
 pub mod keys;
 #[cfg(target_os = "macos")]
+mod mac_camera;
+#[cfg(target_os = "macos")]
 mod mac_capture;
 #[cfg(target_os = "macos")]
 mod mac_extra;
@@ -37,6 +39,7 @@ use win_input::{place_pointer, pointer_now, screens};
 #[cfg(target_os = "macos")]
 pub use {
     edge::{come_back, EdgeWatch},
+    mac_camera::{ask_for_camera, CameraShare},
     mac_capture::Capture,
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,

@@ -39,14 +39,21 @@ function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
+// ?camera opens with the camera of the other computer.
+let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, note: null as object | null };
+export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
+
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
 export async function screen(peer: string, _: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
   control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: true } };
-  const canvas = new OffscreenCanvas(1280, 800);
-  const draw = canvas.getContext("2d")!;
+  await draw(onPicture, 800, () => control.outgoing !== null);
+}
+async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height: number, on: () => boolean) {
+  const canvas = new OffscreenCanvas(1280, height);
+  const paint = canvas.getContext("2d")!;
   const encoder = new VideoEncoder({
     output: (chunk) => {
       const message = new Uint8Array(chunk.byteLength + 1);
@@ -56,15 +63,15 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
     },
     error: console.error,
   });
-  encoder.configure({ codec: "avc1.420028", width: 1280, height: 800, latencyMode: "realtime", avc: { format: "annexb" } });
-  for (let index = 0; control.outgoing; index++) {
-    draw.fillStyle = "#24485a";
-    draw.fillRect(0, 0, 1280, 800);
-    draw.fillStyle = "#fff";
-    draw.fillRect(200, 150, 640, 420);
-    draw.fillStyle = "#15212b";
-    draw.font = "32px sans-serif";
-    draw.fillText(`Sample screen ${index}`, 240, 220);
+  encoder.configure({ codec: "avc1.420028", width: 1280, height, latencyMode: "realtime", avc: { format: "annexb" } });
+  for (let index = 0; on(); index++) {
+    paint.fillStyle = "#24485a";
+    paint.fillRect(0, 0, 1280, height);
+    paint.fillStyle = "#fff";
+    paint.fillRect(200, 150, 640, 420);
+    paint.fillStyle = "#15212b";
+    paint.font = "32px sans-serif";
+    paint.fillText(`Sample screen ${index}`, 240, 220);
     const frame = new VideoFrame(canvas, { timestamp: index * 33333 });
     encoder.encode(frame);
     frame.close();
@@ -76,6 +83,17 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
 export async function call(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(command === "screen_input" ? 0 : 120);
   switch (command) {
+    case "camera_status":
+      return { ...camera_ };
+    case "camera_start":
+      camera_ = { ...camera_, outgoing: args.fingerprint, note: null };
+      return;
+    case "camera_stop":
+      camera_ = { ...camera_, outgoing: null };
+      return;
+    case "camera_decline":
+      camera_ = { ...camera_, incoming: null };
+      return;
     case "status":
       return {
         name,

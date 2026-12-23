@@ -57,6 +57,13 @@ export type Files = {
   outgoing: Moving | null;
   ended: { peer: string; incoming: boolean; count: number; error: string | null } | null;
 };
+/** Whose camera is on, by fingerprint: this one for another computer, or the other way round. */
+export type Camera = {
+  supported: boolean;
+  outgoing: string | null;
+  incoming: string | null;
+  note: { peer: string; text: string } | null;
+};
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -123,6 +130,20 @@ export const api = {
   /** Whether the system opens NEXUS when the user logs in. */
   opensItself: () => call<boolean>("opens_itself"),
   setOpensItself: (on: boolean) => call<void>("set_opens_itself", { on }),
+  cameraStatus: () => call<Camera>("camera_status"),
+  cameraStart: (fingerprint: string) => call<void>("camera_start", { fingerprint }),
+  cameraStop: () => call<void>("camera_stop"),
+  cameraDecline: () => call<void>("camera_decline"),
+  /** Like `screenStart`, for the camera of the other computer. Resolves once it is off. */
+  async cameraWatch(onPicture: (message: Uint8Array) => Promise<boolean>) {
+    if (isPreview) return (await import("./preview")).camera(onPicture);
+    for (let next = 0; ; ) {
+      const all = new Uint8Array(await call<ArrayBuffer>("camera_next", { next }));
+      if (!all.length) return;
+      next = Number(new DataView(all.buffer).getBigUint64(0));
+      for (const picture of split(all.subarray(8))) if (!(await onPicture(picture))) return;
+    }
+  },
   clipStatus: () => call<Clip>("clip_status"),
   clipSet: (on: boolean) => call<void>("clip_set", { on }),
   openPasteSettings: () => call<void>("open_paste_settings"),

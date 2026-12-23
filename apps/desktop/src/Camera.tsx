@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Camera } from "./api";
+import { place, Player } from "./screen";
+
+/** Which camera is on, for as long as one is. */
+export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => string; onWatch: () => void; refresh: () => Promise<void> }) {
+  const { camera, nameOf, refresh } = props;
+  const [seen, setSeen] = useState<string>();
+  if (!camera) return null;
+  const { outgoing, incoming } = camera;
+  const note = camera.note && !outgoing ? camera.note : null;
+  const text = note && JSON.stringify(note);
+  if (!outgoing && !incoming && (!text || text === seen)) return null;
+  return (
+    <section className="card files" aria-label="Camera">
+      {outgoing && (
+        <div className="line">
+          <span className="grow" role="status">Your camera is on for <b>{nameOf(outgoing)}</b>.</span>
+          <button onClick={() => void api.cameraStop().then(refresh)}>Turn off</button>
+        </div>
+      )}
+      {incoming && (
+        <div className="line">
+          <span className="grow" role="status"><b>{nameOf(incoming)}</b> shows you its camera.</span>
+          <button onClick={() => void api.cameraDecline().then(refresh)}>Decline</button>
+          <button className="primary" onClick={props.onWatch}>Watch</button>
+        </div>
+      )}
+      {note && text !== seen && (
+        <div className="line">
+          <span className="grow" role="status">Camera for {nameOf(note.peer)}: {note.text}.</span>
+          <button onClick={() => setSeen(text!)}>Close</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The camera of the other computer, in the whole window. */
+export function CameraView(props: { name: string; onClose: () => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [shown, setShown] = useState(false);
+  const [error, setError] = useState<string>();
+  const latest = useRef(props);
+  latest.current = props;
+
+  useEffect(() => {
+    if (!canvas.current) return;
+    let current = true;
+    const player = new Player(canvas.current, () => current && setShown(true), (reason) => current && setError(reason));
+    const resized = new ResizeObserver(() => canvas.current && place(canvas.current));
+    resized.observe(canvas.current.parentElement!);
+    void api.cameraWatch(async (picture) => {
+      if (current) await player.add(picture);
+      return current;
+    }).then(() => current && latest.current.onClose(), (reason) => current && setError(String(reason)));
+    return () => {
+      current = false;
+      resized.disconnect();
+      player.close();
+    };
+  }, []);
+
+  return (
+    <div className="viewer" role="dialog" aria-label={`Camera of ${props.name}`}>
+      <header data-tauri-drag-region>
+        <strong className="grow" data-tauri-drag-region>Camera of {props.name}</strong>
+        <button onClick={props.onClose}>Close</button>
+      </header>
+      <div className="view">
+        <canvas ref={canvas} className={shown ? undefined : "unseen"} aria-label={`Camera of ${props.name}`} />
+        {(!shown || error) && (
+          <div className="wait" role="status">
+            <h2>{error ? "The camera can’t be shown" : "Waiting for the camera"}</h2>
+            <p>{error ?? "This takes a moment."}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

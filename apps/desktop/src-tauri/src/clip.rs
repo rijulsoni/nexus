@@ -1,7 +1,7 @@
 //! Sharing copied text and pictures with connected computers. Off until the user turns it on,
 //! and they go only to a computer where it is on as well. Nothing is kept, logged or shown here.
 #[cfg(any(target_os = "macos", windows))]
-use crate::files;
+use crate::{camera, files};
 use crate::{text, App, Reply};
 use nexus_transport::{clip::Sharing, control::Connection};
 use serde::Serialize;
@@ -159,7 +159,13 @@ mod live {
                     std::thread::spawn(move || board::write_picture(&png));
                 }
             };
+            let pictures = camera::follow(&handle, peer.clone(), connection.clone());
             let other = |kind, stream| {
+                if kind == nexus_transport::camera::KIND {
+                    // Fails only when the app ends.
+                    let _ = pictures.send(stream);
+                    return;
+                }
                 let transfers = handle.state::<App>().files.transfers.clone();
                 let from = connection.clone();
                 let offer = async move { transfers.arrived(&from, kind, stream).await };

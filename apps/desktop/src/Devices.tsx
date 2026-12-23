@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Clip, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
@@ -19,6 +19,7 @@ type Props = {
   links: Record<string, Link>;
   control?: Control;
   clip?: Clip;
+  camera?: Camera;
   refreshLinks: () => Promise<void>;
   onLabel: (fingerprint: string, label: Label) => void;
   onIdentity: (create: boolean) => void;
@@ -262,6 +263,16 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await refreshLinks();
   }
 
+  async function shareCamera() {
+    setError(undefined);
+    try {
+      await api.cameraStart(target);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    await refreshLinks();
+  }
+
   const other = label.name || "the other computer";
   const outgoing = control?.outgoing?.peer === focus ? control?.outgoing : undefined;
   const note = control?.note?.peer === focus ? control?.note : undefined;
@@ -349,6 +360,11 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
             <button className="quiet" title="Drop a folder on this window to send it" onClick={() => void sendFiles()}>
               Send files
             </button>
+            {props.camera?.supported && !props.camera.outgoing && (
+              <button className="quiet" onClick={() => void shareCamera()}>
+                Share camera
+              </button>
+            )}
             <button className="quiet" onClick={() => props.onView(focus)}>
               View screen
             </button>

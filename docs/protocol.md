@@ -54,3 +54,7 @@ Files use one-way streams of an authenticated session as well. Their first byte 
 - `A`, the number of the offer, and then messages with a four-byte length: `Asking`, `Accepted`, `Taken` (bytes written so far), and `Saved` or `Failed` with a reason.
 - At most 2 MiB are on their way to the other disk. While the keyboard or a screen uses the session it is 128 KiB, at up to 3 MB a second, and other streams go first.
 - Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.
+
+## Camera
+
+Each picture is a one-way stream of an authenticated session: the byte `C`, then 1 if it needs no picture before it or 0, then H.264 with start codes, at most 4 MiB. `C` alone says that the camera is off. `C` and 2, in the other direction, declines it. The sender has at most three pictures on their way that have not reached the other computer, and other streams go first. An older version drops these streams.

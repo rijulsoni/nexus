@@ -50,6 +50,9 @@ const DENSE: f64 = 2.;
 const H264: u32 = u32::from_be_bytes(*b"avc1");
 /// Brightness and colour apart, as encoders want it.
 const NV12: u32 = u32::from_be_bytes(*b"420v");
+/// Nothing gets lost on the way, so whole pictures are hardly needed. Each one is large enough to
+/// be felt as a hitch.
+const WHOLE: i32 = RATE * 60;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -67,22 +70,22 @@ pub fn may_see_screen(prompt: bool) -> bool {
 }
 
 /// A picture that is safe to hand to another thread.
-struct Picture(CFRetained<CVPixelBuffer>);
+pub(crate) struct Picture(pub CFRetained<CVPixelBuffer>);
 // SAFETY: Core Video counts references atomically, and nobody writes to the picture any more.
 unsafe impl Send for Picture {}
 
 #[derive(Default)]
-struct Slot {
+pub(crate) struct Slot {
     state: Mutex<Waiting>,
     changed: Condvar,
 }
 #[derive(Default)]
-struct Waiting {
-    picture: Option<Picture>,
+pub(crate) struct Waiting {
+    pub picture: Option<Picture>,
     room: Option<Room>,
     share: Option<f32>,
     failed: Option<String>,
-    stop: bool,
+    pub stop: bool,
 }
 enum Next {
     Picture(Picture),
@@ -98,7 +101,7 @@ impl Slot {
     fn state(&self) -> MutexGuard<'_, Waiting> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
-    fn change(&self, how: impl FnOnce(&mut Waiting)) {
+    pub fn change(&self, how: impl FnOnce(&mut Waiting)) {
         how(&mut self.state());
         self.changed.notify_all();
     }
@@ -225,7 +228,7 @@ fn share(
         let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
         let stream = Stream::start(&display, fit(width, height, DENSE, room), slot)?;
         let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
-        let next = pump(slot, room.2, &mut resize, give)?;
+        let next = pump(slot, room.2, WHOLE, &mut resize, give)?;
         drop((stream, extra));
         let Some(next) = next else { return Ok(()) };
         room = next;
@@ -235,10 +238,11 @@ fn share(
 }
 
 /// Encodes what arrives until sharing stops or nobody watches, or until the viewer wants another
-/// display.
-fn pump(
+/// display. At least every `whole` pictures is one that needs none before it.
+pub(crate) fn pump(
     slot: &Slot,
     display: u8,
+    whole: i32,
     resize: &mut dyn FnMut(Room),
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
 ) -> Result<Option<Room>, String> {
@@ -276,7 +280,7 @@ fn pump(
         let encoder = match &mut encoder {
             Some(encoder) if encoder.size == size => encoder,
             old => {
-                let encoder = old.insert(Encoder::new(size.0, size.1)?);
+                let encoder = old.insert(Encoder::new(size.0, size.1, whole)?);
                 encoder.set_share(share)?;
                 encoder
             }
@@ -430,7 +434,7 @@ unsafe extern "C-unwind" fn encoded(
 }
 
 impl Encoder {
-    fn new(width: i32, height: i32) -> Result<Self, String> {
+    fn new(width: i32, height: i32, whole: i32) -> Result<Self, String> {
         // SAFETY: constants of the frameworks.
         let (low_latency, yes, no) = unsafe {
             (
@@ -498,9 +502,7 @@ impl Encoder {
                     bits((width, height), 1.) as i32,
                 ),
                 (kVTCompressionPropertyKey_ExpectedFrameRate, RATE),
-                // Nothing gets lost on the way, so whole pictures are hardly needed. Each one is
-                // large enough to be felt as a hitch.
-                (kVTCompressionPropertyKey_MaxKeyFrameInterval, RATE * 60),
+                (kVTCompressionPropertyKey_MaxKeyFrameInterval, whole),
             ] {
                 encoder.set(key, &CFNumber::new_i32(value))?;
             }
@@ -655,7 +657,7 @@ mod tests {
     #[test]
     fn pictures_become_video_at_once() {
         // A build server may have no encoder.
-        let Ok(mut encoder) = Encoder::new(640, 400) else {
+        let Ok(mut encoder) = Encoder::new(640, 400, WHOLE) else {
             return;
         };
         let mut video = Vec::new();
@@ -682,7 +684,7 @@ mod tests {
 
     #[test]
     fn the_last_picture_is_sent_again_until_it_is_settled() {
-        if Encoder::new(640, 400).is_err() {
+        if Encoder::new(640, 400, WHOLE).is_err() {
             return;
         }
         let slot = Arc::new(Slot::default());
@@ -690,7 +692,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let shared = slot.clone();
         let pumping = std::thread::spawn(move || {
-            pump(&shared, 0, &mut |_| {}, &mut |frame| {
+            pump(&shared, 0, WHOLE, &mut |_| {}, &mut |frame| {
                 tell.send(frame).is_ok()
             })
         });
@@ -708,13 +710,13 @@ mod tests {
             state.room = Some((800, 600, 1));
         });
         let mut sizes = 0;
-        let ended = pump(&slot, 0, &mut |_| sizes += 1, &mut |_| true);
+        let ended = pump(&slot, 0, WHOLE, &mut |_| sizes += 1, &mut |_| true);
         assert_eq!((ended, sizes), (Ok(Some((800, 600, 1))), 0));
     }
 
     #[test]
     fn a_slow_network_gets_less_data_at_once() {
-        let Ok(mut encoder) = Encoder::new(1280, 800) else {
+        let Ok(mut encoder) = Encoder::new(1280, 800, WHOLE) else {
             return;
         };
         // Noise, which takes all the data it can get.

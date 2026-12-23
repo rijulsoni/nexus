@@ -283,6 +283,7 @@ mod tests {
     }
 }
 
+pub mod camera;
 pub mod clip;
 pub mod discovery;
 

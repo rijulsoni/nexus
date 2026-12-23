@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
+mod camera;
 mod clip;
 mod control;
 mod files;
@@ -49,6 +50,7 @@ struct App {
     links: Mutex<HashMap<String, Link>>,
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
+    camera: camera::Camera,
     clip: clip::Clip,
     files: files::Files,
     /// While another computer may come without being asked about.
@@ -839,6 +841,11 @@ fn main() {
             disconnect,
             links,
             set_names,
+            camera::camera_status,
+            camera::camera_start,
+            camera::camera_stop,
+            camera::camera_next,
+            camera::camera_decline,
             clip::clip_status,
             clip::clip_set,
             clip::open_paste_settings,

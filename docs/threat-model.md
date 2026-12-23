@@ -43,6 +43,12 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - NEXUS accepts connections as soon as it starts while this is on for any computer.
 - The setting is an empty file next to the trusted certificate. Programs that run as this user could create it, just as they could add a trusted certificate.
 
+### Camera
+
+- Only someone at the Mac turns its camera on, for one connected computer. No message asks for it. macOS asks once whether NEXUS may use the camera and shows its light while it is on.
+- It goes off when it is turned off or declined, the connection ends, trust is removed or the Mac is locked.
+- The other computer keeps about the last two seconds in memory and stores nothing.
+
 ### Files between computers
 
 - Nothing is written before someone at the receiving computer accepts, unless the sender may use that computer without asking. One offer at a time is shown, and none while the screen is locked.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Clip, type Control, type Files, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
 import { Devices, type IdentityState } from "./Devices";
@@ -22,6 +23,8 @@ export function App() {
   const [control, setControl] = useState<Control>();
   const [clip, setClip] = useState<Clip>();
   const [files, setFiles] = useState<Files>();
+  const [camera, setCamera] = useState<Camera>();
+  const [watching, setWatching] = useState<string>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
@@ -54,14 +57,16 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
         api.clipStatus(),
         api.filesStatus(),
+        api.cameraStatus(),
       ]);
       setFiles(nextFiles);
+      setCamera(nextCamera);
       setClip(nextClip);
       setControl(nextControl);
       setLinks(nextLinks);
@@ -146,6 +151,12 @@ export function App() {
           </div>
         )}
         <ErrorNote>{error}</ErrorNote>
+        <CameraBar
+          camera={camera}
+          nameOf={nameOf}
+          onWatch={() => setWatching(camera?.incoming ?? undefined)}
+          refresh={refreshLinks}
+        />
         <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
         {status && page === "Devices" && (
           <Devices
@@ -156,6 +167,7 @@ export function App() {
             links={links}
             control={control}
             clip={clip}
+            camera={camera}
             refreshLinks={refreshLinks}
             onView={setViewing}
             onLabel={saveLabel}
@@ -183,6 +195,15 @@ export function App() {
           screen={control.asked.screen}
           name={nameOf(control.asked.peer)}
           onAnswered={() => void refreshLinks()}
+        />
+      )}
+      {watching && !viewing && (
+        <CameraView
+          name={nameOf(watching)}
+          onClose={() => {
+            setWatching(undefined);
+            void refreshLinks();
+          }}
         />
       )}
       {viewing && (
