@@ -6,6 +6,8 @@
   <string>NEXUS finds and connects to your other computers on this network.</string>
   <key>NSCameraUsageDescription</key>
   <string>NEXUS shows your camera on the computer you choose, until you turn it off.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>NEXUS lets the computer you choose hear your microphone, until you turn it off.</string>
   <key>NSBonjourServices</key>
   <array><string>_nexus._udp</string></array>
 </dict>

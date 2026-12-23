@@ -58,6 +58,14 @@ export type Files = {
   outgoing: Moving | null;
   ended: { peer: string; incoming: boolean; copied: boolean; count: number; error: string | null } | null;
 };
+/** Whose microphone is on, by fingerprint, and what happens here with the one that arrives. */
+export type Mic = {
+  supported: boolean;
+  outgoing: string | null;
+  incoming: string | null;
+  way: "off" | "speakers" | "cable";
+  note: { peer: string; text: string } | null;
+};
 /** Whose camera is on, by fingerprint: this one for another computer, or the other way round. */
 export type Camera = {
   supported: boolean;
@@ -155,6 +163,13 @@ export const api = {
       for (const picture of split(all.subarray(8))) if (!(await onPicture(picture))) return;
     }
   },
+  micStatus: () => call<Mic>("mic_status"),
+  micStart: (fingerprint: string) => call<void>("mic_start", { fingerprint }),
+  micStop: () => call<void>("mic_stop"),
+  /** For the cable, resolves to the microphone to choose in other programs, or null without one. */
+  micUse: (way: Mic["way"]) => call<string | null>("mic_use", { way }),
+  micDecline: () => call<void>("mic_decline"),
+  micCablePage: () => call<void>("mic_cable_page"),
   clipStatus: () => call<Clip>("clip_status"),
   clipSet: (on: boolean) => call<void>("clip_set", { on }),
   openPasteSettings: () => call<void>("open_paste_settings"),

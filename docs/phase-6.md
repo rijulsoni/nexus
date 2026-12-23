@@ -29,4 +29,4 @@ They wait in the cache folder of NEXUS until the next files are copied over or N
 ## Why not Phases 4 and 5 yet
 
 - **Extra display** Windows needs an IddCx driver. Windows loads it on ordinary computers only with a signature from Microsoft, which takes a company account and an EV certificate. Without one, people would have to weaken the security of Windows, which the plan rules out. NEXUS therefore uses the signed driver of another project if the user has it. macOS has no supported way to add a display; the way it does have is in [Phase 4](phase-4.md).
-- **Virtual camera and microphone** macOS needs a system extension, which takes a paid Apple developer account. On Windows 11 a camera is possible without a driver ([Phase 5](phase-5.md)), but a microphone needs a signed one.
+- **Virtual camera and microphone** A camera on macOS needs a system extension, which takes a paid Apple developer account. On Windows 11 it is possible without a driver. A microphone needs a driver on both, and NEXUS uses a virtual cable if the user has one ([Phase 5](phase-5.md)).

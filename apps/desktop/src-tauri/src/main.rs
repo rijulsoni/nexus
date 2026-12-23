@@ -4,6 +4,7 @@ mod camera;
 mod clip;
 mod control;
 mod files;
+mod mic;
 mod overlay;
 mod tray;
 
@@ -51,6 +52,7 @@ struct App {
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
     camera: camera::Camera,
+    mic: mic::Mic,
     clip: clip::Clip,
     files: files::Files,
     /// While another computer may come without being asked about.
@@ -885,6 +887,12 @@ fn main() {
             camera::camera_next,
             camera::camera_decline,
             camera::camera_webcam,
+            mic::mic_status,
+            mic::mic_start,
+            mic::mic_stop,
+            mic::mic_use,
+            mic::mic_decline,
+            mic::mic_cable_page,
             clip::clip_status,
             clip::clip_set,
             clip::open_paste_settings,

@@ -12,7 +12,7 @@ use objc2::{
 use objc2_av_foundation::{
     AVAuthorizationStatus, AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput,
     AVCaptureOutput, AVCaptureSession, AVCaptureSessionPreset1280x720, AVCaptureVideoDataOutput,
-    AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaTypeVideo,
+    AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaType, AVMediaTypeAudio, AVMediaTypeVideo,
 };
 use objc2_core_media::CMSampleBuffer;
 use objc2_core_video::{
@@ -29,16 +29,24 @@ const NONE: &str = "this Mac has no camera";
 /// that was before.
 pub fn ask_for_camera(tell: impl Fn(bool) + 'static) {
     // SAFETY: a constant of the framework.
-    let Some(video) = (unsafe { AVMediaTypeVideo }) else {
+    ask(unsafe { AVMediaTypeVideo }, tell);
+}
+/// The same for the microphone.
+pub fn ask_for_microphone(tell: impl Fn(bool) + 'static) {
+    // SAFETY: a constant of the framework.
+    ask(unsafe { AVMediaTypeAudio }, tell);
+}
+fn ask(what: Option<&AVMediaType>, tell: impl Fn(bool) + 'static) {
+    let Some(what) = what else {
         return tell(false);
     };
     // SAFETY: valid objects, and macOS keeps the block for as long as it needs it.
     unsafe {
-        match AVCaptureDevice::authorizationStatusForMediaType(video) {
+        match AVCaptureDevice::authorizationStatusForMediaType(what) {
             AVAuthorizationStatus::Authorized => tell(true),
             AVAuthorizationStatus::NotDetermined => {
                 let answered = RcBlock::new(move |granted: Bool| tell(granted.as_bool()));
-                AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &answered);
+                AVCaptureDevice::requestAccessForMediaType_completionHandler(what, &answered);
             }
             _ => tell(false),
         }

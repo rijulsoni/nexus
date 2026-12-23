@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Mic, type Phone, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
 import { Devices, type IdentityState } from "./Devices";
+import { MicBar } from "./Mic";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
 import { Viewer } from "./Viewer";
@@ -24,6 +25,7 @@ export function App() {
   const [clip, setClip] = useState<Clip>();
   const [files, setFiles] = useState<Files>();
   const [camera, setCamera] = useState<Camera>();
+  const [mic, setMic] = useState<Mic>();
   const [watching, setWatching] = useState<string>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
@@ -57,16 +59,18 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera, nextMic] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
         api.clipStatus(),
         api.filesStatus(),
         api.cameraStatus(),
+        api.micStatus(),
       ]);
       setFiles(nextFiles);
       setCamera(nextCamera);
+      setMic(nextMic);
       setClip(nextClip);
       setControl(nextControl);
       setLinks(nextLinks);
@@ -157,6 +161,7 @@ export function App() {
           onWatch={() => setWatching(camera?.incoming ?? undefined)}
           refresh={refreshLinks}
         />
+        <MicBar mic={mic} nameOf={nameOf} refresh={refreshLinks} />
         <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
         {status && page === "Devices" && (
           <Devices
@@ -168,6 +173,7 @@ export function App() {
             control={control}
             clip={clip}
             camera={camera}
+            mic={mic}
             refreshLinks={refreshLinks}
             onView={setViewing}
             onLabel={saveLabel}

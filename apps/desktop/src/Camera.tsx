@@ -61,16 +61,17 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
   );
 }
 
-/** Which camera of this computer to show. Only asked when there are several. */
-export function CameraChoice(props: { cameras: { id: string; name: string }[]; name: string; onChoose: (id: string) => void; onClose: () => void }) {
+/** Which camera of this computer to show, or null for its microphone. */
+export function ShareChoice(props: { cameras: { id: string; name: string }[]; mic: boolean; name: string; onChoose: (id: string | null) => void; onClose: () => void }) {
   return (
-    <Modal title={`Which camera should ${props.name} see?`} onClose={props.onClose}>
+    <Modal title={`What should ${props.name} get?`} onClose={props.onClose}>
       <div className="choices">
         {props.cameras.map((camera) => (
           <button key={camera.id} onClick={() => props.onChoose(camera.id)}>
             {camera.name}
           </button>
         ))}
+        {props.mic && <button onClick={() => props.onChoose(null)}>Microphone</button>}
       </div>
     </Modal>
   );

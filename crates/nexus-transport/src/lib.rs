@@ -287,6 +287,7 @@ pub mod camera;
 pub mod clip;
 pub mod discovery;
 
+pub mod mic;
 pub mod transfer;
 pub mod trust;
 

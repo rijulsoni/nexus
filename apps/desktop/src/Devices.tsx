@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
-import { CameraChoice } from "./Camera";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Status } from "./api";
+import { ShareChoice } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
@@ -21,6 +21,7 @@ type Props = {
   control?: Control;
   clip?: Clip;
   camera?: Camera;
+  mic?: Mic;
   refreshLinks: () => Promise<void>;
   onLabel: (fingerprint: string, label: Label) => void;
   onIdentity: (create: boolean) => void;
@@ -265,15 +266,22 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await refreshLinks();
   }
 
-  async function shareCamera(camera?: string) {
+  const camera = props.camera?.supported && !props.camera.outgoing;
+  const mic = props.mic?.supported && !props.mic.outgoing;
+  async function choose() {
+    setError(undefined);
+    try {
+      setCameras(camera ? await api.cameraList() : []);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+  /** A camera, or the microphone. */
+  async function share(id: string | null) {
     setError(undefined);
     setCameras(undefined);
     try {
-      if (!camera) {
-        const all = await api.cameraList();
-        if (all.length > 1) return setCameras(all);
-      }
-      await api.cameraStart(target, camera);
+      await (id === null ? api.micStart(target) : api.cameraStart(target, id));
     } catch (reason) {
       setError(String(reason));
     }
@@ -367,9 +375,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
             <button className="quiet" title="Drop a folder on this window to send it" onClick={() => void sendFiles()}>
               Send files
             </button>
-            {props.camera?.supported && !props.camera.outgoing && (
-              <button className="quiet" onClick={() => void shareCamera()}>
-                Share camera
+            {(camera || mic) && (
+              <button className="quiet" onClick={() => void choose()}>
+                Camera or mic
               </button>
             )}
             <button className="quiet" onClick={() => props.onView(focus)}>
@@ -388,7 +396,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   return (
     <>
       {cameras && (
-        <CameraChoice cameras={cameras} name={other} onChoose={(id) => void shareCamera(id)} onClose={() => setCameras(undefined)} />
+        <ShareChoice cameras={cameras} mic={Boolean(mic)} name={other} onChoose={(id) => void share(id)} onClose={() => setCameras(undefined)} />
       )}
     <section className={live ? "stage live" : "stage"} aria-label="Connection">
       <div className={onLeft ? "duo swapped" : "duo"}>

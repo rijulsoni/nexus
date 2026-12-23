@@ -44,6 +44,9 @@ function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
+// ?mic opens with the microphone of the other computer. The cable is there once its page was opened.
+let mic = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("mic") ? hex(11) : null, way: "off", note: null as object | null };
+let cable = false;
 // ?cameras has several to choose from.
 const cameras = ["FaceTime HD Camera", "Logitech BRIO", "OBS Virtual Camera"].map((name, id) => ({ id: String(id), name }));
 if (!new URLSearchParams(location.search).has("cameras")) cameras.length = 1;
@@ -101,6 +104,24 @@ async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height
 export async function call(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(command === "screen_input" ? 0 : 120);
   switch (command) {
+    case "mic_status":
+      return { ...mic };
+    case "mic_start":
+      mic = { ...mic, outgoing: args.fingerprint, note: null };
+      return;
+    case "mic_stop":
+      mic = { ...mic, outgoing: null };
+      return;
+    case "mic_decline":
+      mic = { ...mic, incoming: null, way: "off" };
+      return;
+    case "mic_use":
+      if (args.way === "cable" && !cable) return null;
+      mic = { ...mic, way: args.way as string };
+      return args.way === "cable" ? "CABLE Output" : null;
+    case "mic_cable_page":
+      cable = true;
+      return;
     case "camera_status":
       return { ...camera_ };
     case "camera_list":

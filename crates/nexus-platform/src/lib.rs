@@ -18,6 +18,8 @@ mod mac_extra;
 #[cfg(target_os = "macos")]
 mod mac_input;
 #[cfg(target_os = "macos")]
+mod mac_mic;
+#[cfg(target_os = "macos")]
 mod mac_screen;
 #[cfg(any(windows, all(test, target_os = "macos")))]
 mod pc;
@@ -39,6 +41,8 @@ mod win_extra;
 #[cfg(windows)]
 mod win_input;
 #[cfg(windows)]
+mod win_mic;
+#[cfg(windows)]
 mod win_screen;
 #[cfg(windows)]
 mod win_sound;
@@ -49,10 +53,11 @@ use win_input::{place_pointer, pointer_now, screens};
 #[cfg(target_os = "macos")]
 pub use {
     edge::{come_back, EdgeWatch},
-    mac_camera::{ask_for_camera, cameras, CameraShare},
+    mac_camera::{ask_for_camera, ask_for_microphone, cameras, CameraShare},
     mac_capture::Capture,
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
+    mac_mic::{cable, MicShare, Player},
     mac_screen::{may_see_screen, ScreenShare},
 };
 #[cfg(windows)]
@@ -62,6 +67,7 @@ pub use {
     win_capture::Capture,
     win_extra::{can_add_display, remove_display},
     win_input::WindowsInjector as SystemInjector,
+    win_mic::{cable, MicShare, Player},
     win_screen::ScreenShare,
 };
 

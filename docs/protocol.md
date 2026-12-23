@@ -57,6 +57,10 @@ Files use one-way streams of an authenticated session as well. Their first byte 
 - An offer has a random `key`. If the connection breaks after `Accepted`, the receiver keeps what it has for up to ten minutes. The sender may then offer the same files with the same key and `again`, over another connection. The receiver sends `From`, the number of complete files and the bytes of the next one, before `Accepted`, and the stream goes on there. The SHA-256 is still that of the whole file. If everything had been saved already, `Saved` follows at once. Without a key of 16 bytes, and for copied files, nothing is kept.
 - Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.
 
+## Microphone
+
+One one-way stream of an authenticated session for as long as the microphone is on: the byte `M`, then pieces of sound, each after its size in two bytes, big-endian, at most 19,200. The sound is 16-bit, one channel, at 48,000 Hz, little-endian. The end of the stream says that the microphone is off, and stopping it at the other end declines it. An older version drops the stream.
+
 ## Camera
 
 Each picture is a one-way stream of an authenticated session: the byte `C`, then 1 if it needs no picture before it or 0, then H.264 with start codes, at most 4 MiB. `C` alone says that the camera is off. `C` and 2, in the other direction, declines it. The sender has at most three pictures on their way that have not reached the other computer, and other streams go first. An older version drops these streams.

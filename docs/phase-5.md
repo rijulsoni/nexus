@@ -1,4 +1,4 @@
-# Phase 5 · The camera of another computer
+# Phase 5 · The camera and microphone of another computer
 
 **Status** Started on 2026-12-23. The camera of a Mac or a PC can be shown on another computer, inside NEXUS. On Windows 11 it can also be a camera that other programs choose, which has not run on a real PC yet.
 
@@ -8,9 +8,10 @@
 | PC: the same | Written with Media Foundation, up to 1280 × 720 at 30 pictures a second, with the encoder of Windows in software. Tested with a camera that only exists in the test, when GitHub checks a change. No real camera has been turned on yet |
 | Choosing among cameras | Done. NEXUS asks when there are several. The list of a real PC has not been seen yet |
 | Send | Done over the session. Tested over loopback |
-| **Share camera**, **Watch**, **Decline**, **Turn off** | Done. Tested with sample data |
+| **Camera or mic**, **Watch**, **Decline**, **Turn off** | Done. Tested with sample data |
 | Windows 11: a camera for Zoom and other programs | Written. **Use as webcam** offers it as “NEXUS Camera”. The parts are tested on Windows when GitHub checks a change, the whole only on a real PC |
-| Microphone | Open |
+| Microphone of a Mac or PC | Written. Sending is tested over loopback, playing with silence. No real microphone has been turned on yet |
+| As a microphone for Zoom and other programs | Written, for a computer with a virtual cable that the user installs. Not tried with one yet |
 
 ## The webcam of Windows 11
 
@@ -26,9 +27,22 @@ Windows does not ask before a program uses the camera. It has a setting for all 
 
 On a Mac the picture can only be watched in NEXUS. A webcam for other programs there needs a system extension, which takes a paid Apple developer account.
 
+## The microphone
+
+**Camera or mic** also lists the microphone of this computer. The other one plays nothing by itself: **Listen** plays it over the speakers, and **Use as microphone** offers it to other programs. In one room, a speaker next to the microphone can whistle. NEXUS always takes the usual microphone of the system, and leaves out the virtual cable.
+
+Only a driver can add a microphone, and NEXUS has none. A virtual cable is one: what is played into it comes out as a microphone. NEXUS plays into it when the user has installed one, and otherwise opens its page.
+
+- Windows: [VB-CABLE](https://vb-audio.com/Cable/), donationware. Other programs then choose **CABLE Output**.
+- Mac: [BlackHole](https://existential.audio/blackhole/), free. Other programs choose **BlackHole 2ch**. No Apple developer account is needed for that, because its authors have signed it.
+- The Virtual Audio Driver of the project whose display driver NEXUS can use is not supported: its description asks people to let Windows load test drivers, which weakens its security.
+
+Sound waits 60 milliseconds, so that late pieces leave no gap. After a break of the network only the newest is played. It takes about 0.8 megabits a second.
+
 ## To check on two computers
 
 1. macOS asks for the camera once. After **Turn off**, **Decline**, locking the Mac and pulling the network cable the green light goes off.
 2. Delay and picture on Wi-Fi, also while the screen is shown.
 3. The same with the camera of a PC. Also with two cameras, with one that another program uses, and with camera access turned off in Windows. The light of the camera has to go off each time.
 4. Windows 11: **Use as webcam**, the permission, then the picture in the Camera app, Zoom and Meet in a browser. Two of them at once. **Stop webcam** and start it again. The camera must be gone after NEXUS was quit or ended in Task Manager.
+5. **Listen** in both directions with the computers in different rooms, and the delay. Then **Use as microphone** with the cable and a recording in Zoom. The sign for a microphone in use has to go away after **Turn off**, **Decline** and locking.

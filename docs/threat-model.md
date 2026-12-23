@@ -43,6 +43,12 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - NEXUS accepts connections as soon as it starts while this is on for any computer.
 - The setting is an empty file next to the trusted certificate. Programs that run as this user could create it, just as they could add a trusted certificate.
 
+### Microphone
+
+- Only someone at the computer with the microphone turns it on, for one connected computer. No message asks for it. macOS asks once whether NEXUS may use it. Windows does not ask, it only has a setting for all programs. Both show a sign while it is on.
+- It goes off when it is turned off or declined, the connection ends, trust is removed or that computer is locked.
+- The other computer stores nothing, and plays nothing before someone there presses a button. With **Use as microphone** every program there that may use microphones can hear it. The virtual cable for that is the work of others and is not checked by NEXUS.
+
 ### Camera
 
 - Only someone at the computer with the camera turns it on, for one connected computer. No message asks for it. macOS asks once whether NEXUS may use the camera. Windows does not ask, it only has a setting for all programs. The light of the camera is on meanwhile, if it has one.
