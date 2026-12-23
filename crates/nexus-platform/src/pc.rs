@@ -2,6 +2,7 @@
 //! goes. Kept apart so that they are tested on any computer.
 use crate::{
     reader::{Reader, Verdict},
+    video::{Room, RATE},
     Ended,
 };
 use nexus_control::Event;
@@ -173,9 +174,54 @@ impl Area {
     }
 }
 
+/// The larger side of what the extra display shows at most. Windows draws it without enlarging
+/// anything, so with more pixels everything would be tiny in the window of the viewer.
+const READABLE: (u32, u32) = (1920, 1200);
+
+/// Which of these sizes, each with its pictures a second, fills `room` best without being larger.
+pub(crate) fn choose((width, height, _): Room, sizes: &[(u32, u32, u32)]) -> Option<usize> {
+    let most = (READABLE.0.min(width.into()), READABLE.1.min(height.into()));
+    let worth = |&(width, height, rate): &(u32, u32, u32)| {
+        let fits = width <= most.0 && height <= most.1;
+        let pixels = i64::from(width) * i64::from(height);
+        let pace = -i64::from(rate.abs_diff(RATE as u32));
+        (fits, if fits { pixels } else { -pixels }, pace)
+    };
+    let usable = |(_, size): &(usize, &(u32, u32, u32))| size.0 >= 800 && size.1 >= 600;
+    let all = sizes.iter().enumerate();
+    Some(all.filter(usable).max_by_key(|(_, size)| worth(size))?.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::video::USUAL;
+
+    #[test]
+    fn the_extra_display_fits_the_viewer() {
+        let sizes = [
+            (640, 480, 60),
+            (800, 600, 60),
+            (1280, 720, 60),
+            (1920, 1080, 30),
+            (1920, 1080, 60),
+            (1920, 1080, 144),
+            (2560, 1440, 60),
+        ];
+        for (room, wanted) in [
+            ((1920, 1080, 255), 4),
+            // More room does not make everything tiny.
+            ((3840, 2400, 255), 4),
+            ((1500, 900, 255), 2),
+            // Nothing fits, so the smallest one that is of use.
+            ((400, 300, 255), 1),
+        ] {
+            assert_eq!(choose(room, &sizes), Some(wanted), "{room:?}");
+        }
+        assert_eq!(choose(USUAL, &[(1920, 1080, 60)]), Some(0));
+        assert_eq!(choose((1920, 1080, 255), &[(640, 480, 60)]), None);
+        assert_eq!(choose((1920, 1080, 255), &[]), None);
+    }
     use std::sync::{Arc, Mutex};
 
     type Seen = Arc<Mutex<Vec<Event>>>;

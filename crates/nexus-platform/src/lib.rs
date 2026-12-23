@@ -33,6 +33,8 @@ pub mod webcam;
 #[cfg(windows)]
 mod win_capture;
 #[cfg(windows)]
+mod win_extra;
+#[cfg(windows)]
 mod win_input;
 #[cfg(windows)]
 mod win_screen;
@@ -55,6 +57,7 @@ pub use {
 pub use {
     edge::{come_back, EdgeWatch},
     win_capture::Capture,
+    win_extra::{can_add_display, remove_display},
     win_input::WindowsInjector as SystemInjector,
     win_screen::ScreenShare,
 };
@@ -62,16 +65,14 @@ pub use {
 #[cfg(any(target_os = "macos", windows))]
 pub use awake::Awake;
 
-/// How many displays are on.
-#[cfg(any(target_os = "macos", windows))]
+/// How many displays are on, without one that is only for a viewer.
+#[cfg(target_os = "macos")]
 pub fn display_count() -> usize {
     screens().len()
 }
-
-/// Whether a display can be added for a viewer. Windows needs a signed driver for that.
 #[cfg(windows)]
-pub fn can_add_display() -> bool {
-    false
+pub fn display_count() -> usize {
+    win_input::display_count()
 }
 
 /// How often capture asks the system whether it should end. Asking takes time during which

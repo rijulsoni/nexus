@@ -3,7 +3,8 @@
 //! encoder Windows does that part in software. One thread does it all in turn, so that a slow
 //! network makes the video less smooth but never late.
 use crate::{
-    video::{bits, fit, tidy, Room, AGAIN, PAUSE, RATE, USUAL},
+    video::{bits, fit, tidy, Room, AGAIN, EXTRA, PAUSE, RATE, USUAL},
+    win_extra::Extra,
     win_input::numbered,
     win_sound::SoundShare,
 };
@@ -123,7 +124,15 @@ fn share(wishes: &Wishes, give: Give) -> Result<(), String> {
         shown: Instant::now(),
         patience: FIRST,
     };
+    // Outlasts a new beginning, or the display would go off and on with each.
+    let mut extra = None;
     loop {
+        if now.room.2 != EXTRA {
+            extra = None;
+        } else if extra.is_none() {
+            extra = Some(Extra::new(now.room)?);
+            now.shown = Instant::now();
+        }
         // Everything begins anew when the display was taken away, because it may be another one.
         let error = match show(wishes, &mut now, give) {
             Ok(true) => continue,

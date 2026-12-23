@@ -26,6 +26,8 @@ let control: { supported: boolean; asked: object | null; hosted: string | null; 
 let clip = { supported: true, on: false, blocked: "asks" as string | null, partners: [] as string[] };
 let unattended: string[] = [];
 let itself = false;
+// ?pc is a PC without the driver for an extra display, here and at the other end.
+let driver = new URLSearchParams(location.search).has("pc") ? false : null as boolean | null;
 // Sample files. ?files opens with an offer.
 const offered = { id: 1, peer: hex(11), names: ["Trip (folder)", "Plan.pdf"], more: 0, count: 42, size: 7_340_032 };
 let files: Record<string, unknown> = {
@@ -48,7 +50,7 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: true } };
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: driver !== false } };
   // A quiet hum, ten milliseconds at a time.
   const hum = setInterval(() => {
     const message = new Uint8Array(1 + 480 * 4);
@@ -229,6 +231,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return itself;
     case "set_opens_itself":
       itself = Boolean(args.on);
+      return;
+    case "display_driver":
+      return driver;
+    case "open_display_driver":
+      setTimeout(() => (driver = true), 2000);
       return;
     case "clip_status":
       return { ...clip, blocked: clip.on ? clip.blocked : null };

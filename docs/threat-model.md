@@ -31,7 +31,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 ### Showing the screen
 
 - The screen is captured only after someone at that computer pressed **Allow** on a question that says so, or let that computer come without being asked, and only until control ends. Trust and the screen lock are checked as for control.
-- Everything on the display that is looked at is sent. The viewer can switch to any display of that computer without another question, and can add an extra one to a Mac, which goes away with control. This includes notifications and passwords that are shown. What the computer plays is sent too, but never its microphone. The window and macOS both show that it goes on.
+- Everything on the display that is looked at is sent. The viewer can switch to any display of that computer without another question, and can add an extra one to a Mac, or to a PC with the Virtual Display Driver, which goes away with control. That driver is the work of others, runs on the PC whether NEXUS does or not, and lets any program there send it commands. NEXUS does not check it. This includes notifications and passwords that are shown. What the computer plays is sent too, but never its microphone. The window and macOS both show that it goes on.
 - Pictures are sent over the authenticated session only, and never stored on either side.
 
 ### Use without asking

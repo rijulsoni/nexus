@@ -309,6 +309,52 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
   );
 }
 
+/** What a PC needs before it can have an extra display. Nothing on other computers. */
+function DisplayDriver() {
+  const [ready, setReady] = useState<boolean | null>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    const look = () => void api.displayDriver().then(setReady, () => {});
+    look();
+    const timer = setInterval(look, 3000);
+    return () => clearInterval(timer);
+  }, []);
+  if (ready === null) return null;
+  return (
+    <section className="card">
+      <h2>Extra display</h2>
+      {ready ? (
+        <>
+          <p className="good" role="status">
+            Ready. Open this PC’s screen on another computer and press Extra display there.
+          </p>
+          <p className="muted">
+            If the new display is always on, select it in the display settings of Windows and choose Disconnect this
+            display. NEXUS turns it on when it is needed.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="muted">
+            Another computer can be one more monitor for this PC. That takes the free Virtual Display Driver, which is
+            not part of NEXUS.
+          </p>
+          <ol className="how">
+            <li>Download Virtual Driver Control from its page and open it.</li>
+            <li>Under Display driver lifecycle, press Download &amp; install and allow it.</li>
+          </ol>
+          <div className="actions">
+            <button onClick={() => void api.openDisplayDriver().catch((reason) => setError(String(reason)))}>
+              Open its page
+            </button>
+          </div>
+          <ErrorNote>{error}</ErrorNote>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Settings({ status, refresh }: { status: Status; refresh: () => Promise<void> }) {
   const [name, setName] = useState(status.name);
   const [itself, setItself] = useState<boolean>();
@@ -382,6 +428,7 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
         />
         <ErrorNote>{startError}</ErrorNote>
       </section>
+      <DisplayDriver />
     </>
   );
 }

@@ -559,6 +559,26 @@ async fn open_screen_settings() -> Reply<()> {
     open_privacy("Privacy_ScreenCapture")
 }
 
+/// Whether this PC has the driver that an extra display needs. Absent where none is needed.
+#[tauri::command]
+async fn display_driver() -> Option<bool> {
+    #[cfg(windows)]
+    return Some(nexus_platform::can_add_display());
+    #[cfg(not(windows))]
+    None
+}
+
+/// Opens the page of the driver in the browser. The user decides there, and NEXUS installs nothing.
+#[tauri::command]
+async fn open_display_driver() -> Reply<()> {
+    #[cfg(windows)]
+    std::process::Command::new("explorer")
+        .arg("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest")
+        .spawn()
+        .map_err(text)?;
+    Ok(())
+}
+
 fn open_privacy(page: &str) -> Reply<()> {
     let url =
         format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}");
@@ -668,6 +688,8 @@ fn let_go(handle: &AppHandle) {
         // Both are ended by other threads, which stop with the program.
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    #[cfg(windows)]
+    nexus_platform::remove_display();
 }
 
 /// Files dropped on the window go to the phone while one is connected, or else to the computer. Closing the window
@@ -883,6 +905,8 @@ fn main() {
             files::files_show,
             opens_itself,
             set_opens_itself,
+            display_driver,
+            open_display_driver,
             overlay::overlay_fit,
             full_screen,
             open_screen_settings,

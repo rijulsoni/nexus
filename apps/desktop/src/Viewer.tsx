@@ -16,6 +16,12 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
+  const [hint, setHint] = useState(false);
+  useEffect(() => {
+    if (!hint) return;
+    const timer = setTimeout(() => setHint(false), 10_000);
+    return () => clearTimeout(timer);
+  }, [hint]);
   // The same number, for what runs outside of drawing.
   const display = useRef(0);
   function show(number: number) {
@@ -145,10 +151,14 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         {state === "shown" && displays > 1 && shown !== EXTRA && (
           <button onClick={() => show((shown + 1) % displays)}>Next display</button>
         )}
-        {state === "shown" && extra && (
+        {state === "shown" && (
           <button
             title={shown === EXTRA ? undefined : `Gives ${name} one more display, which is shown only here`}
-            onClick={() => show(shown === EXTRA ? 0 : EXTRA)}
+            onClick={() => {
+              if (extra) return show(shown === EXTRA ? 0 : EXTRA);
+              setHint(!hint);
+              canvas.current?.focus();
+            }}
           >
             {shown === EXTRA ? "Main display" : "Extra display"}
           </button>
@@ -179,6 +189,12 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />
+        {state === "shown" && hint && (
+          <p className="hint" role="status">
+            {name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display.
+            Then open its screen again.
+          </p>
+        )}
         {state !== "shown" && (
           <div className="wait" role="status">
             <h2>{title}</h2>

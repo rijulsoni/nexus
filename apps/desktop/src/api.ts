@@ -134,6 +134,9 @@ export const api = {
   /** Whether the system opens NEXUS when the user logs in. */
   opensItself: () => call<boolean>("opens_itself"),
   setOpensItself: (on: boolean) => call<void>("set_opens_itself", { on }),
+  /** Whether this PC has the driver for an extra display, or null where none is needed. */
+  displayDriver: () => call<boolean | null>("display_driver"),
+  openDisplayDriver: () => call<void>("open_display_driver"),
   cameraStatus: () => call<Camera>("camera_status"),
   cameraStart: (fingerprint: string) => call<void>("camera_start", { fingerprint }),
   cameraStop: () => call<void>("camera_stop"),

@@ -2,6 +2,7 @@
 //! programs that run as administrator, unless NEXUS does too, and from its own prompts.
 use crate::edge::{touching, way_in, Screen};
 use crate::pc::{scan_of, Area, STEP_PER_PIXEL};
+use crate::{video::EXTRA, win_extra};
 use nexus_control::{Button, Injector, Press, Side};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
@@ -167,7 +168,11 @@ pub(crate) fn screens() -> Vec<Screen> {
 /// Where the display with that number begins, or the main one if there is none. The main one, which
 /// begins at 0, 0, is the first.
 pub(crate) fn numbered(number: u8) -> Option<(f64, f64)> {
-    let mut all: Vec<_> = screens().iter().map(|one| (one.left, one.top)).collect();
+    let extra = win_extra::place();
+    if number == EXTRA && extra.is_some() {
+        return extra;
+    }
+    let mut all = ordinary(extra);
     all.sort_by(|a, b| {
         let main = |at: &(f64, f64)| *at != (0., 0.);
         main(a)
@@ -176,6 +181,18 @@ pub(crate) fn numbered(number: u8) -> Option<(f64, f64)> {
             .then(a.1.total_cmp(&b.1))
     });
     all.get(usize::from(number)).or(all.first()).copied()
+}
+
+/// Where the displays begin that have a number. The extra one only has one if it is all there is.
+fn ordinary(extra: Option<(f64, f64)>) -> Vec<(f64, f64)> {
+    let mut all: Vec<_> = screens().iter().map(|one| (one.left, one.top)).collect();
+    if all.len() > 1 {
+        all.retain(|place| Some(*place) != extra);
+    }
+    all
+}
+pub(crate) fn display_count() -> usize {
+    ordinary(win_extra::place()).len()
 }
 
 fn all_displays() -> Area {
