@@ -6,3 +6,4 @@ dist/
 .DS_Store
 .expo/
 expo-env.d.ts
+/apps/desktop/src-tauri/webcam/

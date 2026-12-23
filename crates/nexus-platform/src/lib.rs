@@ -29,6 +29,8 @@ pub mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod video;
 #[cfg(windows)]
+pub mod webcam;
+#[cfg(windows)]
 mod win_capture;
 #[cfg(windows)]
 mod win_input;

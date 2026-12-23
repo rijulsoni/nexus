@@ -1,5 +1,6 @@
 //! The camera of this computer on another one, and the other way round. Only someone at the
 //! computer with the camera can turn it on. Nothing is kept beyond the last two seconds.
+//! On Windows 11 other programs can use the camera that arrives as their webcam.
 use crate::{App, Reply};
 use nexus_control::Frame;
 use nexus_transport::{camera::Arrived, control::Connection};
@@ -15,6 +16,9 @@ use tokio::sync::{mpsc, oneshot, Notify};
 /// More pictures than between two whole ones. Beyond that something is wrong.
 const MOST: usize = 600;
 const QUIET: Duration = Duration::from_secs(2);
+/// Pictures that may wait for the webcam, a third of a second.
+#[cfg_attr(not(windows), allow(dead_code))]
+const ROOM: usize = 10;
 
 #[derive(Default)]
 pub struct Camera {
@@ -27,6 +31,7 @@ struct Now {
     last: u64,
     outgoing: Option<Outgoing>,
     incoming: Option<Incoming>,
+    webcam: Option<Webcam>,
     /// Why the camera went off by itself.
     note: Option<Note>,
 }
@@ -36,6 +41,15 @@ struct Outgoing {
     peer: String,
     /// With the reason, if it was not the user here.
     stop: oneshot::Sender<Option<&'static str>>,
+}
+/// The camera of the other computer, for programs on this one.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Webcam {
+    id: u64,
+    /// Programs can choose it. Before that Windows is still getting it ready.
+    ready: bool,
+    /// Ends it when dropped. It is gone from here once Windows has let go of it.
+    stop: Option<oneshot::Sender<()>>,
 }
 struct Incoming {
     peer: String,
@@ -57,7 +71,19 @@ pub struct View {
     supported: bool,
     outgoing: Option<String>,
     incoming: Option<String>,
+    /// Whether this system can offer the incoming camera to other programs.
+    webcam_supported: bool,
+    webcam: bool,
     note: Option<Note>,
+}
+
+impl Incoming {
+    /// The pictures from number `next` on, or from the last whole one if those are gone.
+    fn since(&self, next: u64) -> impl Iterator<Item = &(u64, Frame)> {
+        let first = self.pictures.front().map_or(0, |picture| picture.0);
+        let from = if next < first { first } else { next };
+        self.pictures.iter().filter(move |(at, _)| *at >= from)
+    }
 }
 
 impl Camera {
@@ -105,26 +131,55 @@ impl Camera {
             .take_if(|incoming| incoming.from == from);
         self.news.notify_waiters();
     }
-    /// The pictures from number `next` on, or from the last whole one if those are gone. The
-    /// message begins with the number to ask for after them, in eight bytes. Absent without news.
+    /// The pictures from number `next` on. The message begins with the number to ask for after
+    /// them, in eight bytes. Absent without news.
     fn message(&self, next: u64) -> Option<Vec<u8>> {
         let now = self.now();
         let Some(incoming) = now.incoming.as_ref().filter(|now| now.declined.is_none()) else {
             return Some(Vec::new());
         };
-        let first = incoming.pictures.front()?.0;
         let last = incoming.pictures.back()?.0;
         if last < next {
             return None;
         }
-        let from = if next < first { first } else { next };
         let mut message = (last + 1).to_be_bytes().to_vec();
-        for (_, frame) in incoming.pictures.iter().filter(|(at, _)| *at >= from) {
+        for (_, frame) in incoming.since(next) {
             message.push(frame.key.into());
             message.extend((frame.data.len() as u32).to_be_bytes());
             message.extend(&frame.data);
         }
         Some(message)
+    }
+    /// Gives every picture until the camera is off. If they are not taken in time it leaves out
+    /// all up to the next whole one, since those between need the ones before.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    async fn feed(&self, give: &std::sync::mpsc::SyncSender<Frame>) {
+        use std::sync::mpsc::TrySendError;
+        let (mut next, mut whole) = (0, true);
+        loop {
+            let news = self.news.notified();
+            tokio::pin!(news);
+            news.as_mut().enable();
+            {
+                let now = self.now();
+                let incoming = now.incoming.as_ref();
+                let Some(incoming) = incoming.filter(|now| now.declined.is_none()) else {
+                    return;
+                };
+                for (at, frame) in incoming.since(next) {
+                    next = at + 1;
+                    if whole && !frame.key {
+                        continue;
+                    }
+                    match give.try_send(frame.clone()) {
+                        Ok(()) => whole = false,
+                        Err(TrySendError::Full(_)) => whole = true,
+                        Err(TrySendError::Disconnected(_)) => return,
+                    }
+                }
+            }
+            news.await;
+        }
     }
 }
 
@@ -136,8 +191,98 @@ pub fn camera_status(app: State<'_, App>) -> View {
         supported: cfg!(target_os = "macos"),
         outgoing: now.outgoing.as_ref().map(|now| now.peer.clone()),
         incoming: incoming.map(|now| now.peer.clone()),
+        webcam_supported: WEBCAM(),
+        webcam: now.webcam.as_ref().is_some_and(|now| now.ready),
         note: now.note.clone(),
     }
+}
+
+#[cfg(windows)]
+const WEBCAM: fn() -> bool = nexus_platform::webcam::supported;
+#[cfg(not(windows))]
+const WEBCAM: fn() -> bool = || false;
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn camera_webcam(_: AppHandle, _: bool) -> Reply<()> {
+    Err("Only Windows 11 can do this.".into())
+}
+
+/// Offer the camera of the other computer to the programs here, or end that. The first time
+/// Windows asks for an administrator. Returns once programs can choose it.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<()> {
+    use nexus_platform::webcam;
+    if !on {
+        let state = app.state::<App>();
+        if let Some(webcam) = &mut state.camera.now().webcam {
+            webcam.ready = false;
+            webcam.stop = None;
+        }
+        for _ in 0..100 {
+            if state.camera.now().webcam.is_none() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        return Err("Windows has not let go of the webcam yet.".into());
+    }
+    let (stop, mut stopped) = oneshot::channel();
+    let id = {
+        let state = app.state::<App>();
+        let mut now = state.camera.now();
+        if now.webcam.is_some() {
+            return Ok(());
+        }
+        now.last += 1;
+        let id = now.last;
+        now.webcam = Some(Webcam {
+            id,
+            ready: false,
+            stop: Some(stop),
+        });
+        id
+    };
+    let (tell, told) = oneshot::channel();
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<App>();
+        let camera = &state.camera;
+        let mut tell = Some(tell);
+        let set_up = || match webcam::installed() {
+            true => Ok(()),
+            false => webcam::as_administrator(webcam::INSTALL),
+        };
+        let result = set_up().and_then(|()| {
+            let (give, pictures) = std::sync::mpsc::sync_channel(ROOM);
+            let feeder = handle.clone();
+            spawn(async move {
+                let camera = &feeder.state::<App>().camera;
+                tokio::select! {
+                    () = camera.feed(&give) => {}
+                    _ = &mut stopped => {}
+                }
+                // `give` ends here, and the webcam with it.
+            });
+            webcam::Webcam::run(&pictures, || {
+                if let Some(webcam) = camera.now().webcam.as_mut().filter(|now| now.id == id) {
+                    webcam.ready = true;
+                }
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(Ok(()));
+                }
+            })
+        });
+        camera.now().webcam.take_if(|now| now.id == id);
+        if let Some(tell) = tell {
+            let _ = tell.send(result);
+        } else if let Err(error) = result {
+            eprintln!("webcam: {error}");
+        }
+    });
+    told.await
+        .unwrap_or_else(|_| Err("The webcam ended.".into()))
 }
 
 /// Pictures from number `next` on, once there are any. Nothing at all means that it is over.
@@ -320,5 +465,36 @@ mod tests {
         camera.over(1);
         assert_eq!(camera.message(5), Some(vec![]));
         assert!(camera.arrived("b", 2, picture(true, 7)));
+    }
+
+    #[tokio::test]
+    async fn a_webcam_that_is_slow_goes_on_with_a_whole_picture() {
+        let camera = Camera::default();
+        let (give, pictures) = std::sync::mpsc::sync_channel(2);
+        let taken = || {
+            pictures
+                .try_iter()
+                .map(|one: Frame| one.data[0])
+                .collect::<Vec<_>>()
+        };
+        camera.arrived("a", 1, picture(true, 1));
+        let feed = camera.feed(&give);
+        tokio::pin!(feed);
+        let mut more = async |list: &[(bool, u8)]| {
+            for (key, byte) in list {
+                camera.arrived("a", 1, picture(*key, *byte));
+                let wait = Duration::from_millis(5);
+                assert!(tokio::time::timeout(wait, &mut feed).await.is_err());
+            }
+        };
+        // The third finds no room.
+        more(&[(false, 2), (false, 3)]).await;
+        assert_eq!(taken(), [1, 2]);
+        more(&[(false, 4), (true, 5), (false, 6)]).await;
+        assert_eq!(taken(), [5, 6]);
+        camera.over(1);
+        tokio::time::timeout(Duration::from_secs(1), feed)
+            .await
+            .unwrap();
     }
 }

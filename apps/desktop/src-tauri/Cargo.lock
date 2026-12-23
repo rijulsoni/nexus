@@ -2436,6 +2436,7 @@ dependencies = [
  "dispatch2",
  "image",
  "nexus-control",
+ "nexus-webcam",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
@@ -2473,6 +2474,14 @@ dependencies = [
  "rustls",
  "sha2 0.10.9",
  "tokio",
+]
+
+[[package]]
+name = "nexus-webcam"
+version = "0.1.0-dev"
+dependencies = [
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

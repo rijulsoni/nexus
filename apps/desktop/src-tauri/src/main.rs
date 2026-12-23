@@ -793,7 +793,21 @@ fn cancel_pair(app: State<'_, App>) {
     }
 }
 
+/// NEXUS that Windows started as administrator does only this one thing and ends.
+#[cfg(windows)]
+fn set_up_webcam() {
+    use nexus_platform::webcam;
+    let result = match std::env::args().nth(1).as_deref() {
+        Some(webcam::INSTALL) => webcam::install(),
+        Some(webcam::REMOVE) => webcam::remove(),
+        _ => return,
+    };
+    std::process::exit(result.is_err().into());
+}
+
 fn main() {
+    #[cfg(windows)]
+    set_up_webcam();
     tauri::Builder::default()
         // Otherwise the window registers for raw keyboard input while it is in front, and then
         // Windows keeps every key from the hook that sends them to the other computer.
@@ -846,6 +860,7 @@ fn main() {
             camera::camera_stop,
             camera::camera_next,
             camera::camera_decline,
+            camera::camera_webcam,
             clip::clip_status,
             clip::clip_set,
             clip::open_paste_settings,

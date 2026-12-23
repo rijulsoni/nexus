@@ -567,7 +567,7 @@ impl Painter {
     }
 }
 
-struct Encoder {
+pub(crate) struct Encoder {
     size: (i32, i32),
     encoder: IMFTransform,
     /// Tells when it wants a picture and when it has video. Absent in software.
@@ -602,7 +602,7 @@ impl Encoder {
         Self::software(size)
     }
 
-    fn software(size: (i32, i32)) -> Done<Self> {
+    pub(crate) fn software(size: (i32, i32)) -> Done<Self> {
         // SAFETY: the class makes such objects.
         let encoder =
             unsafe { CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER)? };
@@ -703,7 +703,7 @@ impl Encoder {
         Ok(frames)
     }
 
-    fn encode_memory(&mut self, picture: &[u8]) -> Done<Vec<Frame>> {
+    pub(crate) fn encode_memory(&mut self, picture: &[u8]) -> Done<Vec<Frame>> {
         // SAFETY: the buffer is as large as the picture, and let go of before it is used.
         unsafe {
             let buffer = MFCreateMemoryBuffer(picture.len() as u32)?;
@@ -871,7 +871,7 @@ fn chips() -> Done<Vec<IMFActivate>> {
     }
 }
 
-fn kind(form: &GUID, (width, height): (i32, i32)) -> Done<IMFMediaType> {
+pub(crate) fn kind(form: &GUID, (width, height): (i32, i32)) -> Done<IMFMediaType> {
     let two = |first: i32, second: i32| (first as u64) << 32 | second as u64;
     // SAFETY: plain values of the types that Windows documents.
     unsafe {
@@ -916,7 +916,7 @@ fn wishes(encoder: &IMFTransform, bits: u32) {
     }
 }
 
-fn bytes(sample: &IMFSample) -> Done<Vec<u8>> {
+pub(crate) fn bytes(sample: &IMFSample) -> Done<Vec<u8>> {
     // SAFETY: the bytes are only read until they are let go of.
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer()?;

@@ -40,7 +40,7 @@ let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
 // ?camera opens with the camera of the other computer.
-let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, note: null as object | null };
+let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, webcam_supported: true, webcam: false, note: null as object | null };
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
@@ -101,7 +101,10 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       camera_ = { ...camera_, outgoing: null };
       return;
     case "camera_decline":
-      camera_ = { ...camera_, incoming: null };
+      camera_ = { ...camera_, incoming: null, webcam: false };
+      return;
+    case "camera_webcam":
+      camera_ = { ...camera_, webcam: args.on as boolean };
       return;
     case "status":
       return {

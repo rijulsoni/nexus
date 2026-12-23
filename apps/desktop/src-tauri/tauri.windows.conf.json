@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeDevCommand": "npm run webcam && npm run dev",
+    "beforeBuildCommand": "npm run webcam && npm run build"
+  },
+  "bundle": {
+    "resources": {
+      "webcam/nexus_webcam.dll": "nexus_webcam.dll"
+    }
+  }
+}

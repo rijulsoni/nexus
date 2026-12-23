@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "webcam": "node scripts/webcam.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

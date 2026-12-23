@@ -6,9 +6,18 @@ import { place, Player } from "./screen";
 export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => string; onWatch: () => void; refresh: () => Promise<void> }) {
   const { camera, nameOf, refresh } = props;
   const [seen, setSeen] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   if (!camera) return null;
   const { outgoing, incoming } = camera;
   const note = camera.note && !outgoing ? camera.note : null;
+  const use = async (on: boolean) => {
+    setBusy(true);
+    setError(undefined);
+    await api.cameraWebcam(on).catch((reason) => setError(String(reason)));
+    await refresh();
+    setBusy(false);
+  };
   const text = note && JSON.stringify(note);
   if (!outgoing && !incoming && (!text || text === seen)) return null;
   return (
@@ -23,7 +32,22 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
         <div className="line">
           <span className="grow" role="status"><b>{nameOf(incoming)}</b> shows you its camera.</span>
           <button onClick={() => void api.cameraDecline().then(refresh)}>Decline</button>
+          {camera.webcam_supported && !camera.webcam && (
+            <button disabled={busy} onClick={() => void use(true)}>{busy ? "Getting ready…" : "Use as webcam"}</button>
+          )}
           <button className="primary" onClick={props.onWatch}>Watch</button>
+        </div>
+      )}
+      {incoming && camera.webcam && (
+        <div className="line">
+          <span className="grow" role="status">Choose <b>NEXUS Camera</b> as the camera in Zoom, Meet or another program.</span>
+          <button disabled={busy} onClick={() => void use(false)}>Stop webcam</button>
+        </div>
+      )}
+      {incoming && error && (
+        <div className="line">
+          <span className="grow" role="alert">{error}</span>
+          <button onClick={() => setError(undefined)}>Close</button>
         </div>
       )}
       {note && text !== seen && (

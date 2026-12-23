@@ -1,0 +1,18 @@
+[package]
+name = "nexus-webcam"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Windows loads the library itself into its camera service. NEXUS uses the rest as a crate.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
+windows-core = "0.61"

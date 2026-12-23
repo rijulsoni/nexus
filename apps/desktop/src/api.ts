@@ -62,6 +62,9 @@ export type Camera = {
   supported: boolean;
   outgoing: string | null;
   incoming: string | null;
+  /** Whether programs on this computer can use the incoming one, and whether they can now. */
+  webcam_supported: boolean;
+  webcam: boolean;
   note: { peer: string; text: string } | null;
 };
 export type Timing = { samples: number; p50: number; p95: number };
@@ -135,6 +138,7 @@ export const api = {
   cameraStart: (fingerprint: string) => call<void>("camera_start", { fingerprint }),
   cameraStop: () => call<void>("camera_stop"),
   cameraDecline: () => call<void>("camera_decline"),
+  cameraWebcam: (on: boolean) => call<void>("camera_webcam", { on }),
   /** Like `screenStart`, for the camera of the other computer. Resolves once it is off. */
   async cameraWatch(onPicture: (message: Uint8Array) => Promise<boolean>) {
     if (isPreview) return (await import("./preview")).camera(onPicture);
