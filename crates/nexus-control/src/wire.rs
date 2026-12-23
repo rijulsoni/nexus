@@ -131,4 +131,7 @@ pub struct Answer {
     /// Where the pointer left, like `Enter::height`.
     #[prost(double, tag = "3")]
     pub height: f64,
+    /// How many displays can be seen, once the screen is shown.
+    #[prost(uint32, tag = "4")]
+    pub displays: u32,
 }

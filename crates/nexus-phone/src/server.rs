@@ -1,11 +1,11 @@
 use crate::{
-    files::Incoming,
     input::{self, Control, Job},
     outbox::{name_of, Outgoing, Queue, Sending, Sent},
     FromPhone, ToPhone, NOISE, PROLOGUE,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::{SinkExt, StreamExt};
+use nexus_core::files::Incoming;
 use snow::TransportState;
 use std::{
     io::{Error, ErrorKind},
@@ -299,8 +299,13 @@ impl Inbox {
     async fn begin(&mut self, folder: &Arc<Path>, name: String, size: u64) -> Step {
         self.0 = None;
         let folder = folder.clone();
-        self.step(move || Incoming::create(&folder, &name, size))
-            .await
+        self.step(move || {
+            if size > crate::outbox::MAX_SIZE {
+                return Err(std::io::Error::other("the file is larger than 4 GB"));
+            }
+            Incoming::create(&folder, &name, size)
+        })
+        .await
     }
     async fn add(&mut self, bytes: Vec<u8>) -> Step {
         // The rest of a file that already failed is still on its way.

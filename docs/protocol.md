@@ -28,7 +28,7 @@ Each WebSocket binary frame is one Noise message. The phone sends the first hand
 - Pointer movement travels in datagrams that hold the total movement since the lease began, so a lost one is made up for by the next. Every stream message repeats that total, so a click lands where the pointer was.
 - Keys are USB HID usages, which name the physical key. `Request` may say which system the controlling computer runs, and the controlled one then translates shortcuts if its own differs. A repeated key-down means the key is still held.
 - `Request` names the edge of the controlled computer that leads back. When the pointer is pushed over it, the controlled computer sends the lease again with the height, from 0 to 1, and carries out nothing until `Enter`, which says at what height the pointer comes in again. The lease and the beats go on meanwhile. The pointer does not leave while a key or button is held.
-- With `screen` in the `Request`, the controlling computer opens one more bidirectional stream after the lease and writes the room it has for the picture. The other computer answers with video of its main display: for each picture one byte, 1 if it needs none before it, a four-byte big-endian length of at most 8 MiB, and H.264 with start codes. The viewer writes a 1 for each picture it has dealt with, and at most four are on their way without one. It writes a 2, then its width and height in pixels as two bytes each, big-endian, first of all and whenever they change. The pictures fit into that. `Point` then places the pointer on that display, from 0 to 1 in each direction. The end of either stream ends control.
+- With `screen` in the `Request`, the controlling computer opens one more bidirectional stream after the lease and writes the room it has for the picture. The other computer answers with video of one display, at first the main one: for each picture one byte, 1 if it needs none before it, a four-byte big-endian length of at most 8 MiB, and H.264 with start codes. The viewer writes a 1 for each picture it has dealt with, and at most four are on their way without one. It writes a 2, then its width and height in pixels as two bytes each, big-endian, and the number of the display it wants as one byte, first of all and whenever they change. The pictures fit into that. Display 0 is the main one, a number that does not exist means that one too, and the answer with the lease says how many there are. `Point` then places the pointer on that display, from 0 to 1 in each direction. The end of either stream ends control.
 - A beat goes out every 250 ms. After 1.5 seconds without a message the controlled computer ends the lease.
 
 ## Long-lived sessions
@@ -37,11 +37,20 @@ ALPN `nexus-session/1` uses the same framing, Envelope and ordering rules on one
 
 The listener checks trust before accepting and on every message. It keeps one session per certificate. Application close codes are 0 for a normal end, 1 when trust was removed and 2 when a newer session from the same device took over. The client does not retry after codes 1 and 2 or after a TLS rejection. Any other failure is retried after 1, 2, 4, 8, 16 and then 30 seconds, plus up to 25 percent. The delay resets once a session has lasted ten seconds.
 
-## Copied text
+## Copied text and pictures
 
-Text copied on one computer goes to the other on one-way QUIC streams of an authenticated session, one message per stream, in either direction. A message is `Sharing` (on or off) or `Text` (UTF-8, at most 1 MiB).
+What is copied on one computer goes to the other on one-way QUIC streams of an authenticated session, one message per stream, in either direction. A message is `Sharing` (on or off), `Text` (UTF-8, at most 1 MiB) or `Picture` (PNG, at most 32 MiB). A version that does not know pictures drops them.
 
 - Each side says when its user turns sharing on or off. The starting state is off.
-- Text is sent only while both sides share, and dropped on arrival if the receiver does not.
-- Only the latest text counts. Nothing is queued, sent again or caught up on after a reconnect.
-- A text that just arrived is not sent back.
+- They are sent only while both sides share, and dropped on arrival if the receiver does not.
+- Only the latest copy counts. Nothing is queued, sent again or caught up on after a reconnect.
+- What just arrived is not sent back.
+
+## Files
+
+Files use one-way streams of an authenticated session as well. Their first byte tells them from copied text: `F` for an offer, `A` for the answers to one. The Rust definitions in `crates/nexus-transport/src/transfer.rs` are authoritative.
+
+- `F`, a four-byte length and `Offer`: a random 16-byte number and 1 to 10,000 files with name, size and the folders they are in, at most 32 deep. A file has at most 64 GiB and an offer 4 MiB. Once accepted, the same stream carries each file in turn, followed by its SHA-256.
+- `A`, the number of the offer, and then messages with a four-byte length: `Asking`, `Accepted`, `Taken` (bytes written so far), and `Saved` or `Failed` with a reason.
+- At most 2 MiB are on their way to the other disk. While the keyboard or a screen uses the session it is 128 KiB, at up to 3 MB a second, and other streams go first.
+- Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.

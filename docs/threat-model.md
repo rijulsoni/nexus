@@ -31,7 +31,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 ### Showing the screen
 
 - The screen is captured only after someone at that computer pressed **Allow** on a question that says so, or let that computer come without being asked, and only until control ends. Trust and the screen lock are checked as for control.
-- Everything on the main display is sent, including notifications and passwords that are shown. The window and macOS both show that it goes on.
+- Everything on the display that is looked at is sent. The viewer can switch to any display of that computer without another question. This includes notifications and passwords that are shown. The window and macOS both show that it goes on.
 - Pictures are sent over the authenticated session only, and never stored on either side.
 
 ### Use without asking
@@ -43,11 +43,18 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - NEXUS accepts connections as soon as it starts while this is on for any computer.
 - The setting is an empty file next to the trusted certificate. Programs that run as this user could create it, just as they could add a trusted certificate.
 
-### Copied text
+### Files between computers
 
-- Sharing is off at every launch. Text moves only while it is on at both computers, trust holds and neither screen is locked. It needs no approval per copy, so a trusted computer that shares can replace what is on this clipboard.
+- Nothing is written before someone at the receiving computer accepts, unless the sender may use that computer without asking. One offer at a time is shown, and none while the screen is locked.
+- Files only become new files in the Downloads folder. Names lose slashes, hidden characters and anything Windows treats as a device. A folder becomes a new folder there, and the names inside are cleaned one by one, so nothing can climb out of it. Links inside a folder are not followed when it is sent. Nothing is replaced or opened.
+- A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
+- Received files carry no mark that they came from elsewhere, so macOS and Windows do not warn before one is opened.
+
+### Copied text and pictures
+
+- Sharing is off at every launch. Copies move only while it is on at both computers, trust holds and neither screen is locked. It needs no approval per copy, so a trusted computer that shares can replace what is on this clipboard.
 - Text copied before sharing was turned on is not sent. Text that programs mark as secret or short-lived, as password managers do, is not read. A password copied from a program that does not mark it is sent like any other text.
-- Only text up to 1 MiB is shared. It is never logged, stored or shown. The latest copied text stays in memory until the next one or until sharing is turned off.
+- Only text up to 1 MiB and pictures up to 32 MiB are shared. They are never logged, stored or shown. A picture that arrives must be a PNG of at most 50 million pixels, and is unpacked by macOS or by the `image` library before it goes on the clipboard. A picture may carry notes of the program it was copied from. The latest copy stays in memory until the next one or until sharing is turned off.
 - On macOS, NEXUS reads the clipboard only after the user has always allowed it, apart from one read when sharing is turned on, which lets macOS ask. That text is dropped.
 
 ### Phone control

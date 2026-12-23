@@ -1,5 +1,7 @@
-//! Sharing copied text with connected computers. Off until the user turns it on, and text
-//! goes only to a computer where it is on as well. Nothing is kept, logged or shown here.
+//! Sharing copied text and pictures with connected computers. Off until the user turns it on,
+//! and they go only to a computer where it is on as well. Nothing is kept, logged or shown here.
+#[cfg(any(target_os = "macos", windows))]
+use crate::files;
 use crate::{text, App, Reply};
 use nexus_transport::{clip::Sharing, control::Connection};
 use serde::Serialize;
@@ -39,7 +41,7 @@ pub fn clip_status(app: State<'_, App>) -> View {
 #[tauri::command]
 pub fn clip_set(app: State<'_, App>, on: bool) -> Reply<()> {
     if on && !cfg!(any(target_os = "macos", windows)) {
-        return Err("Sharing copied text works only on macOS and Windows.".into());
+        return Err("Sharing the clipboard works only on macOS and Windows.".into());
     }
     let mut watching = app.clip.watching.lock().unwrap();
     if watching.is_some() == on {
@@ -93,7 +95,7 @@ mod live {
         clip::{self as board, ClipAccess},
         screen_locked,
     };
-    use nexus_transport::trust;
+    use nexus_transport::{clip::Copied, trust};
     use std::time::Duration;
     use tauri::{async_runtime::spawn, Manager};
 
@@ -123,13 +125,23 @@ mod live {
             }
             seen = version;
             // Reading now would make macOS ask after every single copy.
-            if blocked().is_some() {
+            if board::is_ours(version) || blocked().is_some() {
                 continue;
             }
-            if let Some(text) = board::read() {
-                if run.load(Ordering::SeqCst) {
-                    sharing.copied(&text);
-                }
+            // Programs often add a picture of the text, which is not what people mean.
+            let text = board::read().filter(|text| !text.is_empty());
+            let picture = if text.is_none() {
+                board::read_picture()
+            } else {
+                None
+            };
+            if !run.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(text) = text {
+                sharing.copied(&text);
+            } else if let Some(picture) = picture {
+                sharing.copied_picture(picture);
             }
         }
     }
@@ -137,12 +149,23 @@ mod live {
     /// Share with the computer at the other end for as long as it stays connected.
     pub fn welcome(handle: &AppHandle, peer: String, connection: Connection) {
         let sharing = handle.state::<App>().clip.sharing.clone();
+        let handle = handle.clone();
         spawn(async move {
             let allowed = || trust::get(&peer).is_ok() && !screen_locked();
-            let write = |text: String| {
-                let _ = board::write(&text);
+            let write = |copied| match copied {
+                Copied::Text(text) => drop(board::write(&text)),
+                // Unpacking a large one takes a moment.
+                Copied::Picture(png) => {
+                    std::thread::spawn(move || board::write_picture(&png));
+                }
             };
-            sharing.run(&peer, &connection, allowed, write).await;
+            let other = |kind, stream| {
+                let transfers = handle.state::<App>().files.transfers.clone();
+                let from = connection.clone();
+                let offer = async move { transfers.arrived(&from, kind, stream).await };
+                files::arrived(&handle, peer.clone(), offer);
+            };
+            sharing.run(&peer, &connection, allowed, write, other).await;
         });
     }
 }

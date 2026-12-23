@@ -4,7 +4,6 @@
 //! prove they know it in a Noise handshake, and everything after that is encrypted. Turning
 //! the feature off, or restarting the app, makes every earlier code useless.
 mod apps;
-mod files;
 mod input;
 mod outbox;
 mod server;

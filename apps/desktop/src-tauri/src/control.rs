@@ -6,13 +6,13 @@ use crate::show;
 use crate::{split_permission, text, App, Reply};
 use nexus_control::{Button, Event, Frame};
 use nexus_transport::{
-    control::{Connection, Taken},
+    control::{Connection, Room, Taken},
     trust,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -92,9 +92,11 @@ struct Outgoing {
     on_left: Option<bool>,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
+    /// How many displays it has.
+    displays: u32,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
-    room: Option<watch::Sender<(u16, u16)>>,
+    room: Option<watch::Sender<Room>>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -116,6 +118,7 @@ struct Target {
     granted: bool,
     driving: bool,
     screen: bool,
+    displays: u32,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -146,6 +149,7 @@ impl Control {
                 granted: outgoing.granted,
                 driving: outgoing.driving,
                 screen: outgoing.input.is_some(),
+                displays: outgoing.displays,
             }),
             note: self.note.clone(),
         }
@@ -266,7 +270,7 @@ pub async fn screen_start(
     handle: AppHandle,
     app: State<'_, App>,
     fingerprint: String,
-    room: (u16, u16),
+    room: Room,
 ) -> Reply<()> {
     let connection = app
         .connection(&fingerprint)
@@ -368,7 +372,7 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
 
 /// The page has a different number of pixels for the picture now.
 #[tauri::command]
-pub fn screen_room(app: State<'_, App>, room: (u16, u16)) {
+pub fn screen_room(app: State<'_, App>, room: Room) {
     let state = app.control.lock().unwrap();
     if let Some(now) = state.outgoing.as_ref().and_then(|now| now.room.as_ref()) {
         let _ = now.send(room);
@@ -466,7 +470,7 @@ fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn look(_: AppHandle, _: String, _: (u16, u16), _: Connection) -> Reply<()> {
+fn look(_: AppHandle, _: String, _: Room, _: Connection) -> Reply<()> {
     Err("Using another computer through its screen works only on macOS and Windows.".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
@@ -512,12 +516,7 @@ mod live {
         Ok(())
     }
 
-    pub fn look(
-        handle: AppHandle,
-        peer: String,
-        room: (u16, u16),
-        connection: Connection,
-    ) -> Reply<()> {
+    pub fn look(handle: AppHandle, peer: String, room: Room, connection: Connection) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (id, stopped) = begin(&handle, &peer, Some(events), None)?;
         let (give, next) = mpsc::unbounded_channel();
@@ -540,6 +539,12 @@ mod live {
         spawn(async move {
             let show = |turn| match turn {
                 Turn::Granted => mark(&handle, id, true),
+                Turn::Displays(count) => {
+                    let app = handle.state::<App>();
+                    if let Some(now) = &mut app.control.lock().unwrap().outgoing {
+                        now.displays = count;
+                    };
+                }
                 // Fails once the page is gone, and then this ends too.
                 Turn::Picture(frame, taken) => drop(give.send((frame, taken))),
                 Turn::Back { .. } => {}
@@ -580,6 +585,7 @@ mod live {
             driving: false,
             on_left,
             input,
+            displays: 0,
             pictures: None,
             room: None,
             stop,
@@ -706,7 +712,7 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
-                News::Turn(Turn::Picture(..)) => {}
+                News::Turn(Turn::Displays(_) | Turn::Picture(..)) => {}
                 News::Ended(why) => return why,
             }
             mark(handle, id, captured.is_some());
@@ -726,13 +732,23 @@ mod live {
         });
     }
 
-    fn screen() -> Reply<Pictures> {
+    /// `display` gets the number of the one that is looked at.
+    fn screen(display: &Arc<AtomicU8>) -> Reply<Pictures> {
+        let display = display.clone();
         let (give, frames) = mpsc::channel(1);
         let share =
             nexus_platform::ScreenShare::start(move |frame| give.blocking_send(frame).is_ok());
+        // Showing ends once both of these are gone.
+        let share = Arc::new(share);
+        let same = share.clone();
         Ok(Pictures {
             frames,
-            resize: Box::new(move |width, height| share.resize(width, height)),
+            resize: Box::new(move |room| {
+                display.store(room.2, Ordering::SeqCst);
+                share.resize(room)
+            }),
+            displays: nexus_platform::display_count() as u32,
+            quality: Box::new(move |part| same.quality(part)),
         })
     }
 
@@ -751,6 +767,7 @@ mod live {
     struct Noticed {
         inner: SystemInjector,
         presence: Arc<Presence>,
+        display: Arc<AtomicU8>,
     }
     impl nexus_control::Injector for Noticed {
         fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
@@ -773,6 +790,7 @@ mod live {
             self.inner.enter(side, height)
         }
         fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.inner.display = self.display.load(Ordering::SeqCst);
             self.inner.point(x, y)
         }
         fn left(&mut self) {
@@ -819,6 +837,8 @@ mod live {
         let stopped = async {
             let _ = stopped.await;
         };
+        let display = Arc::new(AtomicU8::new(0));
+        let screen = || screen(&display);
         let injector = || {
             let peer = peer.to_owned();
             let presence = Arc::new(Presence::default());
@@ -834,6 +854,7 @@ mod live {
             Ok(Noticed {
                 inner: SystemInjector::default(),
                 presence,
+                display: display.clone(),
             })
         };
         control::host(

@@ -24,9 +24,9 @@ export function usageOf(code: string): number | undefined {
 }
 
 /** How many pixels of the display the picture can have. */
-export function roomIn(box: Element): Room {
+export function roomIn(box: Element, display = 0): Room {
   const { width, height } = box.getBoundingClientRect();
-  return [Math.floor(width * devicePixelRatio), Math.floor(height * devicePixelRatio)];
+  return [Math.floor(width * devicePixelRatio), Math.floor(height * devicePixelRatio), display];
 }
 
 /**

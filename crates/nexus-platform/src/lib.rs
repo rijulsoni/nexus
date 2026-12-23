@@ -19,6 +19,7 @@ mod mac_screen;
 mod pc;
 #[cfg(any(target_os = "macos", windows))]
 mod reader;
+pub mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod video;
 #[cfg(windows)]
@@ -48,6 +49,12 @@ pub use {
 
 #[cfg(any(target_os = "macos", windows))]
 pub use awake::Awake;
+
+/// How many displays are on.
+#[cfg(any(target_os = "macos", windows))]
+pub fn display_count() -> usize {
+    screens().len()
+}
 
 /// How often capture asks the system whether it should end. Asking takes time during which
 /// input waits, so it must not happen for every event.

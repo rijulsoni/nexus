@@ -113,7 +113,7 @@ export function ControlQuestion(props: { id: number; name: string; screen: boole
   return (
     <Modal title={`Let ${name} ${screen ? "see and control" : "control"} this computer?`} onClose={deny}>
       <p className="muted">
-        {screen && "It will see everything on the main screen. "}
+        {screen && "It will see everything on every screen of this computer. "}
         Its keyboard and mouse will work here, as if someone sat at this computer. They can come
         and go until you press Stop in NEXUS, lock the screen or disconnect.
       </p>

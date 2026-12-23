@@ -37,6 +37,8 @@ pub struct WindowsInjector {
     sent: Option<((f64, f64), Instant)>,
     /// Parts of a wheel unit left over from scrolling.
     rest: (f64, f64),
+    /// The number of the display that `point` means.
+    pub display: u8,
 }
 
 fn send(input: INPUT) -> Result<(), String> {
@@ -162,6 +164,20 @@ pub(crate) fn screens() -> Vec<Screen> {
     list
 }
 
+/// Where the display with that number begins, or the main one if there is none. The main one, which
+/// begins at 0, 0, is the first.
+pub(crate) fn numbered(number: u8) -> Option<(f64, f64)> {
+    let mut all: Vec<_> = screens().iter().map(|one| (one.left, one.top)).collect();
+    all.sort_by(|a, b| {
+        let main = |at: &(f64, f64)| *at != (0., 0.);
+        main(a)
+            .cmp(&main(b))
+            .then(a.0.total_cmp(&b.0))
+            .then(a.1.total_cmp(&b.1))
+    });
+    all.get(usize::from(number)).or(all.first()).copied()
+}
+
 fn all_displays() -> Area {
     // SAFETY: takes plain values and only reads settings.
     let metric = |which| unsafe { GetSystemMetrics(which) };
@@ -205,11 +221,11 @@ impl Injector for WindowsInjector {
         self.place(way_in(side, height, &screens()).ok_or("no display is on")?)
     }
     fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-        // The main display begins at 0, 0.
-        let Area([left, top, right, bottom]) = display_at(0., 0.).ok_or("no display is on")?;
-        let (width, height) = (f64::from(right - left), f64::from(bottom - top));
-        let area = Area([left, top, right, bottom]);
-        self.place(area.nearest(f64::from(left) + x * width, f64::from(top) + y * height))
+        let (left, top) = numbered(self.display).ok_or("no display is on")?;
+        let area = display_at(left, top).ok_or("no display is on")?;
+        let Area([_, _, right, bottom]) = area;
+        let (width, height) = (f64::from(right) - left, f64::from(bottom) - top);
+        self.place(area.nearest(left + x * width, top + y * height))
     }
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         keyboard(usage, press != Press::Up).map_or(Ok(()), send)

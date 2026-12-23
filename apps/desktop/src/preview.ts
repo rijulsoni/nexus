@@ -25,6 +25,17 @@ let control: { supported: boolean; asked: object | null; hosted: string | null; 
 // Sample copied text: macOS asks until settings were opened, the other computer joins later.
 let clip = { supported: true, on: false, blocked: "asks" as string | null, partners: [] as string[] };
 let unattended: string[] = [];
+let itself = false;
+// Sample files. ?files opens with an offer.
+const offered = { id: 1, peer: hex(11), names: ["Trip (folder)", "Plan.pdf"], more: 0, count: 42, size: 7_340_032 };
+let files: Record<string, unknown> = {
+  asked: new URLSearchParams(location.search).has("files") ? offered : null, incoming: null, outgoing: null, ended: null,
+};
+function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
+  files = { ...files, asked: null, ended: null, [way]: { peer, name: way === "outgoing" ? null : "Plan.pdf", percent: 0, waiting: 1 } };
+  setTimeout(() => files[way] && (files = { ...files, [way]: { peer, name: "Plan.pdf", percent: 45, waiting: 1 } }), 1000);
+  setTimeout(() => files[way] && (files = { ...files, [way]: null, ended: { peer, incoming: way === "incoming", count: 2, error: null } }), 4000);
+}
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
@@ -33,7 +44,7 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true } };
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2 } };
   const canvas = new OffscreenCanvas(1280, 800);
   const draw = canvas.getContext("2d")!;
   const encoder = new VideoEncoder({
@@ -144,6 +155,8 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;
     case "screen_room":
+      ((window as unknown as { rooms?: unknown[] }).rooms ??= []).push(args.room);
+      return;
     case "full_screen":
     case "open_screen_settings":
       return;
@@ -167,6 +180,26 @@ export async function call(command: string, args: Record<string, unknown> = {}):
         listening = true;
       }
       return null;
+    case "files_status":
+      return { ...files };
+    case "files_send":
+      return moveFiles("outgoing", args.fingerprint);
+    case "files_answer":
+      if (args.accept) return moveFiles("incoming", hex(11));
+      files = { ...files, asked: null };
+      return;
+    case "files_stop": {
+      const way = args.incoming ? "incoming" : "outgoing";
+      files = { ...files, [way]: null, ended: { peer: hex(11), incoming: args.incoming, count: 2, error: "stopped" } };
+      return;
+    }
+    case "files_show":
+      return;
+    case "opens_itself":
+      return itself;
+    case "set_opens_itself":
+      itself = Boolean(args.on);
+      return;
     case "clip_status":
       return { ...clip, blocked: clip.on ? clip.blocked : null };
     case "clip_set":

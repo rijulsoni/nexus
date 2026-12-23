@@ -23,7 +23,7 @@
 1. Build on the PC and run `cargo test --locked --workspace` there.
 2. On two computers, try typing, shortcuts, drags, double clicks and the escape shortcut for real, with permission.
 
-3. Turn on **Share copied text** on both, then copy and paste each way, also after a reconnect and with a locked screen. On a Mac, check that macOS asks once and that **Open settings** leads to the right list.
+3. Turn on **Share clipboard** on both, then copy and paste each way, also after a reconnect and with a locked screen. On a Mac, check that macOS asks once and that **Open settings** leads to the right list.
 4. Go over the edge and back, with the other computer on the left and on the right, at several heights, with a second display, and while dragging. See whether 150 ms at the edge here and a push of 30 pixels there feel right.
 
 ## To check on the PC

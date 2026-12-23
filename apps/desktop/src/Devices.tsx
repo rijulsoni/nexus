@@ -140,7 +140,7 @@ export function Devices(props: Props) {
           />
           {clip?.supported && (
             <Switch
-              label="Share copied text"
+              label="Share clipboard"
               hint={clipHint()}
               on={clip.on}
               disabled={busy}
@@ -155,7 +155,7 @@ export function Devices(props: Props) {
           {clip?.on && clip.blocked && (
             <div className="line fix" role="status">
               <small>
-                Text can arrive, but macOS won’t let NEXUS send what you copy. In settings,
+                Copies can arrive, but macOS won’t let NEXUS send what you copy. In settings,
                 find NEXUS and always allow it.
               </small>
               <button onClick={() => void change(api.openPasteSettings)}>Open settings</button>
@@ -252,6 +252,16 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     }
   }
 
+  async function sendFiles() {
+    setError(undefined);
+    try {
+      await api.filesSend(target);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    await refreshLinks();
+  }
+
   const other = label.name || "the other computer";
   const outgoing = control?.outgoing?.peer === focus ? control?.outgoing : undefined;
   const note = control?.note?.peer === focus ? control?.note : undefined;
@@ -336,6 +346,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         )}
         {live && control?.supported && !control.outgoing && !control.hosted && (
           <>
+            <button className="quiet" title="Drop a folder on this window to send it" onClick={() => void sendFiles()}>
+              Send files
+            </button>
             <button className="quiet" onClick={() => props.onView(focus)}>
               View screen
             </button>

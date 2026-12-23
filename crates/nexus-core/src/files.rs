@@ -1,28 +1,24 @@
-//! Files a phone sends. They only ever become new files in one folder.
+//! Files that another device sends. They only ever become new files in one folder.
 use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-pub(crate) const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_NAME: usize = 120;
 
 /// A file that is still arriving. Dropping it deletes what came so far.
-pub(crate) struct Incoming {
+pub struct Incoming {
     folder: PathBuf,
     name: String,
     partial: PathBuf,
     file: Option<File>,
     size: u64,
-    pub(crate) received: u64,
+    pub received: u64,
 }
 
 impl Incoming {
-    pub(crate) fn create(folder: &Path, name: &str, size: u64) -> io::Result<Self> {
-        if size > MAX_SIZE {
-            return Err(io::Error::other("the file is larger than 4 GB"));
-        }
+    pub fn create(folder: &Path, name: &str, size: u64) -> io::Result<Self> {
         let mut tag = [0u8; 8];
         getrandom::fill(&mut tag).map_err(io::Error::other)?;
         let partial = folder.join(format!(".nexus-{:016x}.part", u64::from_ne_bytes(tag)));
@@ -40,10 +36,10 @@ impl Incoming {
         })
     }
 
-    pub(crate) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         let received = self.received + bytes.len() as u64;
         if received > self.size {
-            return Err(io::Error::other("the phone sent more than it announced"));
+            return Err(io::Error::other("more arrived than was announced"));
         }
         let file = self
             .file
@@ -54,12 +50,12 @@ impl Incoming {
         Ok(())
     }
 
-    pub(crate) fn is_complete(&self) -> bool {
+    pub fn is_complete(&self) -> bool {
         self.received == self.size
     }
 
     /// Give the finished file its name, without ever replacing another file.
-    pub(crate) fn finish(mut self) -> io::Result<PathBuf> {
+    pub fn finish(mut self) -> io::Result<PathBuf> {
         // Windows cannot rename a file that is still open.
         drop(self.file.take());
         for number in 1..1000 {
@@ -92,6 +88,20 @@ impl Drop for Incoming {
     }
 }
 
+/// A new folder with a safe name, never one that was there before.
+pub fn fresh_folder(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    let name = safe_name(name);
+    for number in 1..1000 {
+        let path = parent.join(numbered(&name, number));
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("too many folders have this name"))
+}
+
 fn split(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(at) if at > 0 && name.len() - at <= 12 => name.split_at(at),
@@ -107,8 +117,8 @@ fn numbered(name: &str, number: u32) -> String {
     format!("{stem} {number}{extension}")
 }
 
-/// A visible, plain file name, whatever the phone sent.
-fn safe_name(name: &str) -> String {
+/// A visible, plain file name, whatever the other device sent.
+pub fn safe_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let name: String = name
         .chars()

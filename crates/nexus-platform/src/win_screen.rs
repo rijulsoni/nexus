@@ -2,7 +2,10 @@
 //! graphics chip brings it to the right size, and its encoder makes the video. Without such an
 //! encoder Windows does that part in software. One thread does it all in turn, so that a slow
 //! network makes the video less smooth but never late.
-use crate::video::{fit, tidy, AGAIN, BITS, PAUSE, RATE, USUAL};
+use crate::{
+    video::{bits, fit, tidy, Room, AGAIN, PAUSE, RATE, USUAL},
+    win_input::numbered,
+};
 use nexus_control::Frame;
 use std::{
     mem::ManuallyDrop,
@@ -43,7 +46,8 @@ const FIRST: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct Wish {
-    room: Option<(u16, u16)>,
+    room: Option<Room>,
+    share: Option<f32>,
     stop: bool,
 }
 type Wishes = Arc<Mutex<Wish>>;
@@ -62,8 +66,12 @@ impl Drop for ScreenShare {
 impl ScreenShare {
     /// Makes the pictures fit into so many pixels. Those that the viewer need not scale are the
     /// sharpest, and smaller ones are also faster.
-    pub fn resize(&self, width: u16, height: u16) {
-        wish(&self.0).room = Some((width, height));
+    pub fn resize(&self, room: Room) {
+        wish(&self.0).room = Some(room);
+    }
+    /// How much of the usual data each picture may take, up to 1. For slow networks.
+    pub fn quality(&self, share: f32) {
+        wish(&self.0).share = Some(share);
     }
     /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
     /// false once nobody is watching.
@@ -106,6 +114,7 @@ fn share(wishes: &Wishes, give: Give) -> Result<(), String> {
     let _media = Media::start().map_err(|error| format!("Windows has no video ready ({error})"))?;
     let mut now = Now {
         room: USUAL,
+        share: 1.,
         encoder: 0,
         shown: Instant::now(),
         patience: FIRST,
@@ -113,7 +122,8 @@ fn share(wishes: &Wishes, give: Give) -> Result<(), String> {
     loop {
         // Everything begins anew when the display was taken away, because it may be another one.
         let error = match show(wishes, &mut now, give) {
-            Ok(()) => return Ok(()),
+            Ok(true) => continue,
+            Ok(false) => return Ok(()),
             Err(error) => error,
         };
         if now.shown.elapsed() > now.patience {
@@ -128,32 +138,47 @@ fn share(wishes: &Wishes, give: Give) -> Result<(), String> {
 
 /// What stays when everything begins anew.
 struct Now {
-    room: (u16, u16),
+    room: Room,
+    share: f32,
     /// The first encoder that is worth trying.
     encoder: usize,
     shown: Instant,
     patience: Duration,
 }
 
-/// Ends well when sharing stops or nobody watches.
-fn show(wishes: &Wishes, now: &mut Now, give: Give) -> Done<()> {
-    let mut screen = Screen::open()?;
+/// Ends well when sharing stops or nobody watches, or with true when the viewer wants another
+/// display.
+fn show(wishes: &Wishes, now: &mut Now, give: Give) -> Done<bool> {
+    let mut screen = Screen::open(now.room.2)?;
     let mut work: Option<(Painter, Encoder)> = None;
     let (mut again, mut misses) = (0, 0);
     let mut due = Instant::now();
     loop {
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
         due = Instant::now() + PACE;
-        let room = {
+        let (room, share) = {
             let mut wish = wish(wishes);
             if wish.stop {
-                return Ok(());
+                return Ok(false);
             }
-            wish.room.take()
+            (wish.room.take(), wish.share.take())
         };
-        let mut drawn = screen.next(if again > 0 { PAUSE } else { LOOK })?;
-        if let Some(room) = room.filter(|room| *room != now.room) {
+        if let Some(share) = share {
+            now.share = share;
+            if let Some((_, encoder)) = &work {
+                encoder.set_share(share);
+            }
+        }
+        let room = room.filter(|room| *room != now.room);
+        if let Some(room) = room {
+            let other = room.2 != now.room.2;
             now.room = room;
+            if other {
+                return Ok(true);
+            }
+        }
+        let mut drawn = screen.next(if again > 0 { PAUSE } else { LOOK })?;
+        if room.is_some() {
             work = None;
             drawn = true;
         }
@@ -181,6 +206,7 @@ fn show(wishes: &Wishes, now: &mut Now, give: Give) -> Done<()> {
                 let size = fit(width, height, 1., now.room);
                 let painter = Painter::new(&screen.device, desktop, screen.turned, size)?;
                 let encoder = Encoder::best(&screen.device, size, &mut now.encoder)?;
+                encoder.set_share(now.share);
                 misses = 0;
                 drawn = true;
                 none.insert((painter, encoder))
@@ -210,7 +236,7 @@ fn show(wishes: &Wishes, now: &mut Now, give: Give) -> Done<()> {
         }
         for frame in frames {
             if !give(Ok(frame)) {
-                return Ok(());
+                return Ok(false);
             }
         }
     }
@@ -225,8 +251,8 @@ struct Screen {
     desktop: Option<ID3D11Texture2D>,
 }
 impl Screen {
-    fn open() -> Done<Self> {
-        let (adapter, output) = main_display()?;
+    fn open(number: u8) -> Done<Self> {
+        let (adapter, output) = display(number)?;
         let (device, context) = device(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN)?;
         // SAFETY: valid objects.
         let copies = unsafe { output.DuplicateOutput(&device)? };
@@ -304,8 +330,9 @@ impl Screen {
     }
 }
 
-/// The one that begins at the origin, with the graphics chip that it is connected to.
-fn main_display() -> Done<(IDXGIAdapter, IDXGIOutput1)> {
+/// The display with that number, with the graphics chip that it is connected to.
+fn display(number: u8) -> Done<(IDXGIAdapter, IDXGIOutput1)> {
+    let wanted = numbered(number);
     // SAFETY: valid objects. Each list ends with an error.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -313,7 +340,8 @@ fn main_display() -> Done<(IDXGIAdapter, IDXGIOutput1)> {
             for output in (0..).map_while(|index| adapter.EnumOutputs(index).ok()) {
                 let about = output.GetDesc()?;
                 let place = about.DesktopCoordinates;
-                if about.AttachedToDesktop.as_bool() && (place.left, place.top) == (0, 0) {
+                let place = Some((f64::from(place.left), f64::from(place.top)));
+                if about.AttachedToDesktop.as_bool() && place == wanted {
                     return Ok((adapter, output.cast()?));
                 }
             }
@@ -536,6 +564,7 @@ impl Painter {
 }
 
 struct Encoder {
+    size: (i32, i32),
     encoder: IMFTransform,
     /// Tells when it wants a picture and when it has video. Absent in software.
     events: Option<IMFMediaEventGenerator>,
@@ -600,7 +629,7 @@ impl Encoder {
                 Ok(()) => (input[0], output[0]),
                 Err(_) => (0, 0),
             };
-            let bits = (BITS * size.0 * size.1) as u32;
+            let bits = bits(size, 1.);
             // Some take these only before they know the video, others only after.
             wishes(&encoder, bits);
             let video = kind(&MFVideoFormat_H264, size)?;
@@ -617,6 +646,7 @@ impl Encoder {
             encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             Ok(Self {
+                size,
                 encoder,
                 last: events.is_none(),
                 events,
@@ -628,6 +658,15 @@ impl Encoder {
                 begun: Instant::now(),
                 time: -1,
             })
+        }
+    }
+
+    /// An encoder that cannot change on the way keeps what it has.
+    fn set_share(&self, share: f32) {
+        if let Ok(settings) = self.encoder.cast::<ICodecAPI>() {
+            let bits = VARIANT::from(bits(self.size, share));
+            // SAFETY: a valid object, and a value of the type that Windows documents.
+            let _ = unsafe { settings.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bits) };
         }
     }
 

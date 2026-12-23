@@ -12,7 +12,9 @@
 | Show and use | Done: WebCodecs in the app window. Tested with a drawn sample screen in Chrome. Falls back to decoding in software when the video chip gives nothing back, and can fill the screen (F11). The Mac web view reports that it can decode the same video |
 | Windows: watch and use a Mac | Runs. The delay is to be checked again |
 | Windows: show its own screen | Written, never run on a real PC. Desktop Duplication takes the main display, the graphics chip scales it, and Media Foundation encodes H.264 on the video chip, or in software if no chip does it in time |
-| Second display, sound, adapting the bit rate | Open |
+| Less data per picture on a slow network | Done: when pictures are shown late, each gets less data, down to a tenth, and more again once they are on time. Tested with a simulated network and the encoder of a Mac, not on a slow connection |
+| Other displays | Written for both systems. **Next display** shows the next one, and clicks land there. Only the switching itself is tested; never run with two real displays |
+| Sound | Open |
 
 ## From another place
 
@@ -20,7 +22,9 @@ Sessions need an address that reaches the other computer. A private network such
 
 For a computer nobody sits at, turn on **It may use this computer without asking** there, in the details of the computer that will use it. It then stays awake and unlocked while NEXUS runs. This has not been tried between two computers.
 
-Still missing: NEXUS does not start by itself when the computer does, a locked screen cannot be unlocked from elsewhere, and a closed lid puts most laptops to sleep.
+**Open when you log in** in Settings starts NEXUS out of sight after a restart, once someone has logged in.
+
+Still missing: a locked screen cannot be unlocked from elsewhere, and a closed lid puts most laptops to sleep.
 
 ## To check on two computers
 

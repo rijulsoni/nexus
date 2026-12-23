@@ -1,7 +1,10 @@
 //! Turns the main display of this Mac into H.264 video. ScreenCaptureKit takes the pictures
 //! and the video chip encodes them. Only the newest picture waits, so a slow network makes
 //! the video less smooth but never late.
-use crate::video::{fit, AGAIN, BITS, PAUSE, RATE, START, USUAL};
+use crate::{
+    mac_input::display_numbers,
+    video::{bits, fit, Room, AGAIN, PAUSE, RATE, START, USUAL},
+};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use nexus_control::Frame;
@@ -52,7 +55,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 extern "C" {
     static kCGColorSpaceSRGB: &'static CFString;
     static kCGDisplayStreamYCbCrMatrix_ITU_R_709_2: &'static CFString;
-    fn CGMainDisplayID() -> u32;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
 }
@@ -76,14 +78,17 @@ struct Slot {
 #[derive(Default)]
 struct Waiting {
     picture: Option<Picture>,
-    room: Option<(u16, u16)>,
+    room: Option<Room>,
+    share: Option<f32>,
     failed: Option<String>,
     stop: bool,
 }
 enum Next {
     Picture(Picture),
     /// The viewer has that much room now.
-    Room(u16, u16),
+    Room(Room),
+    /// The network carries that share of the usual data now.
+    Share(f32),
     /// Nothing changed for a while.
     Same,
     Stop,
@@ -107,8 +112,11 @@ impl Slot {
             if let Some(reason) = state.failed.take() {
                 return Err(reason);
             }
-            if let Some((width, height)) = state.room.take() {
-                return Ok(Next::Room(width, height));
+            if let Some(room) = state.room.take() {
+                return Ok(Next::Room(room));
+            }
+            if let Some(share) = state.share.take() {
+                return Ok(Next::Share(share));
             }
             if let Some(picture) = state.picture.take() {
                 return Ok(Next::Picture(picture));
@@ -172,8 +180,12 @@ impl Drop for ScreenShare {
 impl ScreenShare {
     /// Makes the pictures fit into so many pixels. Those that the viewer need not scale are the
     /// sharpest, and smaller ones are also faster.
-    pub fn resize(&self, width: u16, height: u16) {
-        self.0.change(|state| state.room = Some((width, height)));
+    pub fn resize(&self, room: Room) {
+        self.0.change(|state| state.room = Some(room));
+    }
+    /// How much of the usual data each picture may take, up to 1. For slow networks.
+    pub fn quality(&self, share: f32) {
+        self.0.change(|state| state.share = Some(share));
     }
     /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
     /// false once nobody is watching.
@@ -194,38 +206,54 @@ fn share(
     slot: &Arc<Slot>,
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
 ) -> Result<(), String> {
-    let display = main_display()?;
-    // SAFETY: reads plain values.
-    let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
-    let first = slot.state().room.take().unwrap_or(USUAL);
-    let stream = Stream::start(&display, fit(width, height, DENSE, first), slot)?;
-    let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
-    let result = pump(slot, &mut resize, give);
-    drop(stream);
-    result
+    let mut room = slot.state().room.take().unwrap_or(USUAL);
+    loop {
+        let display = display(room.2)?;
+        // SAFETY: reads plain values.
+        let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
+        let stream = Stream::start(&display, fit(width, height, DENSE, room), slot)?;
+        let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
+        let next = pump(slot, room.2, &mut resize, give)?;
+        drop(stream);
+        let Some(next) = next else { return Ok(()) };
+        room = next;
+        // It shows the display from before.
+        slot.change(|state| state.picture = None);
+    }
 }
 
-/// Encodes what arrives until sharing stops or nobody watches.
+/// Encodes what arrives until sharing stops or nobody watches, or until the viewer wants another
+/// display.
 fn pump(
     slot: &Slot,
-    resize: &mut dyn FnMut((u16, u16)),
+    display: u8,
+    resize: &mut dyn FnMut(Room),
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
-) -> Result<(), String> {
+) -> Result<Option<Room>, String> {
     let mut encoder: Option<Encoder> = None;
     let mut last = None;
     let mut again = 0;
+    let mut share = 1.;
     loop {
         match slot.next((again > 0).then_some(PAUSE))? {
             Next::Picture(picture) => {
                 last = Some(picture);
                 again = AGAIN;
             }
-            Next::Room(width, height) => {
-                resize((width, height));
+            Next::Room(room) if room.2 != display => return Ok(Some(room)),
+            Next::Room(room) => {
+                resize(room);
+                continue;
+            }
+            Next::Share(new) => {
+                share = new;
+                if let Some(encoder) = &encoder {
+                    encoder.set_share(share)?;
+                }
                 continue;
             }
             Next::Same => again -= 1,
-            Next::Stop => return Ok(()),
+            Next::Stop => return Ok(None),
         }
         let Some(picture) = &last else { continue };
         // Pictures of the new size come a little after it was asked for.
@@ -235,30 +263,35 @@ fn pump(
         );
         let encoder = match &mut encoder {
             Some(encoder) if encoder.size == size => encoder,
-            old => old.insert(Encoder::new(size.0, size.1)?),
+            old => {
+                let encoder = old.insert(Encoder::new(size.0, size.1)?);
+                encoder.set_share(share)?;
+                encoder
+            }
         };
         if let Some(frame) = encoder.encode(&picture.0)? {
             if !give(Ok(frame)) {
-                return Ok(());
+                return Ok(None);
             }
         }
     }
 }
 
-fn main_display() -> Result<Retained<SCDisplay>, String> {
+/// The main one if there is none with that number.
+fn display(number: u8) -> Result<Retained<SCDisplay>, String> {
     let (tell, told) = mpsc::channel();
     let found = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
             // SAFETY: macOS passes a valid object or null in each place.
             let result = match (unsafe { content.as_ref() }, unsafe { error.as_ref() }) {
                 (Some(content), _) => {
-                    // SAFETY: takes no arguments.
-                    let main = unsafe { CGMainDisplayID() };
+                    let all = display_numbers();
+                    let wanted = all.get(usize::from(number)).or(all.first()).copied();
                     // SAFETY: reads properties of valid objects.
                     let displays = unsafe { content.displays() };
                     let display = displays
                         .iter()
-                        .find(|display| unsafe { display.displayID() } == main);
+                        .find(|display| Some(unsafe { display.displayID() }) == wanted);
                     display.ok_or_else(|| "no display is on".to_owned())
                 }
                 (None, Some(error)) => Err(error.localizedDescription().to_string()),
@@ -451,7 +484,7 @@ impl Encoder {
             for (key, value) in [
                 (
                     kVTCompressionPropertyKey_AverageBitRate,
-                    BITS * width * height,
+                    bits((width, height), 1.) as i32,
                 ),
                 (kVTCompressionPropertyKey_ExpectedFrameRate, RATE),
                 // Nothing gets lost on the way, so whole pictures are hardly needed. Each one is
@@ -462,6 +495,12 @@ impl Encoder {
             }
         }
         Ok(encoder)
+    }
+
+    fn set_share(&self, share: f32) -> Result<(), String> {
+        let bits = CFNumber::new_i32(bits(self.size, share) as i32);
+        // SAFETY: a constant of the framework.
+        self.set(unsafe { kVTCompressionPropertyKey_AverageBitRate }, &bits)
     }
 
     fn set(&self, key: &CFString, value: &CFType) -> Result<(), String> {
@@ -640,7 +679,9 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let shared = slot.clone();
         let pumping = std::thread::spawn(move || {
-            pump(&shared, &mut |_| {}, &mut |frame| tell.send(frame).is_ok())
+            pump(&shared, 0, &mut |_| {}, &mut |frame| {
+                tell.send(frame).is_ok()
+            })
         });
         for _ in 0..=AGAIN {
             told.recv_timeout(PATIENCE).unwrap().unwrap();
@@ -648,7 +689,51 @@ mod tests {
         // Then a screen at rest costs nothing.
         assert!(told.recv_timeout(PAUSE * 5).is_err());
         slot.change(|state| state.stop = true);
-        pumping.join().unwrap().unwrap();
+        assert_eq!(pumping.join().unwrap(), Ok(None));
+
+        // Another size only changes the pictures. Another display takes another stream.
+        slot.change(|state| {
+            state.stop = false;
+            state.room = Some((800, 600, 1));
+        });
+        let mut sizes = 0;
+        let ended = pump(&slot, 0, &mut |_| sizes += 1, &mut |_| true);
+        assert_eq!((ended, sizes), (Ok(Some((800, 600, 1))), 0));
+    }
+
+    #[test]
+    fn a_slow_network_gets_less_data_at_once() {
+        let Ok(mut encoder) = Encoder::new(1280, 800) else {
+            return;
+        };
+        // Noise, which takes all the data it can get.
+        let mut seed = 1u32;
+        let mut second = |encoder: &mut Encoder| {
+            let mut size = 0;
+            for _ in 0..60 {
+                let picture = drawn(1280, 800, 0);
+                unsafe {
+                    CVPixelBufferLockBaseAddress(&picture, CVPixelBufferLockFlags(0));
+                    let start = CVPixelBufferGetBaseAddressOfPlane(&picture, 0).cast::<u8>();
+                    let length = CVPixelBufferGetBytesPerRowOfPlane(&picture, 0) * 800;
+                    for byte in std::slice::from_raw_parts_mut(start, length) {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        *byte = 100 + (seed >> 27) as u8;
+                    }
+                    CVPixelBufferUnlockBaseAddress(&picture, CVPixelBufferLockFlags(0));
+                }
+                let frame = encoder.encode(&picture).unwrap();
+                size += frame.map_or(0, |frame| frame.data.len());
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            size
+        };
+        second(&mut encoder);
+        let usual = second(&mut encoder);
+        encoder.set_share(0.2).unwrap();
+        second(&mut encoder);
+        let less = second(&mut encoder);
+        assert!(less * 2 < usual, "{usual} {less}");
     }
 
     #[test]

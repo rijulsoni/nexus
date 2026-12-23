@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Clip, type Control, type Label, type Link, type Phone, type Status, type Timing } from "./api";
+import { api, isPreview, readLabels, writeLabels, type Clip, type Control, type Files, type Label, type Link, type Phone, type Status, type Timing } from "./api";
 import { ControlQuestion } from "./ControlDialogs";
+import { FilesBar, FilesQuestion } from "./FileTransfers";
 import { Devices, type IdentityState } from "./Devices";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
 import { Viewer } from "./Viewer";
-import { ErrorNote, Icon, type IconName } from "./ui";
+import { ErrorNote, Icon, Switch, type IconName } from "./ui";
 
 const PAGES = { Devices: "devices", Phone: "phone", Diagnostics: "pulse", Settings: "settings" } as const;
 type Page = keyof typeof PAGES;
@@ -20,6 +21,7 @@ export function App() {
   const [phone, setPhone] = useState<Phone>({ kind: "off" });
   const [control, setControl] = useState<Control>();
   const [clip, setClip] = useState<Clip>();
+  const [files, setFiles] = useState<Files>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
   const [error, setError] = useState<string>();
@@ -52,12 +54,14 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl, nextClip] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
         api.clipStatus(),
+        api.filesStatus(),
       ]);
+      setFiles(nextFiles);
       setClip(nextClip);
       setControl(nextControl);
       setLinks(nextLinks);
@@ -142,6 +146,7 @@ export function App() {
           </div>
         )}
         <ErrorNote>{error}</ErrorNote>
+        <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
         {status && page === "Devices" && (
           <Devices
             status={status}
@@ -163,6 +168,14 @@ export function App() {
         {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
         {status && page === "Settings" && <Settings status={status} refresh={refresh} />}
       </main>
+      {files?.asked && !control?.asked && (
+        <FilesQuestion
+          key={files.asked.id}
+          asked={files.asked}
+          name={nameOf(files.asked.peer)}
+          onAnswered={() => void refreshLinks()}
+        />
+      )}
       {control?.asked && (
         <ControlQuestion
           key={control.asked.id}
@@ -277,6 +290,16 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
 
 function Settings({ status, refresh }: { status: Status; refresh: () => Promise<void> }) {
   const [name, setName] = useState(status.name);
+  const [itself, setItself] = useState<boolean>();
+  const [startError, setStartError] = useState<string>();
+  useEffect(() => {
+    api.opensItself().then(setItself, () => {});
+  }, []);
+  async function openItself(on: boolean) {
+    setStartError(undefined);
+    await api.setOpensItself(on).catch((reason) => setStartError(String(reason)));
+    setItself(await api.opensItself());
+  }
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -328,6 +351,16 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
           </span>
         </div>
       </form>
+      <section className="card">
+        <Switch
+          label="Open when you log in"
+          hint="NEXUS then waits in the menu bar, or next to the clock on Windows"
+          on={Boolean(itself)}
+          disabled={itself === undefined}
+          onChange={(on) => void openItself(on)}
+        />
+        <ErrorNote>{startError}</ErrorNote>
+      </section>
     </>
   );
 }

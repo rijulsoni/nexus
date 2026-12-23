@@ -75,8 +75,8 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
         .max_concurrent_bidi_streams(3u8.into())
         .congestion_controller_factory(pace())
         .send_window(UNSENT)
-        // Copied text, one message at a time so that they stay in order.
-        .max_concurrent_uni_streams(1u8.into());
+        // Copied text, files in both directions, and the answers to them.
+        .max_concurrent_uni_streams(8u8.into());
     config.transport_config(Arc::new(limits));
     // A listener that was just stopped can hold its port for a moment.
     for _ in 0..20 {
@@ -111,7 +111,7 @@ fn client(
         .max_concurrent_bidi_streams(2u8.into())
         .congestion_controller_factory(pace())
         .send_window(UNSENT)
-        .max_concurrent_uni_streams(1u8.into());
+        .max_concurrent_uni_streams(8u8.into());
     config.transport_config(Arc::new(limits));
     endpoint.set_default_client_config(config);
     Ok(endpoint)
@@ -286,6 +286,7 @@ mod tests {
 pub mod clip;
 pub mod discovery;
 
+pub mod transfer;
 pub mod trust;
 
 pub mod session;
@@ -344,4 +345,5 @@ pub async fn ping_trusted(address: SocketAddr, fingerprint: &str) -> Result<Repo
     Ok(report)
 }
 
+mod pace;
 pub mod pairing;

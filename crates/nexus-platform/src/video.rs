@@ -6,20 +6,27 @@ use {nexus_control::Frame, std::iter::successors};
 /// The longer side of the video at most. More takes a computer longer than a sixtieth of a second.
 const LONGEST: f64 = 2560.;
 /// The room for the picture until the viewer says how much it has.
-pub const USUAL: (u16, u16) = (1920, 1920);
+pub const USUAL: Room = (1920, 1920, 0);
+/// Width and height in pixels, and the number of the display.
+pub type Room = (u16, u16, u8);
 pub const RATE: i32 = 60;
 /// Bits a second for each pixel. With these, text looks the same before and after.
-pub const BITS: i32 = 7;
+const BITS: f32 = 7.;
 /// How often the last picture is sent again once the screen rests. It gets sharp that way, and
 /// decoders that hold pictures back until more follow let go of it.
 pub const AGAIN: u32 = 15;
 pub const PAUSE: Duration = Duration::from_millis(33);
 pub const START: [u8; 4] = [0, 0, 0, 1];
 
+/// Bits a second for pictures of that size, when the network carries that share of the best.
+pub fn bits((width, height): (i32, i32), share: f32) -> u32 {
+    (BITS * share * (width * height) as f32) as u32
+}
+
 /// The size of the video, to fit into `room`. `dense` is how many pixels the display has at most
 /// for each of `width`. Encoders want even numbers, and the viewer wants no more than it has room
 /// for.
-pub fn fit(width: f64, height: f64, dense: f64, room: (u16, u16)) -> (i32, i32) {
+pub fn fit(width: f64, height: f64, dense: f64, room: Room) -> (i32, i32) {
     let room = (f64::from(room.0.max(320)), f64::from(room.1.max(200)));
     let scale = (LONGEST / width.max(height))
         .min(dense)
@@ -92,14 +99,14 @@ mod tests {
         for (display, dense, room, wanted) in [
             ((1470., 956.), 2., USUAL, (1920, 1248)),
             // Never more than the viewer has room for, on either side.
-            ((1470., 956.), 2., (1920, 1080), (1660, 1080)),
-            ((1470., 956.), 2., (1060, 700), (1060, 688)),
-            ((1080., 1920.), 2., (1920, 1080), (606, 1080)),
+            ((1470., 956.), 2., (1920, 1080, 0), (1660, 1080)),
+            ((1470., 956.), 2., (1060, 700, 0), (1060, 688)),
+            ((1080., 1920.), 2., (1920, 1080, 0), (606, 1080)),
             // Nor more than there is, or than is fast enough.
-            ((800., 600.), 2., (3840, 2160), (1600, 1200)),
-            ((1366., 768.), 1., (2940, 1912), (1366, 768)),
-            ((3840., 2160.), 1., (3840, 2160), (2560, 1440)),
-            ((1470., 956.), 2., (0, 0), (306, 200)),
+            ((800., 600.), 2., (3840, 2160, 0), (1600, 1200)),
+            ((1366., 768.), 1., (2940, 1912, 0), (1366, 768)),
+            ((3840., 2160.), 1., (3840, 2160, 0), (2560, 1440)),
+            ((1470., 956.), 2., (0, 0, 0), (306, 200)),
         ] {
             let (width, height) = display;
             let size = fit(width, height, dense, room);

@@ -1,8 +1,8 @@
-//! Copied text between computers, over a session. Each message is a stream of its own, one at
-//! a time, so they arrive in order. A side sends text only after the other said that it shares.
-use super::{Error, Result};
+//! Copied text and pictures between computers, over a session. Each message is a stream of its own, one at
+//! a time, so they arrive in order. A side sends them only after the other said that it shares.
+use super::{transfer, Error, Result};
 use prost::{Message, Oneof};
-use quinn::Connection;
+use quinn::{Connection, RecvStream};
 use std::{
     collections::{hash_map::RandomState, BTreeMap},
     hash::BuildHasher,
@@ -16,13 +16,17 @@ use tokio::{sync::watch, time::timeout};
 
 /// The longest text that is shared, in bytes.
 pub const LONGEST: usize = 1024 * 1024;
-/// Room for what surrounds the text.
+/// The largest picture that is shared, in bytes of PNG.
+pub const LARGEST_PICTURE: usize = 32 * 1024 * 1024;
+/// Room for what surrounds them.
 const EXTRA: usize = 64;
 const STEP: Duration = Duration::from_secs(30);
+/// For a picture, which takes longer on a slow network.
+const PICTURE_STEP: Duration = Duration::from_secs(120);
 
 #[derive(Clone, PartialEq, Message)]
 struct Wire {
-    #[prost(oneof = "Clip", tags = "1, 2")]
+    #[prost(oneof = "Clip", tags = "1, 2, 3")]
     clip: Option<Clip>,
 }
 
@@ -33,17 +37,42 @@ enum Clip {
     Sharing(bool),
     #[prost(string, tag = "2")]
     Text(String),
+    /// As PNG.
+    #[prost(bytes = "vec", tag = "3")]
+    Picture(Vec<u8>),
+}
+impl Clip {
+    fn is_good(&self) -> bool {
+        match self {
+            Self::Sharing(_) => true,
+            Self::Text(text) => text.len() <= LONGEST,
+            Self::Picture(png) => png.len() <= LARGEST_PICTURE,
+        }
+    }
+}
+
+/// What was copied on another computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Copied {
+    Text(String),
+    /// As PNG, not checked.
+    Picture(Vec<u8>),
 }
 
 /// Completes once the other side has the message.
 async fn send(connection: &Connection, clip: Clip) -> Result<()> {
-    if matches!(&clip, Clip::Text(text) if text.len() > LONGEST) {
-        return Err(Error::other("the text is too long").into());
+    if !clip.is_good() {
+        return Err(Error::other("this is too long").into());
     }
+    let picture = matches!(clip, Clip::Picture(_));
     let body = Wire { clip: Some(clip) }.encode_to_vec();
-    timeout(STEP, async {
+    timeout(if picture { PICTURE_STEP } else { STEP }, async {
         // A version that does not know this allows no such stream, and leaves this waiting.
         let mut tx = connection.open_uni().await?;
+        if picture {
+            // The keyboard and the screen go first.
+            let _ = tx.set_priority(-1);
+        }
         tx.write_all(&body).await?;
         tx.finish()?;
         tx.stopped().await?;
@@ -52,12 +81,26 @@ async fn send(connection: &Connection, clip: Clip) -> Result<()> {
     .await?
 }
 
+enum Got {
+    Clip(Clip),
+    /// A stream that has nothing to do with copied text, and its first byte.
+    Other(u8, RecvStream),
+}
+
 /// The next message. After an error the connection may still be good.
-async fn receive(connection: &Connection) -> Result<Clip> {
+async fn receive(connection: &Connection) -> Result<Got> {
     let mut rx = connection.accept_uni().await?;
-    let body = timeout(STEP, rx.read_to_end(LONGEST + EXTRA)).await??;
-    let clip = Wire::decode(body.as_slice())?.clip;
-    clip.ok_or_else(|| Error::other("unknown message").into())
+    let mut first = [0];
+    timeout(STEP, rx.read_exact(&mut first)).await??;
+    // Messages here begin with the number of a field, which is neither of these.
+    if transfer::KINDS.contains(&first[0]) {
+        return Ok(Got::Other(first[0], rx));
+    }
+    let rest = timeout(PICTURE_STEP, rx.read_to_end(LARGEST_PICTURE + EXTRA)).await??;
+    let clip = Wire::decode([&first, rest.as_slice()].concat().as_slice())?.clip;
+    clip.filter(Clip::is_good)
+        .map(Got::Clip)
+        .ok_or_else(|| Error::other("unknown message").into())
 }
 
 /// Whether this computer shares, and what it copied last. Every connection follows it.
@@ -67,7 +110,7 @@ pub struct Sharing(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
-    /// What every connection should pass on. Only the latest text counts.
+    /// What every connection should pass on. Only the latest copy counts.
     news: watch::Sender<News>,
 }
 
@@ -83,9 +126,9 @@ struct State {
 #[derive(Clone, Default)]
 struct News {
     on: bool,
-    /// Counts texts, so that a connection notices a new one.
+    /// Counts copies, so that a connection notices a new one.
     number: u64,
-    text: Option<Arc<str>>,
+    clip: Option<Arc<Clip>>,
 }
 
 impl Sharing {
@@ -103,7 +146,7 @@ impl Sharing {
         self.state().arrived = None;
         self.0.news.send_modify(|news| {
             news.on = on;
-            news.text = None;
+            news.clip = None;
         });
     }
     /// Connected computers that share too.
@@ -125,23 +168,34 @@ impl Sharing {
         if came_in {
             return;
         }
+        self.pass_on(Clip::Text(text.into()));
+    }
+    /// The same for a picture. The caller leaves out what just came in.
+    pub fn copied_picture(&self, png: Vec<u8>) {
+        if !png.is_empty() && png.len() <= LARGEST_PICTURE {
+            self.pass_on(Clip::Picture(png));
+        }
+    }
+    fn pass_on(&self, clip: Clip) {
         self.0.news.send_if_modified(|news| {
             if news.on {
                 news.number += 1;
-                news.text = Some(text.into());
+                news.clip = Some(Arc::new(clip));
             }
             news.on
         });
     }
 
     /// Share with the computer at the other end until it disconnects. `allowed` covers trust
-    /// and the screen lock, and `write` puts a text on the clipboard here.
+    /// and the screen lock, and `write` puts something on the clipboard here. Files come in the same
+    /// way, so `other` gets the streams that are not for the clipboard.
     pub async fn run(
         &self,
         peer: &str,
         connection: &Connection,
         allowed: impl Fn() -> bool,
-        write: impl Fn(String),
+        write: impl Fn(Copied),
+        other: impl Fn(u8, RecvStream),
     ) {
         /// Forgets the partner however this ends.
         struct Leave<'a>(&'a Sharing, usize);
@@ -165,8 +219,8 @@ impl Sharing {
                 if now.number != given {
                     given = now.number;
                     let wanted = now.on && willing.load(Ordering::SeqCst) && allowed();
-                    if let (true, Some(text)) = (wanted, now.text) {
-                        let _ = send(connection, Clip::Text(text.as_ref().into())).await;
+                    if let (true, Some(clip)) = (wanted, now.clip) {
+                        let _ = send(connection, clip.as_ref().clone()).await;
                     }
                 }
                 if news.changed().await.is_err() {
@@ -177,7 +231,8 @@ impl Sharing {
         let take = async {
             loop {
                 match receive(connection).await {
-                    Ok(Clip::Sharing(on)) => {
+                    Ok(Got::Other(kind, stream)) => other(kind, stream),
+                    Ok(Got::Clip(Clip::Sharing(on))) => {
                         willing.store(on, Ordering::SeqCst);
                         let mut state = self.state();
                         if on {
@@ -186,7 +241,7 @@ impl Sharing {
                             state.partners.remove(&number);
                         }
                     }
-                    Ok(Clip::Text(text)) => {
+                    Ok(Got::Clip(Clip::Text(text))) => {
                         // Windows ends copied text at a zero.
                         let text = text.replace('\0', "");
                         if text.is_empty() || !self.is_on() || !allowed() {
@@ -197,7 +252,12 @@ impl Sharing {
                             let mut state = self.state();
                             state.arrived = Some(state.hasher.hash_one(&text));
                         }
-                        write(text);
+                        write(Copied::Text(text));
+                    }
+                    Ok(Got::Clip(Clip::Picture(png))) => {
+                        if !png.is_empty() && self.is_on() && allowed() {
+                            write(Copied::Picture(png));
+                        }
                     }
                     Err(_) if connection.close_reason().is_some() => return,
                     Err(_) => {}
@@ -242,13 +302,22 @@ mod tests {
         fn join(&self, connection: &Connection) {
             let (me, connection) = (self.clone(), connection.clone());
             tokio::spawn(async move {
-                let write = |text: String| {
+                let write = |copied| {
+                    let text = match copied {
+                        Copied::Text(text) => text,
+                        Copied::Picture(png) => {
+                            let text = format!("picture of {} bytes", png.len());
+                            return me.written.lock().unwrap().push(text);
+                        }
+                    };
                     me.written.lock().unwrap().push(text.clone());
                     // The watcher sees every change, also those made by NEXUS.
                     me.sharing.copied(&text);
                 };
                 let allowed = || !me.locked.load(Ordering::SeqCst);
-                me.sharing.run("peer", &connection, allowed, write).await;
+                me.sharing
+                    .run("peer", &connection, allowed, write, |_, _| {})
+                    .await;
             });
         }
         async fn has(&self, expected: &[&str]) {
@@ -299,6 +368,7 @@ mod tests {
 
         // A locked computer neither takes nor gives.
         b.locked.store(true, Ordering::SeqCst);
+        a.sharing.copied_picture(vec![1; 5]);
         a.sharing.copied("while locked");
         b.sharing.copied("from the locked one");
         b.has(&["one", "two"]).await;
@@ -314,6 +384,9 @@ mod tests {
         // What was copied in between does not follow.
         b.has(&["one", "two"]).await;
         a.has(&["two"]).await;
+        a.sharing.copied_picture(vec![1; LARGEST_PICTURE + 1]);
+        a.sharing.copied_picture(vec![1; 3_000_000]);
+        b.has(&["one", "two", "picture of 3000000 bytes"]).await;
         near.close(0u32.into(), b"");
         a.partners(0).await;
         b.partners(0).await;
@@ -329,6 +402,7 @@ mod tests {
                 Clip::Text("नमक 👋".into()),
                 Clip::Text("x".repeat(LONGEST)),
                 Clip::Text(String::new()),
+                Clip::Picture(vec![7; LARGEST_PICTURE]),
                 Clip::Sharing(false),
             ];
             let sending = async {
@@ -339,7 +413,7 @@ mod tests {
             };
             let receiving = async {
                 for clip in &sent {
-                    assert!(receive(to).await? == *clip);
+                    assert!(matches!(receive(to).await?, Got::Clip(got) if got == *clip));
                 }
                 Ok::<_, Failure>(())
             };
@@ -349,7 +423,10 @@ mod tests {
                 .is_err());
 
             // Too much, or nonsense, is refused without harming the connection.
-            for bad in [vec![0; LONGEST + EXTRA + 1], vec![0xFF; 10], vec![]] {
+            let long = Clip::Text("x".repeat(LONGEST + 1));
+            let long = Wire { clip: Some(long) }.encode_to_vec();
+            let large = vec![0; LARGEST_PICTURE + EXTRA + 1];
+            for bad in [large, long, vec![0xFF; 10], vec![]] {
                 let push = async {
                     let mut tx = from.open_uni().await?;
                     let _ = tx.write_all(&bad).await;
@@ -363,7 +440,7 @@ mod tests {
             }
             let (sent, received) = tokio::join!(send(from, Clip::Sharing(true)), receive(to));
             sent?;
-            assert!(received? == Clip::Sharing(true));
+            assert!(matches!(received?, Got::Clip(Clip::Sharing(true))));
         }
         Ok(())
     }

@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 /// Small enough that replies to the phone slip in between, and a few on the way at once.
 const PIECE: u64 = 32 * 1024;
 const AHEAD: u64 = 4 * PIECE;
@@ -72,7 +73,7 @@ impl Outgoing {
         if !about.is_file() {
             return Err(io::Error::other("this is not a normal file"));
         }
-        if about.len() > crate::files::MAX_SIZE {
+        if about.len() > MAX_SIZE {
             return Err(io::Error::other("the file is larger than 4 GB"));
         }
         Ok(Self {

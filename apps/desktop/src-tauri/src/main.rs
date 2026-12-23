@@ -2,10 +2,12 @@
 //! Dashboard commands. The WebView sends intent; validation and trust stay in Rust.
 mod clip;
 mod control;
+mod files;
 mod overlay;
 mod tray;
 
 use nexus_core::config::{self, Config};
+use nexus_platform::startup;
 use nexus_transport::{
     control::{Connection, Owner},
     discovery, pairing,
@@ -48,6 +50,7 @@ struct App {
     phone: AsyncMutex<Option<nexus_phone::Remote>>,
     control: Mutex<control::Control>,
     clip: clip::Clip,
+    files: files::Files,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
     awake: Mutex<Option<nexus_platform::Awake>>,
@@ -237,6 +240,17 @@ async fn set_name(name: String) -> Reply<()> {
         .map_err(|_| "Use 1 to 64 characters for the name.".to_owned())?;
     let path = config::default_path().map_err(text)?;
     config::save(&path, &config).map_err(text)
+}
+
+/// Whether the system opens NEXUS when the user logs in.
+#[tauri::command]
+async fn opens_itself() -> bool {
+    startup::is_on()
+}
+
+#[tauri::command]
+async fn set_opens_itself(on: bool) -> Reply<()> {
+    startup::set(on).map_err(text)
 }
 
 #[tauri::command]
@@ -654,7 +668,7 @@ fn let_go(handle: &AppHandle) {
     }
 }
 
-/// Files dropped on the window go to the phone while one is connected. Closing the window
+/// Files dropped on the window go to the phone while one is connected, or else to the computer. Closing the window
 /// keeps NEXUS in the menu bar.
 fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -667,8 +681,18 @@ fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
     };
     let (handle, paths) = (window.app_handle().clone(), paths.clone());
     tauri::async_runtime::spawn(async move {
-        if let Some(remote) = handle.state::<App>().phone.lock().await.as_ref() {
-            remote.send_files(paths);
+        let app = handle.state::<App>();
+        let to_phone = |remote: &nexus_phone::Remote| remote.send_files(paths.clone());
+        // The phone takes only files.
+        let folder = paths.iter().any(|path| path.is_dir());
+        if !folder && app.phone.lock().await.as_ref().is_some_and(to_phone) {
+            return;
+        }
+        // Only when it is clear which computer is meant.
+        let mut connected = trust::list().unwrap_or_default();
+        connected.retain(|peer| app.connection(peer).is_some());
+        if let [peer] = connected.as_slice() {
+            let _ = files::send(&handle, peer.clone(), paths);
         }
     });
 }
@@ -678,7 +702,10 @@ fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
 async fn show_received(app: State<'_, App>) -> Reply<()> {
     let slot = app.phone.lock().await;
     let path = slot.as_ref().and_then(|remote| remote.received());
-    let path = path.ok_or("No file has arrived yet.")?;
+    show_file(&path.ok_or("No file has arrived yet.")?)
+}
+
+fn show_file(path: &std::path::Path) -> Reply<()> {
     #[cfg(target_os = "macos")]
     let started = std::process::Command::new("/usr/bin/open")
         .arg("-R")
@@ -686,11 +713,11 @@ async fn show_received(app: State<'_, App>) -> Reply<()> {
         .spawn();
     #[cfg(target_os = "windows")]
     let started = std::process::Command::new("explorer")
-        .arg(path.parent().unwrap_or(&path))
+        .arg(path.parent().unwrap_or(path))
         .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let started = std::process::Command::new("xdg-open")
-        .arg(path.parent().unwrap_or(&path))
+        .arg(path.parent().unwrap_or(path))
         .spawn();
     started.map(drop).map_err(text)
 }
@@ -790,6 +817,11 @@ fn main() {
                     }
                 });
             }
+            // Opened by the system, NEXUS waits in the menu bar.
+            let quiet = std::env::args().any(|word| word == startup::BACKGROUND);
+            if !quiet || !tray::is_there(app.handle()) {
+                show(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -821,6 +853,13 @@ fn main() {
             control::screen_input,
             control::screen_next,
             control::screen_room,
+            files::files_status,
+            files::files_send,
+            files::files_answer,
+            files::files_stop,
+            files::files_show,
+            opens_itself,
+            set_opens_itself,
             overlay::overlay_fit,
             full_screen,
             open_screen_settings,

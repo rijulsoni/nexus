@@ -10,6 +10,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [reason, setReason] = useState<string>();
   const [full, setFull] = useState(false);
   const [flow, setFlow] = useState("");
+  const [displays, setDisplays] = useState(1);
+  const display = useRef(0);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -31,6 +33,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
 
   useEffect(() => {
     if (!canvas.current) return;
+    display.current = 0;
     const view = canvas.current.parentElement!;
     let current = true;
     let started = false;
@@ -39,7 +42,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const resized = new ResizeObserver(() => {
       if (canvas.current) place(canvas.current);
       clearTimeout(settling);
-      settling = setTimeout(() => started && void api.screenRoom(roomIn(view)).catch(() => {}), 200);
+      settling = setTimeout(() => started && void api.screenRoom(roomIn(view, display.current)).catch(() => {}), 200);
     });
     resized.observe(view);
     let release: (() => void) | undefined;
@@ -81,6 +84,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       }
       void api.controlStatus().then(({ outgoing, note }) => {
         if (outgoing?.peer === peer && outgoing.screen) {
+          setDisplays(outgoing.displays ?? 1);
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
         } else {
           over(note?.peer === peer ? note.text : undefined);
@@ -118,6 +122,17 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
         </strong>
+        {state === "shown" && displays > 1 && (
+          <button
+            onClick={() => {
+              display.current = (display.current + 1) % displays;
+              void api.screenRoom(roomIn(canvas.current!.parentElement!, display.current)).catch(() => {});
+              canvas.current?.focus();
+            }}
+          >
+            Next display
+          </button>
+        )}
         {state === "shown" && (
           <button
             title="F11"

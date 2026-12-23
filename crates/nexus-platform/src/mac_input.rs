@@ -42,7 +42,6 @@ extern "C" {
     fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
     fn CGEventGetLocation(event: Event) -> Point;
     fn CGEventPost(tap: u32, event: Event);
-    fn CGMainDisplayID() -> u32;
     fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> Rect;
     fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
@@ -107,6 +106,8 @@ pub struct MacInjector {
     /// Parts of a pixel left over from scrolling.
     rest: Point,
     post: fn(&Made),
+    /// The number of the display that `point` means.
+    pub display: u8,
 }
 
 impl Default for MacInjector {
@@ -119,6 +120,7 @@ impl Default for MacInjector {
             rest: Point { x: 0., y: 0. },
             // SAFETY: the event is valid while it is borrowed. 0 is the hardware tap.
             post: |event| unsafe { CGEventPost(0, event.0) },
+            display: 0,
         }
     }
 }
@@ -303,8 +305,9 @@ impl Injector for MacInjector {
         Ok(())
     }
     fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-        // SAFETY: takes no arguments, and any display number is allowed.
-        let area = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+        let all = displays();
+        let area = all.get(usize::from(self.display)).or(all.first());
+        let area = *area.ok_or("no display is on")?;
         let wanted = Point {
             x: area.origin.x + x * area.width,
             y: area.origin.y + y * area.height,
@@ -348,17 +351,22 @@ pub(crate) fn screens() -> Vec<Screen> {
 }
 
 fn displays() -> Vec<Rect> {
+    display_numbers()
+        .into_iter()
+        // SAFETY: takes any display number and returns a plain value.
+        .map(|display| unsafe { CGDisplayBounds(display) })
+        .collect()
+}
+
+/// What macOS calls the displays that are on, the main one first.
+pub(crate) fn display_numbers() -> Vec<u32> {
     let mut list = [0u32; 16];
     let mut count = 0;
     // SAFETY: the list holds 16 entries and `count` is a valid place to write.
     if unsafe { CGGetActiveDisplayList(16, list.as_mut_ptr(), &mut count) } != 0 {
         return Vec::new();
     }
-    list[..count.min(16) as usize]
-        .iter()
-        // SAFETY: takes any display number and returns a plain value.
-        .map(|display| unsafe { CGDisplayBounds(*display) })
-        .collect()
+    list[..count.min(16) as usize].to_vec()
 }
 
 /// The closest place that is on a display. Displays can leave gaps between them.

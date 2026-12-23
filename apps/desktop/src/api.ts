@@ -38,7 +38,7 @@ export type Control = {
   /** That computer sees the screen too. */
   watched: boolean;
   /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number } | null;
   note: { peer: string; text: string } | null;
 };
 export type Clip = {
@@ -48,6 +48,14 @@ export type Clip = {
   blocked: "asks" | "denied" | null;
   /** Connected computers that share too. */
   partners: string[];
+};
+export type Moving = { peer: string; name: string | null; percent: number; waiting: number };
+/** Files between this computer and another one. `name` is absent until the other side agreed. */
+export type Files = {
+  asked: { id: number; peer: string; names: string[]; more: number; count: number; size: number } | null;
+  incoming: Moving | null;
+  outgoing: Moving | null;
+  ended: { peer: string; incoming: boolean; count: number; error: string | null } | null;
 };
 export type Timing = { samples: number; p50: number; p95: number };
 
@@ -107,6 +115,14 @@ export const api = {
   /** Resolves to what macOS still has to allow, or null once it is done. */
   unattendedSet: (fingerprint: string, on: boolean, prompt: boolean) =>
     call<Permission | null>("unattended_set", { fingerprint, on, prompt }),
+  filesStatus: () => call<Files>("files_status"),
+  filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
+  filesAnswer: (id: number, accept: boolean) => call<void>("files_answer", { id, accept }),
+  filesStop: (incoming: boolean) => call<void>("files_stop", { incoming }),
+  filesShow: () => call<void>("files_show"),
+  /** Whether the system opens NEXUS when the user logs in. */
+  opensItself: () => call<boolean>("opens_itself"),
+  setOpensItself: (on: boolean) => call<void>("set_opens_itself", { on }),
   clipStatus: () => call<Clip>("clip_status"),
   clipSet: (on: boolean) => call<void>("clip_set", { on }),
   openPasteSettings: () => call<void>("open_paste_settings"),
@@ -124,8 +140,8 @@ export const api = {
   cancelPair: () => call<void>("cancel_pair"),
 };
 
-/** Width and height in pixels of the display. */
-export type Room = [number, number];
+/** Width and height in pixels here, and the number of the display there, from 0. */
+export type Room = [number, number, number];
 
 /** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
 export function* split(all: Uint8Array) {

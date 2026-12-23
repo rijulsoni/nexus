@@ -1,5 +1,5 @@
 //! Keyboard and mouse sharing over an authenticated connection.
-use super::{Error, Result};
+use super::{pace::Pace, Error, Result};
 use nexus_control::{
     habits::{Habits, System},
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, MutexGuard,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -22,12 +22,13 @@ use tokio::{
 };
 
 /// 2 added the way back over an edge, 3 the screen, 4 the word that a picture was taken, and 5
-/// the room that the viewer has for it.
-const VERSION: u32 = 5;
+/// the room that the viewer has for it, 6 the choice of a display.
+const VERSION: u32 = 6;
 /// How many pictures may be on their way. More would pile up at a viewer that is too slow, and
 /// it would show what happened long ago. Fewer would wait for a distant one.
 const UNTAKEN: usize = 4;
-/// What the viewer writes: that it has taken a picture, or before its new width and height.
+/// What the viewer writes: that it has taken a picture, or before its new width, height
+/// and display.
 const TAKEN: u8 = 1;
 const ROOM: u8 = 2;
 /// Far more than one picture takes.
@@ -88,7 +89,7 @@ pub enum Way {
     Beside(Side),
     /// From anywhere, by looking at its screen. The width and height, in pixels, are those that
     /// it can be shown with. They may change.
-    Screen(watch::Receiver<(u16, u16)>),
+    Screen(watch::Receiver<Room>),
 }
 
 /// What `drive` reports.
@@ -96,12 +97,18 @@ pub enum Way {
 pub enum Turn {
     /// The other user agreed, so the pointer is there.
     Granted,
+    /// So many displays can be seen there. Only when its screen is shown.
+    Displays(u32),
     /// It came back over the edge at this height, from 0 to 1. Control goes on: after an
     /// `Event::Enter`, the pointer is on the other computer again.
     Back { height: f64 },
     /// The next piece of its screen. Only a few come until some are reported as taken.
     Picture(Frame, Taken),
 }
+
+/// The width and height in pixels that the viewer has, and the number of the display it wants,
+/// beginning with 0 for the main one.
+pub type Room = (u16, u16, u8);
 
 /// Reports that a picture was dealt with, so that the other computer sends another.
 #[derive(Clone, Debug)]
@@ -150,6 +157,9 @@ pub async fn drive(
     // Whatever happened while waiting was not meant for the other computer.
     while events.try_recv().is_ok() {}
     turn(Turn::Granted);
+    if matches!(way, Way::Screen(_)) {
+        turn(Turn::Displays(answer.displays));
+    }
     let mut sender = Sender::new(answer.lease);
     let mut beat = interval(BEAT);
     beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -255,7 +265,7 @@ async fn look(
     connection: &Connection,
     show: mpsc::Sender<Frame>,
     mut taken: mpsc::UnboundedReceiver<()>,
-    mut room: watch::Receiver<(u16, u16)>,
+    mut room: watch::Receiver<Room>,
 ) -> Result<()> {
     let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi()).await??;
     // The other side only learns of the stream when something arrives on it.
@@ -264,10 +274,9 @@ async fn look(
         loop {
             tokio::select! {
                 Ok(()) = room.changed() => {
-                    let (width, height) = *room.borrow_and_update();
-                    let mut message = [ROOM, 0, 0, 0, 0];
-                    message[1..3].copy_from_slice(&width.to_be_bytes());
-                    message[3..].copy_from_slice(&height.to_be_bytes());
+                    let (width, height, display) = *room.borrow_and_update();
+                    let ([a, b], [c, d]) = (width.to_be_bytes(), height.to_be_bytes());
+                    let message = [ROOM, a, b, c, d, display];
                     tx.write_all(&message).await?;
                 }
                 Some(()) = taken.recv() => tx.write_all(&[TAKEN]).await?,
@@ -303,16 +312,18 @@ async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Frame>) -> Result<()> {
 }
 
 /// The screen of this computer as video, or the reason why there is no more of it. `resize` is
-/// told how many pixels the viewer has, and dropped once nobody watches any more.
+/// told how many pixels the viewer has and which display it wants, and `quality` which share of the usual data the network
+/// carries. Both are dropped once nobody watches any more.
 pub struct Pictures {
     pub frames: mpsc::Receiver<std::result::Result<Frame, String>>,
-    pub resize: Box<dyn Fn(u16, u16) + Send + Sync>,
+    pub resize: Box<dyn Fn(Room) + Send + Sync>,
+    pub displays: u32,
+    pub quality: Box<dyn Fn(f32) + Send + Sync>,
 }
 
 /// How many pictures were taken, and the last room that was named. Leaves what is incomplete.
 /// Absent for anything else.
-#[allow(clippy::type_complexity)]
-fn understand(said: &mut Vec<u8>) -> Option<(usize, Option<(u16, u16)>)> {
+fn understand(said: &mut Vec<u8>) -> Option<(usize, Option<Room>)> {
     let (mut taken, mut room, mut at) = (0, None, 0);
     loop {
         match said[at..] {
@@ -320,9 +331,10 @@ fn understand(said: &mut Vec<u8>) -> Option<(usize, Option<(u16, u16)>)> {
                 taken += 1;
                 at += 1;
             }
-            [ROOM, a, b, c, d, ..] => {
-                room = Some((u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d])));
-                at += 5;
+            [ROOM, a, b, c, d, display, ..] => {
+                let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
+                room = Some((width, height, display));
+                at += 6;
             }
             [] | [ROOM, ..] => break,
             _ => return None,
@@ -343,6 +355,7 @@ async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::R
         .map_err(|_| "nobody looked at the screen".to_owned())?
         .map_err(|_| "the screen could not be sent".to_owned())?;
     let mut untaken: usize = 0;
+    let mut pace = Pace::new(Instant::now());
     let mut said = Vec::new();
     let mut more = [0; 64];
     loop {
@@ -351,8 +364,11 @@ async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::R
                 said.extend(&more[..count.ok().flatten().ok_or_else(gone)?]);
                 let (taken, room) = understand(&mut said).ok_or("the viewer sent nonsense")?;
                 untaken = untaken.saturating_sub(taken);
-                if let Some((width, height)) = room {
-                    (pictures.resize)(width, height);
+                if let Some(share) = pace.shown(taken, Instant::now()) {
+                    (pictures.quality)(share);
+                }
+                if let Some(room) = room {
+                    (pictures.resize)(room);
                 }
                 continue;
             }
@@ -364,6 +380,7 @@ async fn show(connection: &Connection, mut pictures: Pictures) -> std::result::R
         let frame = frame.map_err(|reason| format!("the screen cannot be shown: {reason}"))?;
         let mut header = [frame.key.into(), 0, 0, 0, 0];
         header[1..].copy_from_slice(&(frame.data.len() as u32).to_be_bytes());
+        pace.sent(Instant::now());
         tx.write_all(&header).await.map_err(|_| gone())?;
         tx.write_all(&frame.data).await.map_err(|_| gone())?;
     }
@@ -394,6 +411,7 @@ pub async fn host<I: Injector>(
         lease: 0,
         reason: reason.to_owned(),
         height: 0.,
+        displays: 0,
     };
     let ready = async {
         if request.version != VERSION {
@@ -440,6 +458,7 @@ pub async fn host<I: Injector>(
         lease: id,
         reason: String::new(),
         height: 0.,
+        displays: pictures.as_ref().map_or(0, |pictures| pictures.displays),
     };
     write(&mut tx, &granted).await?;
 
@@ -652,7 +671,7 @@ mod tests {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
-                Turn::Picture(..) => panic!("nobody asked for pictures"),
+                Turn::Displays(_) | Turn::Picture(..) => panic!("nobody asked for pictures"),
             })
             .await
         });
@@ -763,12 +782,14 @@ mod tests {
             let _ = tell.send((give, rooms));
             Ok(Pictures {
                 frames,
-                resize: Box::new(move |width, height| resize.send((width, height)).unwrap()),
+                resize: Box::new(move |room| resize.send(room).unwrap()),
+                displays: 2,
+                quality: Box::new(|_| {}),
             })
         });
         let (events, inbox) = mpsc::channel(1000);
         let (seen, mut shown) = mpsc::unbounded_channel();
-        let (window, room) = watch::channel((1920, 1080));
+        let (window, room) = watch::channel((1920, 1080, 0));
         let near = pair.near.clone();
         let guest = tokio::spawn(async move {
             drive(&near, Way::Screen(room), inbox, |turn| {
@@ -782,9 +803,10 @@ mod tests {
         host.answer.take().unwrap().send(true).unwrap();
         assert_eq!(shown.recv().await, Some(Turn::Granted));
         let (give, mut rooms) = asked_for.await?;
-        assert_eq!(rooms.recv().await, Some((1920, 1080)));
-        window.send((2560, 258))?;
-        assert_eq!(rooms.recv().await, Some((2560, 258)));
+        assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
+        assert_eq!(shown.recv().await, Some(Turn::Displays(2)));
+        window.send((2560, 258, 1))?;
+        assert_eq!(rooms.recv().await, Some((2560, 258, 1)));
         // Larger than what may be on its way at once.
         for frame in [
             picture(900_000, true),
@@ -840,8 +862,8 @@ mod tests {
     fn what_the_viewer_says_may_arrive_in_pieces() {
         let mut said = vec![TAKEN, ROOM, 7, 128, 4];
         assert_eq!(understand(&mut said), Some((1, None)));
-        said.extend([56, TAKEN, TAKEN]);
-        assert_eq!(understand(&mut said), Some((2, Some((1920, 1080)))));
+        said.extend([56, 1, TAKEN, TAKEN]);
+        assert_eq!(understand(&mut said), Some((2, Some((1920, 1080, 1)))));
         assert!(said.is_empty());
         assert_eq!(understand(&mut vec![TAKEN, 9]), None);
     }
@@ -853,9 +875,14 @@ mod tests {
             let mut host = serve_screen(&pair.far, &Owner::default(), move || {
                 let (give, frames) = mpsc::channel(1);
                 give.try_send(Err("the display is off".into())).unwrap();
-                let resize = Box::new(|_, _| {});
+                let resize = Box::new(|_| {});
                 if later {
-                    Ok(Pictures { frames, resize })
+                    Ok(Pictures {
+                        frames,
+                        resize,
+                        displays: 1,
+                        quality: Box::new(|_| {}),
+                    })
                 } else {
                     Err("only a Mac can show its screen yet".into())
                 }
@@ -863,7 +890,7 @@ mod tests {
             host.answer.take().unwrap().send(true).unwrap();
             let (_events, inbox) = mpsc::channel(1);
             let near = pair.near.clone();
-            let room = watch::channel((800, 600)).1;
+            let room = watch::channel((800, 600, 0)).1;
             let guest =
                 tokio::spawn(async move { drive(&near, Way::Screen(room), inbox, |_| {}).await });
             let wanted = if later {
