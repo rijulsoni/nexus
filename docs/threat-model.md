@@ -55,7 +55,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 - Nothing is written before someone at the receiving computer accepts, unless the sender may use that computer without asking. One offer at a time is shown, and none while the screen is locked.
 - Files only become new files in the Downloads folder. Names lose slashes, hidden characters and anything Windows treats as a device. A folder becomes a new folder there, and the names inside are cleaned one by one, so nothing can climb out of it. Links inside a folder are not followed when it is sent. Nothing is replaced or opened.
-- A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
+- A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted, or kept for up to ten minutes if the connection broke. Then only the same trusted computer can go on with it, without another question, and only with the files that someone agreed to. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
 - Received files carry no mark that they came from elsewhere, so macOS and Windows do not warn before one is opened.
 
 ### Copied text, pictures and files

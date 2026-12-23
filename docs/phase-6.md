@@ -10,7 +10,15 @@
 | Folders, dropped on the window | Done. Tested over loopback. Links in them, empty folders and permissions are not sent, and names lose a leading dot |
 | Copied pictures, with **Share clipboard** | Done. Tested over loopback and on a separate clipboard of a Mac; the Windows part is only compiled |
 | Copied files and folders, with **Share clipboard** | Written, up to 100 MB in all. Sending is tested over loopback, the clipboard of a Mac on one of its own; the Windows part is only compiled |
-| Resuming | Open |
+| Going on after the connection broke | Written. Tested over loopback with connections that were cut, never between two real computers |
+
+## After a break
+
+When the connection breaks, both sides show the files as paused, and they go on where they stopped once the computers are connected again. Nobody is asked a second time. The wait ends after ten minutes, with **Stop**, or when NEXUS closes on either computer. Then the files have to be sent again from the beginning; those that were complete stay.
+
+The hash is always about the whole file, so one that changed during the break is refused. New files from the same computer replace those that wait. Copied files do not go on. An older NEXUS that receives asks again and starts over.
+
+To check on two computers: send a file of some gigabytes, turn Wi-Fi off on one for a minute and on again. Try it once in each direction.
 
 ## Copied files
 

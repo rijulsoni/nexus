@@ -54,6 +54,7 @@ Files use one-way streams of an authenticated session as well. Their first byte 
 - An offer can be marked as copied. Then it has at most 100 MiB in all, and is meant for the clipboard of a computer that shares it. An older version does not know the mark and asks as usual.
 - `A`, the number of the offer, and then messages with a four-byte length: `Asking`, `Accepted`, `Taken` (bytes written so far), and `Saved` or `Failed` with a reason.
 - At most 2 MiB are on their way to the other disk. While the keyboard or a screen uses the session it is 128 KiB, at up to 3 MB a second, and other streams go first.
+- An offer has a random `key`. If the connection breaks after `Accepted`, the receiver keeps what it has for up to ten minutes. The sender may then offer the same files with the same key and `again`, over another connection. The receiver sends `From`, the number of complete files and the bytes of the next one, before `Accepted`, and the stream goes on there. The SHA-256 is still that of the whole file. If everything had been saved already, `Saved` follows at once. Without a key of 16 bytes, and for copied files, nothing is kept.
 - Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.
 
 ## Camera

@@ -56,8 +56,9 @@ export function FilesBar(props: { files?: Files; nameOf: (peer: string) => strin
           `Waiting for ${nameOf(moving.peer)} to accept`
         ) : (
           <>
-            {incoming ? "Getting" : "Sending"} <b>{moving.name}</b>
+            {moving.paused ? "Paused:" : incoming ? "Getting" : "Sending"} <b>{moving.name}</b>
             {moving.waiting > 0 && `, ${moving.waiting} more to go`}
+            {moving.paused && `. Goes on once ${nameOf(moving.peer)} is connected again`}
             <progress max={100} value={moving.percent} aria-label={incoming ? "Arrived so far" : "Sent so far"} />
           </>
         )}

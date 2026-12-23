@@ -49,7 +49,8 @@ export type Clip = {
   /** Connected computers that share too. */
   partners: string[];
 };
-export type Moving = { peer: string; name: string | null; percent: number; waiting: number };
+/** `paused` until the computers are connected again. */
+export type Moving = { peer: string; name: string | null; percent: number; waiting: number; paused?: boolean };
 /** Files between this computer and another one. `name` is absent until the other side agreed. */
 export type Files = {
   asked: { id: number; peer: string; names: string[]; more: number; count: number; size: number } | null;

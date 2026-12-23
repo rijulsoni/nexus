@@ -1,6 +1,8 @@
 //! Files between computers, over a session. The sender opens a stream with an offer, and the
 //! other side answers on a stream of its own: whether it wants them, how much it has written and
 //! how it ended. Each file is followed by its SHA-256, and gets its name only once that is right.
+//! When the connection breaks, the receiver keeps what it has for a while, and an offer with the
+//! same key goes on from there over the next connection.
 use super::{Error, Result};
 use nexus_core::files::{fresh_folder, safe_name, Incoming};
 use prost::{Message, Oneof};
@@ -13,10 +15,10 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot, watch, Notify},
     time::{sleep, timeout},
 };
 
@@ -46,6 +48,8 @@ const AHEAD_BUSY: u64 = 2 * PIECE as u64;
 const PACE_BUSY: f64 = 3e6;
 const SILENCE: Duration = Duration::from_secs(10);
 const DECISION: Duration = Duration::from_secs(60);
+/// How long both sides wait for the connection to come back.
+pub const PATIENCE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, PartialEq, Message)]
 struct Offer {
@@ -56,6 +60,29 @@ struct Offer {
     /// Copied over there, for the clipboard here. An older version takes it for a usual offer.
     #[prost(bool, tag = "3")]
     copied: bool,
+    /// Stays the same when the files are offered once more. Without it nothing is kept.
+    #[prost(bytes = "vec", tag = "4")]
+    key: Vec<u8>,
+    /// The connection broke on the way, after the other side had agreed.
+    #[prost(bool, tag = "5")]
+    again: bool,
+}
+/// How far the receiver is: whole files with their hashes, and bytes of the next one.
+#[derive(Clone, Copy, PartialEq, Message)]
+struct Place {
+    #[prost(uint32, tag = "1")]
+    files: u32,
+    #[prost(uint64, tag = "2")]
+    bytes: u64,
+}
+impl Place {
+    fn fits(self, files: &[Item]) -> bool {
+        let next = files.get(self.files as usize).map_or(0, |file| file.size);
+        self.files as usize <= files.len() && self.bytes <= next
+    }
+    fn total(self, files: &[Item]) -> u64 {
+        total(&files[..self.files as usize]) + self.bytes
+    }
 }
 /// A file that is offered.
 #[derive(Clone, PartialEq, Message)]
@@ -71,7 +98,7 @@ pub struct Item {
 
 #[derive(Clone, PartialEq, Message)]
 struct Wire {
-    #[prost(oneof = "Answer", tags = "1, 2, 3, 4, 5")]
+    #[prost(oneof = "Answer", tags = "1, 2, 3, 4, 5, 6")]
     answer: Option<Answer>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -89,6 +116,9 @@ enum Answer {
     /// Why it ended early.
     #[prost(string, tag = "5")]
     Failed(String),
+    /// Where to go on. Comes before `Accepted`, only for files that are offered again.
+    #[prost(message, tag = "6")]
+    From(Place),
 }
 
 /// How far it is, for showing.
@@ -149,7 +179,58 @@ type Expected = HashMap<Vec<u8>, oneshot::Sender<RecvStream>>;
 
 /// Brings answers to the offers they belong to. One for all connections.
 #[derive(Clone, Default)]
-pub struct Transfers(Arc<Mutex<Expected>>);
+pub struct Transfers(Arc<Shared>);
+#[derive(Default)]
+struct Shared {
+    expected: Mutex<Expected>,
+    /// By key, what arrives now and what waits for its connection.
+    arriving: Mutex<HashMap<Vec<u8>, Arriving>>,
+}
+enum Arriving {
+    /// Told when the same files are offered again, so the old connection is dead.
+    Now(Arc<Notify>),
+    Waits(Kept, Instant),
+    /// All was saved, but the sender may not know.
+    Done(Vec<Item>, Instant),
+}
+struct Kept {
+    files: Vec<Item>,
+    work: Work,
+}
+/// The thread that writes, as seen from the connection. It ends when this is dropped.
+struct Work {
+    give: mpsc::Sender<Part>,
+    reports: mpsc::UnboundedReceiver<Said<Report>>,
+    saved: Vec<PathBuf>,
+    /// What was given to the thread.
+    place: Place,
+}
+
+/// Files to be sent, over as many connections as it takes.
+#[derive(Clone)]
+pub struct Parcel {
+    paths: Vec<PathBuf>,
+    copied: bool,
+    key: Vec<u8>,
+    found: Option<Vec<(PathBuf, Item)>>,
+    begun: bool,
+}
+impl Parcel {
+    /// `copied` files are for the clipboard over there. They do not go on after a break.
+    pub fn new(paths: Vec<PathBuf>, copied: bool) -> Self {
+        Self {
+            paths,
+            copied,
+            key: Vec::new(),
+            found: None,
+            begun: false,
+        }
+    }
+    /// Whether another connection can carry the rest.
+    pub fn can_go_on(&self) -> bool {
+        self.begun && !self.copied
+    }
+}
 
 /// An offer from another computer.
 pub struct Offered {
@@ -159,6 +240,11 @@ pub struct Offered {
     pub files: Vec<Item>,
     /// For the clipboard, and then not more than `LARGEST_COPY`.
     pub copied: bool,
+    /// The same when they are offered again.
+    pub key: Vec<u8>,
+    /// Someone here agreed before, and the connection broke.
+    pub again: bool,
+    transfers: Transfers,
     rx: RecvStream,
 }
 
@@ -232,9 +318,16 @@ fn find(
 type Piece = (u64, Vec<u8>);
 
 /// Runs on a thread of its own, because disks make it wait.
-fn read_files(paths: &[PathBuf], files: &[Item], give: &mpsc::Sender<Said<Piece>>) -> Said<()> {
+fn read_files(
+    paths: &[PathBuf],
+    files: &[Item],
+    from: Place,
+    give: &mpsc::Sender<Said<Piece>>,
+) -> Said<()> {
     let gone = |_| String::new();
-    for (path, item) in paths.iter().zip(files) {
+    let mut skip = from.bytes;
+    let rest = paths.iter().zip(files).skip(from.files as usize);
+    for (path, item) in rest {
         let changed = |_| format!("{} changed or could not be read", item.name);
         let mut file = File::open(path).map_err(changed)?;
         let mut hash = Sha256::new();
@@ -244,8 +337,17 @@ fn read_files(paths: &[PathBuf], files: &[Item], give: &mpsc::Sender<Said<Piece>
             file.read_exact(&mut piece).map_err(changed)?;
             hash.update(&piece);
             left -= piece.len() as u64;
-            give.blocking_send(Ok((piece.len() as u64, piece)))
-                .map_err(gone)?;
+            // The hash is about the whole file, also about what is there already.
+            let known = skip.min(piece.len() as u64);
+            skip -= known;
+            piece.drain(..known as usize);
+            if give.is_closed() {
+                return Ok(());
+            }
+            if !piece.is_empty() {
+                give.blocking_send(Ok((piece.len() as u64, piece)))
+                    .map_err(gone)?;
+            }
         }
         give.blocking_send(Ok((0, hash.finalize().to_vec())))
             .map_err(gone)?;
@@ -255,7 +357,60 @@ fn read_files(paths: &[PathBuf], files: &[Item], give: &mpsc::Sender<Said<Piece>
 
 impl Transfers {
     fn expected(&self) -> MutexGuard<'_, Expected> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
+        let expected = self.0.expected.lock();
+        expected.unwrap_or_else(|error| error.into_inner())
+    }
+    fn arriving(&self) -> MutexGuard<'_, HashMap<Vec<u8>, Arriving>> {
+        let arriving = self.0.arriving.lock();
+        arriving.unwrap_or_else(|error| error.into_inner())
+    }
+    /// Whether files that broke off can still go on.
+    pub fn waits(&self, key: &[u8]) -> bool {
+        matches!(self.arriving().get(key), Some(Arriving::Waits(..)))
+    }
+    /// Deletes what arrived of files that broke off.
+    pub fn forget(&self, key: &[u8]) {
+        let mut arriving = self.arriving();
+        if matches!(arriving.get(key), Some(Arriving::Waits(..))) {
+            arriving.remove(key);
+        }
+    }
+    fn keep(&self, key: Vec<u8>, what: Arriving) {
+        self.arriving().insert(key.clone(), what);
+        let all = Arc::downgrade(&self.0);
+        tokio::spawn(async move {
+            sleep(PATIENCE).await;
+            let Some(all) = all.upgrade() else { return };
+            let all = Self(all);
+            let mut arriving = all.arriving();
+            // It may have gone on and broken off again since, and then has more time.
+            if let Some(Arriving::Waits(_, since) | Arriving::Done(_, since)) = arriving.get(&key) {
+                if since.elapsed() >= PATIENCE {
+                    arriving.remove(&key);
+                }
+            }
+        });
+    }
+    /// For a sender that did not hear that all was saved.
+    async fn say_done(connection: &Connection, id: &[u8], count: usize) -> Result<()> {
+        let mut tx = connection.open_uni().await?;
+        tx.write_all(&[ANSWERS]).await?;
+        tx.write_all(id).await?;
+        let place = Place {
+            files: count as u32,
+            bytes: 0,
+        };
+        for answer in [
+            Answer::From(place),
+            Answer::Accepted(true),
+            Answer::Saved(true),
+        ] {
+            let answer = Some(answer);
+            write(&mut tx, &Wire { answer }).await?;
+        }
+        tx.finish()?;
+        tx.stopped().await?;
+        Ok(())
     }
 
     /// Takes over a stream that began with one of `KINDS`. Returns an offer, for `receive`.
@@ -288,53 +443,60 @@ impl Transfers {
             folders: file.folders.iter().map(|name| safe_name(name)).collect(),
             size: file.size,
         });
-        good.then(|| Offered {
+        if !good {
+            return None;
+        }
+        let files: Vec<_> = files.collect();
+        if offer.again {
+            let done = match self.arriving().get(&offer.key) {
+                Some(Arriving::Now(moved)) => {
+                    moved.notify_one();
+                    false
+                }
+                Some(Arriving::Done(known, _)) => *known == files,
+                _ => false,
+            };
+            if done {
+                let telling = Self::say_done(connection, &offer.id, files.len());
+                let _ = timeout(SILENCE, telling).await;
+                return None;
+            }
+        }
+        Some(Offered {
             connection: connection.clone(),
             id: offer.id,
-            files: files.collect(),
+            files,
             copied: offer.copied,
+            key: offer.key,
+            again: offer.again,
+            transfers: self.clone(),
             rx,
         })
     }
 
     /// Offer files and send them once the other side wants them. `busy` says whether something
     /// that must not be late uses the connection too. Ends early when `stop` completes. Returns
-    /// how many files were sent, which folders can make more than `paths`.
+    /// how many files were sent, which folders can make more than were chosen. After an error the
+    /// parcel says whether it can go on over another connection.
     pub async fn send(
         &self,
         connection: &Connection,
-        paths: Vec<PathBuf>,
+        parcel: &mut Parcel,
         busy: impl Fn() -> bool,
         tell: impl Fn(Progress),
         stop: impl Future<Output = ()>,
     ) -> Said<usize> {
-        self.offer(connection, paths, false, busy, tell, stop).await
-    }
-    /// The same for the clipboard over there.
-    pub async fn send_copied(
-        &self,
-        connection: &Connection,
-        paths: Vec<PathBuf>,
-        busy: impl Fn() -> bool,
-        tell: impl Fn(Progress),
-        stop: impl Future<Output = ()>,
-    ) -> Said<usize> {
-        self.offer(connection, paths, true, busy, tell, stop).await
-    }
-
-    async fn offer(
-        &self,
-        connection: &Connection,
-        paths: Vec<PathBuf>,
-        copied: bool,
-        busy: impl Fn() -> bool,
-        tell: impl Fn(Progress),
-        stop: impl Future<Output = ()>,
-    ) -> Said<usize> {
-        // Large folders take a while.
-        let looking = tokio::task::spawn_blocking(move || look(&paths));
-        let (paths, files): (Vec<_>, Vec<_>) = looking.await.map_err(text)??.into_iter().unzip();
-        if copied && total(&files) > LARGEST_COPY {
+        if parcel.found.is_none() {
+            let paths = parcel.paths.clone();
+            // Large folders take a while.
+            let looking = tokio::task::spawn_blocking(move || look(&paths));
+            parcel.found = Some(looking.await.map_err(text)??);
+            parcel.key = vec![0; 16];
+            getrandom::fill(&mut parcel.key).map_err(text)?;
+        }
+        let found = parcel.found.clone().unwrap_or_default();
+        let (paths, files): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        if parcel.copied && total(&files) > LARGEST_COPY {
             return Err("more than 100 MB is not copied over. Use Send files for it".into());
         }
         let count = files.len();
@@ -361,7 +523,9 @@ impl Transfers {
             let offer = Offer {
                 id,
                 files: files.clone(),
-                copied,
+                copied: parcel.copied,
+                key: parcel.key.clone(),
+                again: parcel.begun,
             };
             let long = offer.encoded_len();
             if long > LONGEST_OFFER {
@@ -374,17 +538,22 @@ impl Transfers {
                 .await
                 .map_err(|_| "it did not answer. It may run an older version of NEXUS")?
                 .map_err(lost)?;
+            let mut from = Place::default();
             loop {
                 let wait = DECISION + SILENCE;
                 let answer = timeout(wait, read::<Wire>(&mut answers, LONGEST_ANSWER)).await;
                 match answer.map_err(lost)?.map_err(lost)?.answer {
                     Some(Answer::Asking(_)) => {}
+                    Some(Answer::From(place)) if parcel.begun && place.fits(&files) => {
+                        from = place;
+                    }
                     Some(Answer::Accepted(true)) => break,
                     Some(Answer::Failed(reason)) => return Err(plain(&reason)),
                     _ => return Err("the other computer declined".into()),
                 }
             }
-            deliver(&mut tx, &mut answers, paths, &files, busy, tell).await
+            parcel.begun = true;
+            deliver(&mut tx, &mut answers, (paths, &files, from), busy, tell).await
         };
         let result = tokio::select! {
             result = work => result,
@@ -407,23 +576,23 @@ fn plain(text: &str) -> String {
 async fn deliver(
     tx: &mut SendStream,
     answers: &mut RecvStream,
-    paths: Vec<PathBuf>,
-    files: &[Item],
+    (paths, files, from): (Vec<PathBuf>, &[Item], Place),
     busy: impl Fn() -> bool,
     tell: impl Fn(Progress),
 ) -> Said<()> {
-    tell(progress(files, 0));
+    let start = from.total(files);
+    tell(progress(files, start));
     let (give, mut pieces) = mpsc::channel(4);
     let items = files.to_vec();
     std::thread::spawn(move || {
-        if let Err(reason) = read_files(&paths, &items, &give) {
+        if let Err(reason) = read_files(&paths, &items, from, &give) {
             let _ = give.blocking_send(Err(reason));
         }
     });
     let total = total(files);
-    let (wrote, mut taken) = watch::channel(0u64);
+    let (wrote, mut taken) = watch::channel(start);
     let push = async {
-        let mut sent = 0;
+        let mut sent = start;
         while let Some(piece) = pieces.recv().await {
             let (size, bytes) = piece?;
             let ahead = if busy() { AHEAD_BUSY } else { AHEAD };
@@ -574,14 +743,42 @@ impl Offered {
         };
         let result = match agreed {
             Ok(true) => {
+                let mut work = self.work(folder)?;
+                if self.again {
+                    write(&mut tx, &say(Answer::From(work.place)))
+                        .await
+                        .map_err(lost)?;
+                }
                 write(&mut tx, &say(Answer::Accepted(true)))
                     .await
                     .map_err(lost)?;
-                tokio::select! {
-                    result = self.save(folder, &mut tx, tell) => result,
+                let moved = Arc::new(Notify::new());
+                let can_wait = self.key.len() == 16 && !self.copied;
+                if can_wait {
+                    let now = Arriving::Now(moved.clone());
+                    self.transfers.arriving().insert(self.key.clone(), now);
+                }
+                let mut broken = false;
+                let result = tokio::select! {
+                    result = self.save(&mut work, &mut tx, tell) => result,
                     _ = stop => Err(STOPPED.into()),
                     _ = connection.closed() => Err(lost("")),
+                    _ = moved.notified() => {
+                        broken = true;
+                        Err(lost(""))
+                    }
+                };
+                self.transfers.arriving().remove(&self.key);
+                broken |= connection.close_reason().is_some();
+                // What the disk says is final. Reading ends in the same way for a sender that
+                // stopped and for a connection that broke, so the connection decides.
+                if can_wait && broken && result.is_err() && !work.give.is_closed() {
+                    let files = std::mem::take(&mut self.files);
+                    let kept = Arriving::Waits(Kept { files, work }, Instant::now());
+                    self.transfers.keep(self.key, kept);
+                    return Err(lost(""));
                 }
+                result
             }
             Ok(false) => Err("the other computer declined".into()),
             Err(reason) => Err(reason),
@@ -590,57 +787,91 @@ impl Offered {
             Ok(_) => Answer::Saved(true),
             Err(reason) => Answer::Failed(reason.clone()),
         };
+        let mut heard = false;
         if write(&mut tx, &say(last)).await.is_ok() && tx.finish().is_ok() {
-            let _ = timeout(SILENCE, tx.stopped()).await;
+            heard = matches!(timeout(SILENCE, tx.stopped()).await, Ok(Ok(_)));
+        }
+        if result.is_ok() && !heard && self.key.len() == 16 && !self.copied {
+            let done = Arriving::Done(std::mem::take(&mut self.files), Instant::now());
+            self.transfers.keep(std::mem::take(&mut self.key), done);
         }
         let _ = self.rx.stop(0u32.into());
         result
     }
 
-    async fn save(
-        &mut self,
-        folder: &Path,
-        tx: &mut SendStream,
-        tell: impl Fn(Progress),
-    ) -> Said<Vec<PathBuf>> {
-        let files = &self.files;
-        let rx = &mut self.rx;
-        tell(progress(files, 0));
+    /// Starts to write, or finds what waits.
+    fn work(&self, folder: &Path) -> Said<Work> {
+        if self.again {
+            // Under one lock, so that nobody else takes it in between.
+            let mut arriving = self.transfers.arriving();
+            return match arriving.remove(&self.key) {
+                Some(Arriving::Waits(kept, _)) if kept.files == self.files => Ok(kept.work),
+                _ => Err("the other computer no longer has the first part. Send them again".into()),
+            };
+        }
         let (give, mut parts) = mpsc::channel(8);
-        let (report, mut reports) = mpsc::unbounded_channel();
-        let (items, target) = (files.clone(), folder.to_owned());
+        let (report, reports) = mpsc::unbounded_channel();
+        let (items, target) = (self.files.clone(), folder.to_owned());
         std::thread::spawn(move || {
             if let Err(reason) = write_files(&target, &items, &mut parts, &report) {
                 let _ = report.send(Err(reason));
             }
         });
+        Ok(Work {
+            give,
+            reports,
+            saved: Vec::new(),
+            place: Place::default(),
+        })
+    }
+
+    /// Can end at any point without losing track of what the thread got.
+    async fn save(
+        &mut self,
+        work: &mut Work,
+        tx: &mut SendStream,
+        tell: impl Fn(Progress),
+    ) -> Said<Vec<PathBuf>> {
+        let files = &self.files;
+        let rx = &mut self.rx;
+        let Work {
+            give,
+            reports,
+            saved,
+            place,
+        } = work;
+        tell(progress(files, place.total(files)));
         let feed = async {
             let gone = |_| STOPPED_THERE.to_owned();
-            for file in files {
-                let mut left = file.size;
+            for file in files.iter().skip(place.files as usize) {
+                let mut left = file.size - place.bytes;
                 while left > 0 {
                     let mut piece = vec![0; left.min(PIECE as u64) as usize];
                     let count = rx.read(&mut piece).await.map_err(|_| gone(()))?;
                     let count = count.ok_or_else(|| gone(()))?;
                     piece.truncate(count);
-                    left -= count as u64;
                     if give.send(Part::Data(piece)).await.is_err() {
                         // Why is in the report.
                         return pending().await;
                     }
+                    left -= count as u64;
+                    place.bytes += count as u64;
                 }
                 let mut hash = [0; 32];
                 rx.read_exact(&mut hash).await.map_err(|_| gone(()))?;
                 if give.send(Part::End(hash)).await.is_err() {
                     return pending().await;
                 }
+                *place = Place {
+                    files: place.files + 1,
+                    bytes: 0,
+                };
             }
             pending::<Said<Vec<PathBuf>>>().await
         };
         let watch = async {
-            let mut saved = Vec::new();
-            while let Some(report) = reports.recv().await {
-                match report? {
+            while saved.len() < files.len() {
+                match reports.recv().await.ok_or("saving stopped")?? {
                     Report::Taken(count) => {
                         tell(progress(files, count));
                         let taken = Wire {
@@ -650,11 +881,8 @@ impl Offered {
                     }
                     Report::Saved(path) => saved.push(path),
                 }
-                if saved.len() == files.len() {
-                    return Ok(saved);
-                }
             }
-            Err("saving stopped".into())
+            Ok(saved.clone())
         };
         tokio::select! {
             result = feed => result,
@@ -674,8 +902,10 @@ mod tests {
         near: Connection,
         far: Connection,
         here: Transfers,
+        there: Transfers,
+        give: mpsc::UnboundedSender<Offered>,
         offers: mpsc::UnboundedReceiver<Offered>,
-        _ends: [quinn::Endpoint; 2],
+        ends: [quinn::Endpoint; 2],
     }
     fn route(
         connection: &Connection,
@@ -706,14 +936,31 @@ mod tests {
         let here = Transfers::default();
         let (give, offers) = mpsc::unbounded_channel();
         route(&near, &here, mpsc::unbounded_channel().0);
-        route(&far, &Transfers::default(), give);
+        let there = Transfers::default();
+        route(&far, &there, give.clone());
         Ok(Two {
             near,
             far,
             here,
+            there,
+            give,
             offers,
-            _ends: [near_end, far_end],
+            ends: [near_end, far_end],
         })
+    }
+
+    impl Two {
+        /// Another connection between the same two.
+        async fn reconnect(&mut self) -> Result<()> {
+            let [near_end, far_end] = &self.ends;
+            let dialing = near_end.connect(far_end.local_addr()?, "localhost")?;
+            let accepting = async { far_end.accept().await.unwrap().await };
+            let (near, far) = tokio::join!(dialing, accepting);
+            (self.near, self.far) = (near?, far?);
+            route(&self.near, &self.here, mpsc::unbounded_channel().0);
+            route(&self.far, &self.there, self.give.clone());
+            Ok(())
+        }
     }
 
     struct Folder(PathBuf);
@@ -756,9 +1003,10 @@ mod tests {
         let mut two = two().await?;
         let (from, to) = (Folder::new("copied-from"), Folder::new("copied-to"));
         let small = from.put("a.txt", b"hello");
+        let mut parcel = Parcel::new(vec![small], true);
         let sending = two
             .here
-            .send_copied(&two.near, vec![small], || false, |_| {}, pending());
+            .send(&two.near, &mut parcel, || false, |_| {}, pending());
         let taking = async {
             let offer = two.offers.recv().await.unwrap();
             assert!(offer.copied);
@@ -772,7 +1020,13 @@ mod tests {
         File::create(&large)?.set_len(LARGEST_COPY + 1)?;
         let refused = two
             .here
-            .send_copied(&two.near, vec![large], || false, |_| {}, pending())
+            .send(
+                &two.near,
+                &mut Parcel::new(vec![large], true),
+                || false,
+                |_| {},
+                pending(),
+            )
             .await;
         assert!(refused.unwrap_err().contains("100 MB"));
 
@@ -788,6 +1042,7 @@ mod tests {
             id: vec![1; 16],
             files: vec![item(LARGEST_COPY), item(1)],
             copied: true,
+            ..Default::default()
         };
         write(&mut tx, &offer).await?;
         let wait = Duration::from_millis(200);
@@ -809,9 +1064,10 @@ mod tests {
         for (busy, count) in [(false, 3), (true, 1)] {
             let last = Mutex::new(None);
             let tell = |now| *last.lock().unwrap() = Some(now);
-            let sending =
-                two.here
-                    .send(&two.near, paths[..count].to_vec(), || busy, tell, pending());
+            let mut parcel = Parcel::new(paths[..count].to_vec(), false);
+            let sending = two
+                .here
+                .send(&two.near, &mut parcel, || busy, tell, pending());
             let receiving = async {
                 let offer = two.offers.recv().await.unwrap();
                 offer.receive(&to.0, yes(), |_| {}, pending()).await
@@ -838,9 +1094,10 @@ mod tests {
         let (from, to) = (Folder::new("from-no"), Folder::new("to-no"));
         let paths = vec![from.put("large.bin", &large())];
 
+        let mut parcel = Parcel::new(paths.clone(), false);
         let sending = two
             .here
-            .send(&two.near, paths.clone(), || false, |_| {}, pending());
+            .send(&two.near, &mut parcel, || false, |_| {}, pending());
         let receiving = async {
             let offer = two.offers.recv().await.unwrap();
             let no = async { Ok(false) };
@@ -851,9 +1108,10 @@ mod tests {
 
         // The sender gives up while the question is open, so the question goes away.
         let soon = sleep(Duration::from_millis(100));
+        let mut parcel = Parcel::new(paths.clone(), false);
         let sending = two
             .here
-            .send(&two.near, paths.clone(), || false, |_| {}, soon);
+            .send(&two.near, &mut parcel, || false, |_| {}, soon);
         let receiving = async {
             let offer = two.offers.recv().await.unwrap();
             offer.receive(&to.0, pending(), |_| {}, pending()).await
@@ -872,9 +1130,10 @@ mod tests {
             let tell = |now: Progress| {
                 moving.fetch_or(now.percent > 0, Ordering::SeqCst);
             };
+            let mut parcel = Parcel::new(paths.clone(), false);
             let sending = two
                 .here
-                .send(&two.near, paths.clone(), || true, |_| {}, started(sender));
+                .send(&two.near, &mut parcel, || true, |_| {}, started(sender));
             let receiving = async {
                 let offer = two.offers.recv().await.unwrap();
                 offer.receive(&to.0, yes(), tell, started(!sender)).await
@@ -891,6 +1150,136 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn files_go_on_after_the_connection_broke() -> Result<()> {
+        let mut two = two().await?;
+        let (from, to) = (Folder::new("from-on"), Folder::new("to-on"));
+        let paths = vec![
+            from.put("first.txt", b"hello"),
+            from.put("large.bin", &large()),
+            from.put("last.txt", b"bye"),
+        ];
+        // Known to both sides, or known to the sender alone while the receiver still waits.
+        for silent in [false, true] {
+            let mut parcel = Parcel::new(paths.clone(), false);
+            let far = AtomicBool::new(false);
+            let tell = |now: Progress| {
+                far.fetch_or(now.percent >= 20, Ordering::SeqCst);
+            };
+            let (near, old_far) = (two.near.clone(), two.far.clone());
+            let mut first = {
+                let sending = two
+                    .here
+                    .send(&near, &mut parcel, || true, |_| {}, pending());
+                tokio::pin!(sending);
+                let offer = tokio::select! {
+                    offer = two.offers.recv() => offer.unwrap(),
+                    _ = &mut sending => panic!("it cannot end yet"),
+                };
+                let mut receiving = Box::pin(offer.receive(&to.0, yes(), tell, pending()));
+                let enough = async {
+                    while !far.load(Ordering::SeqCst) {
+                        sleep(Duration::from_millis(1)).await;
+                    }
+                };
+                tokio::select! {
+                    _ = enough => {}
+                    _ = &mut sending => panic!("it ended"),
+                    _ = &mut receiving => panic!("it ended"),
+                }
+                if !silent {
+                    near.close(0u32.into(), b"");
+                    assert!(sending.await.is_err());
+                }
+                receiving
+            };
+            assert!(parcel.can_go_on());
+            let key = parcel.key.clone();
+            two.reconnect().await?;
+            if !silent {
+                assert!((&mut first).await.is_err());
+                assert!(two.there.waits(&key));
+            }
+            let began = Mutex::new(None);
+            let tell = |now: Progress| {
+                began.lock().unwrap().get_or_insert(now.percent);
+            };
+            let sending = two
+                .here
+                .send(&two.near, &mut parcel, || false, |_| {}, pending());
+            let receiving = async {
+                let offer = two.offers.recv().await.unwrap();
+                assert!(offer.again && offer.key == key);
+                if silent {
+                    assert!((&mut first).await.is_err());
+                }
+                offer.receive(&to.0, yes(), tell, pending()).await
+            };
+            let both = async { tokio::join!(sending, receiving) };
+            let (sent, saved) = timeout(SILENCE, both).await?;
+            assert_eq!((sent?, saved?.len()), (3, 3));
+            assert!(began.lock().unwrap().unwrap() >= 20, "from the beginning");
+            assert!(two.there.arriving().is_empty());
+            drop(old_far);
+        }
+        assert_eq!(
+            to.names(),
+            [
+                "first 2.txt",
+                "first.txt",
+                "large 2.bin",
+                "large.bin",
+                "last 2.txt",
+                "last.txt"
+            ]
+        );
+        for name in ["large.bin", "large 2.bin"] {
+            assert!(std::fs::read(to.0.join(name))? == large());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn what_waits_can_be_forgotten_and_what_is_done_is_not_sent_again() -> Result<()> {
+        let mut two = two().await?;
+        let (from, to) = (Folder::new("from-done"), Folder::new("to-done"));
+        let path = from.put("a.txt", b"hello");
+        let mut parcel = Parcel::new(vec![path], false);
+        let (sent, saved) = tokio::join!(
+            two.here
+                .send(&two.near, &mut parcel, || false, |_| {}, pending()),
+            async {
+                let offer = two.offers.recv().await.unwrap();
+                offer.receive(&to.0, yes(), |_| {}, pending()).await
+            }
+        );
+        assert_eq!((sent?, saved?.len()), (1, 1));
+        // As if the last word had been lost.
+        let items = parcel.found.iter().flatten();
+        let items = items.map(|one| one.1.clone()).collect();
+        let done = Arriving::Done(items, Instant::now());
+        two.there.keep(parcel.key.clone(), done);
+        let again = two
+            .here
+            .send(&two.near, &mut parcel, || false, |_| {}, pending());
+        assert_eq!(timeout(SILENCE, again).await??, 1);
+        assert_eq!(to.names(), ["a.txt"]);
+
+        // Nothing waits under this key.
+        parcel.key = vec![9; 16];
+        let (sent, saved) = tokio::join!(
+            two.here
+                .send(&two.near, &mut parcel, || false, |_| {}, pending()),
+            async {
+                let offer = two.offers.recv().await.unwrap();
+                offer.receive(&to.0, yes(), |_| {}, pending()).await
+            }
+        );
+        assert!(sent.is_err() && saved.unwrap_err().contains("Send them again"));
+        assert_eq!(to.names(), ["a.txt"]);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn damaged_files_and_bad_offers_are_refused() -> Result<()> {
         let mut two = two().await?;
         let to = Folder::new("to-bad");
@@ -902,7 +1291,7 @@ mod tests {
         let offer = |id: usize, files| Offer {
             id: vec![1; id],
             files,
-            copied: false,
+            ..Default::default()
         };
         let open = async |offer: &Offer| -> Result<SendStream> {
             let mut tx = two.near.open_uni().await?;
@@ -968,9 +1357,10 @@ mod tests {
         let single = from.put("single.txt", b"1");
         std::fs::create_dir(to.0.join("Trip"))?;
 
+        let mut parcel = Parcel::new(vec![trip, single], false);
         let sending = two
             .here
-            .send(&two.near, vec![trip, single], || false, |_| {}, pending());
+            .send(&two.near, &mut parcel, || false, |_| {}, pending());
         let receiving = async {
             let offer = two.offers.recv().await.unwrap();
             offer.receive(&to.0, yes(), |_| {}, pending()).await
@@ -1002,7 +1392,7 @@ mod tests {
         let offer = Offer {
             id: vec![1; 16],
             files: vec![climbing],
-            copied: false,
+            ..Default::default()
         };
         write(&mut tx, &offer).await?;
         tx.write_all(&[7; 33]).await?;

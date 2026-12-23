@@ -36,7 +36,10 @@ let files: Record<string, unknown> = {
 function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
   files = { ...files, asked: null, ended: null, [way]: { peer, name: way === "outgoing" ? null : "Plan.pdf", percent: 0, waiting: 1 } };
   setTimeout(() => files[way] && (files = { ...files, [way]: { peer, name: "Plan.pdf", percent: 45, waiting: 1 } }), 1000);
-  setTimeout(() => files[way] && (files = { ...files, [way]: null, ended: { peer, incoming: way === "incoming", count: 2, error: null } }), 4000);
+  // ?break loses the connection on the way.
+  const broken = new URLSearchParams(location.search).has("break");
+  if (broken) setTimeout(() => files[way] && (files = { ...files, [way]: { peer, name: "Plan.pdf", percent: 45, waiting: 1, paused: true } }), 2000);
+  setTimeout(() => files[way] && (files = { ...files, [way]: null, ended: { peer, incoming: way === "incoming", count: 2, error: null } }), broken ? 6000 : 4000);
 }
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;

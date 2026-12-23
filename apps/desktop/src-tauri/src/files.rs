@@ -4,7 +4,9 @@
 use crate::{show, text, App, Reply};
 use nexus_transport::{
     control::Connection,
-    transfer::{Item, Offered, Progress, Transfers, STOPPED, STOPPED_THERE},
+    transfer::{
+        Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
+    },
     trust,
 };
 use serde::Serialize;
@@ -12,7 +14,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{async_runtime::spawn, AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -47,7 +49,26 @@ struct Moving {
     copied: bool,
     /// Absent until the other side agreed.
     progress: Option<Progress>,
+    /// The connection broke, and they go on over the next one.
+    paused: bool,
+    /// Which offer this is, to find it again.
+    key: Vec<u8>,
+    /// Changes when somebody else takes care of it.
+    turn: u64,
     stop: Option<oneshot::Sender<()>>,
+}
+impl Moving {
+    fn new(peer: &str, copied: bool, stop: Option<oneshot::Sender<()>>) -> Self {
+        Self {
+            peer: peer.to_owned(),
+            copied,
+            progress: None,
+            paused: false,
+            key: Vec::new(),
+            turn: 0,
+            stop,
+        }
+    }
 }
 #[derive(Clone, Serialize)]
 struct Ended {
@@ -75,6 +96,7 @@ struct Bar {
     name: Option<String>,
     percent: u8,
     waiting: usize,
+    paused: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -100,6 +122,7 @@ impl From<&Moving> for Bar {
             name: progress.map(|progress| progress.name.clone()),
             percent: progress.map_or(0, |progress| progress.percent),
             waiting: progress.map_or(0, |progress| progress.waiting),
+            paused: moving.paused,
         }
     }
 }
@@ -180,12 +203,7 @@ pub fn send(handle: &AppHandle, peer: String, paths: Vec<PathBuf>) -> Reply<()> 
             return Err("Wait until the other files are sent.".into());
         }
         now.ended = None;
-        now.outgoing = Some(Moving {
-            peer: peer.clone(),
-            copied: false,
-            progress: None,
-            stop: Some(stop),
-        });
+        now.outgoing = Some(Moving::new(&peer, false, Some(stop)));
     }
     let handle = handle.clone();
     spawn(async move { move_out(&handle, peer, connection, paths, false, stopped).await });
@@ -196,7 +214,7 @@ pub fn send(handle: &AppHandle, peer: String, paths: Vec<PathBuf>) -> Reply<()> 
 async fn move_out(
     handle: &AppHandle,
     peer: String,
-    connection: Connection,
+    mut connection: Connection,
     paths: Vec<PathBuf>,
     copied: bool,
     stopped: oneshot::Receiver<()>,
@@ -211,14 +229,32 @@ async fn move_out(
             moving.progress = Some(progress);
         }
     };
-    let transfers = &app.files.transfers;
+    let pause = |paused| {
+        if let Some(moving) = &mut app.files.now().outgoing {
+            moving.paused = paused;
+        }
+    };
+    let mut parcel = Parcel::new(paths, copied);
     let stop = until(stopped);
-    let result = if copied {
-        transfers
-            .send_copied(&connection, paths, busy, tell, stop)
-            .await
-    } else {
-        transfers.send(&connection, paths, busy, tell, stop).await
+    tokio::pin!(stop);
+    let result = loop {
+        let transfers = &app.files.transfers;
+        let result = transfers
+            .send(&connection, &mut parcel, busy, tell, &mut stop)
+            .await;
+        let stopped = result.as_ref().err().is_none_or(|error| error == STOPPED);
+        if stopped || connection.close_reason().is_none() || !parcel.can_go_on() {
+            break result;
+        }
+        pause(true);
+        connection = tokio::select! {
+            next = next_connection(&app, &peer, &connection) => match next {
+                Some(next) => next,
+                None => break Err("the connection did not come back".into()),
+            },
+            _ = &mut stop => break Err(STOPPED.into()),
+        };
+        pause(false);
     };
     let mut now = app.files.now();
     now.outgoing = None;
@@ -234,6 +270,21 @@ async fn move_out(
         error: result.err(),
     });
 }
+
+/// Waits for the computers to be connected again, however that happens.
+async fn next_connection(app: &App, peer: &str, broken: &Connection) -> Option<Connection> {
+    let until = Instant::now() + BREAK;
+    while Instant::now() < until && trust::get(peer).is_ok() {
+        let next = app.connection(peer);
+        if let Some(next) = next.filter(|next| next.stable_id() != broken.stable_id()) {
+            return Some(next);
+        }
+        tokio::time::sleep(AGAIN).await;
+    }
+    None
+}
+/// How often to look whether files can go on.
+const AGAIN: Duration = Duration::from_millis(500);
 
 /// How long a copy waits for the one before to end, and how often it looks.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
@@ -265,12 +316,7 @@ pub fn copied(handle: &AppHandle, to: Vec<String>, paths: Vec<PathBuf>) {
                     }
                     if now.outgoing.is_none() {
                         let (stop, stops) = oneshot::channel();
-                        now.outgoing = Some(Moving {
-                            peer: peer.clone(),
-                            copied: true,
-                            progress: None,
-                            stop: Some(stop),
-                        });
+                        now.outgoing = Some(Moving::new(&peer, true, Some(stop)));
                         stopped = Some(stops);
                         break;
                     }
@@ -371,26 +417,26 @@ pub fn arrived(
         }
         let folder = handle.path().download_dir();
         let files = offer.files.clone();
+        let (key, again) = (offer.key.clone(), offer.again);
         let (stop, stopped) = oneshot::channel();
         // One at a time, so that nobody is flooded with questions.
-        let turn = {
-            let mut now = app.files.now();
-            let free = now.incoming.is_none();
-            if free {
-                now.last += 1;
-                now.incoming = Some(Moving {
-                    peer: peer.clone(),
-                    copied: false,
-                    progress: None,
-                    stop: Some(stop),
-                });
-            }
-            free.then_some(now.last)
+        let turn = if again {
+            take_up(&app.files, &peer, &key, stop).await
+        } else {
+            begin(&app.files, &peer, &key, stop)
         };
         let decide = async {
             let Some(id) = turn else {
-                return Err("the other computer is busy with other files".to_owned());
+                return Err(if again {
+                    "the other computer no longer has the first part. Send them again".to_owned()
+                } else {
+                    "the other computer is busy with other files".to_owned()
+                });
             };
+            // Someone agreed before the connection broke.
+            if again && trust::get(&peer).is_ok() {
+                return Ok(true);
+            }
             if trust::get(&peer).is_err() || nexus_platform::screen_locked() {
                 return Err("the other computer takes no files now".to_owned());
             }
@@ -413,8 +459,17 @@ pub fn arrived(
             }
         };
         let folder = folder.unwrap_or_else(|_| std::env::temp_dir());
-        let result = offer.receive(&folder, decide, tell, until(stopped)).await;
+        let stop = until(stopped);
+        tokio::pin!(stop);
+        let mut result = offer.receive(&folder, decide, tell, &mut stop).await;
         let Some(id) = turn else { return };
+        if result.is_err() && app.files.transfers.waits(&key) {
+            match wait_for_more(&app.files, &key, id, stop).await {
+                Some(reason) => result = Err(reason),
+                // The next connection brought the rest.
+                None => return,
+            }
+        }
         let mut now = app.files.now();
         now.asked.take_if(|asked| asked.id == id);
         // Without progress it never began, and who said no here knows that.
@@ -437,6 +492,84 @@ pub fn arrived(
     });
 }
 
+/// Makes room for files that arrive, unless others do. What waits for its connection gives way to
+/// new files from the same computer, because that one has given up on it. Returns the turn.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn begin(files: &Files, peer: &str, key: &[u8], stop: oneshot::Sender<()>) -> Option<u64> {
+    let mut now = files.now();
+    if let Some(old) = &now.incoming {
+        if !old.paused || old.peer != peer {
+            return None;
+        }
+        files.transfers.forget(&old.key);
+    }
+    now.last += 1;
+    let turn = now.last;
+    now.incoming = Some(Moving {
+        key: key.to_vec(),
+        turn,
+        ..Moving::new(peer, false, Some(stop))
+    });
+    Some(turn)
+}
+
+/// Finds the place of files that go on. The old connection may take a moment to end.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+async fn take_up(files: &Files, peer: &str, key: &[u8], stop: oneshot::Sender<()>) -> Option<u64> {
+    for _ in 0..PATIENCE {
+        {
+            let mut guard = files.now();
+            let now = &mut *guard;
+            let ours = now.incoming.as_mut();
+            let ours = ours.filter(|old| old.peer == peer && old.key == key)?;
+            if ours.paused {
+                now.last += 1;
+                ours.turn = now.last;
+                ours.paused = false;
+                ours.stop = Some(stop);
+                return Some(ours.turn);
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+    None
+}
+
+/// Shows that files wait for the next connection. Returns why they did not go on, or nothing if
+/// someone else has taken them up.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+async fn wait_for_more(
+    files: &Files,
+    key: &[u8],
+    turn: u64,
+    mut stop: std::pin::Pin<&mut impl Future<Output = ()>>,
+) -> Option<String> {
+    if let Some(moving) = &mut files.now().incoming {
+        moving.paused = true;
+    }
+    loop {
+        let stopped = tokio::select! {
+            _ = &mut stop => true,
+            _ = tokio::time::sleep(AGAIN) => false,
+        };
+        let now = files.now();
+        if now
+            .incoming
+            .as_ref()
+            .is_none_or(|moving| moving.turn != turn)
+        {
+            return None;
+        }
+        if stopped {
+            files.transfers.forget(key);
+            return Some(STOPPED.into());
+        }
+        if !files.transfers.waits(key) {
+            return Some("the connection did not come back".into());
+        }
+    }
+}
+
 /// Files that were copied over there. Nobody is asked, as with copied text, and they are put on
 /// the clipboard here unless something else was copied in the meantime.
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -456,12 +589,7 @@ async fn arrived_copied(handle: &AppHandle, peer: String, offer: Offered) {
             if now.incoming.is_none() {
                 now.last += 1;
                 number = Some(now.last);
-                now.incoming = Some(Moving {
-                    peer: peer.clone(),
-                    copied: true,
-                    progress: None,
-                    stop: stop.take(),
-                });
+                now.incoming = Some(Moving::new(&peer, true, stop.take()));
                 break;
             }
         }
@@ -542,6 +670,38 @@ mod tests {
         assert_eq!(std::fs::read_dir(&room).unwrap().count(), 0);
         std::fs::remove_dir(&room).unwrap();
         sweep(&room, None);
+    }
+
+    #[test]
+    fn files_that_wait_are_taken_up_or_give_way() {
+        tauri::async_runtime::block_on(async {
+            let files = Files::default();
+            let stop = || oneshot::channel().0;
+            let first = begin(&files, "a", b"one", stop()).unwrap();
+            // One at a time, also from the same computer.
+            assert!(begin(&files, "a", b"two", stop()).is_none());
+            files.now().incoming.as_mut().unwrap().paused = true;
+            assert!(begin(&files, "b", b"two", stop()).is_none());
+            assert!(take_up(&files, "b", b"one", stop()).await.is_none());
+            assert!(take_up(&files, "a", b"two", stop()).await.is_none());
+            let next = take_up(&files, "a", b"one", stop()).await.unwrap();
+            assert!(next > first && !files.now().incoming.as_ref().unwrap().paused);
+            // The one who waited sees that it is not up to them any more.
+            let never = std::future::pending();
+            tokio::pin!(never);
+            assert_eq!(wait_for_more(&files, b"one", first, never).await, None);
+
+            files.now().incoming.as_mut().unwrap().paused = true;
+            let new = begin(&files, "a", b"two", stop()).unwrap();
+            assert!(new > next && files.now().incoming.as_ref().unwrap().key == b"two");
+            // Stopped while it waited, and given up.
+            let (stopped, never) = (async {}, std::future::pending());
+            tokio::pin!(stopped, never);
+            let reason = wait_for_more(&files, b"two", new, stopped).await;
+            assert_eq!(reason.as_deref(), Some(STOPPED));
+            let reason = wait_for_more(&files, b"two", new, never).await;
+            assert!(reason.unwrap().contains("did not come back"));
+        });
     }
 
     #[test]
