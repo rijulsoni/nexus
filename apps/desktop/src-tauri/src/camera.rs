@@ -30,6 +30,7 @@ struct Now {
     /// Why the camera went off by itself.
     note: Option<Note>,
 }
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct Outgoing {
     id: u64,
     peer: String,
