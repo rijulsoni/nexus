@@ -134,4 +134,7 @@ pub struct Answer {
     /// How many displays can be seen, once the screen is shown.
     #[prost(uint32, tag = "4")]
     pub displays: u32,
+    /// Whether it can add one more, only for the viewer.
+    #[prost(bool, tag = "5")]
+    pub extra: bool,
 }

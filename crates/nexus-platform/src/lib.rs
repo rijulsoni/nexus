@@ -12,6 +12,8 @@ pub mod keys;
 #[cfg(target_os = "macos")]
 mod mac_capture;
 #[cfg(target_os = "macos")]
+mod mac_extra;
+#[cfg(target_os = "macos")]
 mod mac_input;
 #[cfg(target_os = "macos")]
 mod mac_screen;
@@ -36,6 +38,7 @@ use win_input::{place_pointer, pointer_now, screens};
 pub use {
     edge::{come_back, EdgeWatch},
     mac_capture::Capture,
+    mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
     mac_screen::{may_see_screen, ScreenShare},
 };
@@ -54,6 +57,12 @@ pub use awake::Awake;
 #[cfg(any(target_os = "macos", windows))]
 pub fn display_count() -> usize {
     screens().len()
+}
+
+/// Whether a display can be added for a viewer. Windows needs a signed driver for that.
+#[cfg(windows)]
+pub fn can_add_display() -> bool {
+    false
 }
 
 /// How often capture asks the system whether it should end. Asking takes time during which

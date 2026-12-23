@@ -13,5 +13,5 @@
 
 ## Why not Phases 4 and 5 yet
 
-- **Extra display** Windows needs an IddCx driver. Windows loads it on ordinary computers only with a signature from Microsoft, which takes a company account and an EV certificate. Without one, people would have to weaken the security of Windows, which the plan rules out. macOS has no supported way to add a display.
+- **Extra display** Windows needs an IddCx driver. Windows loads it on ordinary computers only with a signature from Microsoft, which takes a company account and an EV certificate. Without one, people would have to weaken the security of Windows, which the plan rules out. macOS has no supported way to add a display; the way it does have is in [Phase 4](phase-4.md).
 - **Virtual camera and microphone** macOS needs a system extension, which takes a paid Apple developer account. On Windows 11 a camera is possible without a driver, but a microphone needs a signed one.

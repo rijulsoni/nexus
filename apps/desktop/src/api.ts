@@ -38,7 +38,7 @@ export type Control = {
   /** That computer sees the screen too. */
   watched: boolean;
   /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean } | null;
   note: { peer: string; text: string } | null;
 };
 export type Clip = {
@@ -142,6 +142,8 @@ export const api = {
 
 /** Width and height in pixels here, and the number of the display there, from 0. */
 export type Room = [number, number, number];
+/** The number of a display that the other computer adds, only to be shown here. */
+export const EXTRA = 255;
 
 /** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
 export function* split(all: Uint8Array) {

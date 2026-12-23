@@ -2,8 +2,9 @@
 //! and the video chip encodes them. Only the newest picture waits, so a slow network makes
 //! the video less smooth but never late.
 use crate::{
-    mac_input::display_numbers,
-    video::{bits, fit, Room, AGAIN, PAUSE, RATE, START, USUAL},
+    mac_extra::Extra,
+    mac_input::numbered,
+    video::{bits, fit, Room, AGAIN, EXTRA, PAUSE, RATE, START, USUAL},
 };
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -208,13 +209,24 @@ fn share(
 ) -> Result<(), String> {
     let mut room = slot.state().room.take().unwrap_or(USUAL);
     loop {
-        let display = display(room.2)?;
+        // Exists only while somebody looks at it.
+        let extra = (room.2 == EXTRA).then(|| Extra::new(room)).transpose()?;
+        let until = Instant::now() + PATIENCE;
+        let display = loop {
+            match display(room.2) {
+                // One that was just added is missing from the list for a moment.
+                Err(_) if extra.is_some() && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                found => break found?,
+            }
+        };
         // SAFETY: reads plain values.
         let (width, height) = unsafe { (display.width() as f64, display.height() as f64) };
         let stream = Stream::start(&display, fit(width, height, DENSE, room), slot)?;
         let mut resize = |room| stream.resize(fit(width, height, DENSE, room));
         let next = pump(slot, room.2, &mut resize, give)?;
-        drop(stream);
+        drop((stream, extra));
         let Some(next) = next else { return Ok(()) };
         room = next;
         // It shows the display from before.
@@ -285,8 +297,7 @@ fn display(number: u8) -> Result<Retained<SCDisplay>, String> {
             // SAFETY: macOS passes a valid object or null in each place.
             let result = match (unsafe { content.as_ref() }, unsafe { error.as_ref() }) {
                 (Some(content), _) => {
-                    let all = display_numbers();
-                    let wanted = all.get(usize::from(number)).or(all.first()).copied();
+                    let wanted = numbered(number);
                     // SAFETY: reads properties of valid objects.
                     let displays = unsafe { content.displays() };
                     let display = displays

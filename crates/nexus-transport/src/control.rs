@@ -97,8 +97,9 @@ pub enum Way {
 pub enum Turn {
     /// The other user agreed, so the pointer is there.
     Granted,
-    /// So many displays can be seen there. Only when its screen is shown.
-    Displays(u32),
+    /// So many displays can be seen there, and whether it can add an `EXTRA` one. Only when its
+    /// screen is shown.
+    Displays(u32, bool),
     /// It came back over the edge at this height, from 0 to 1. Control goes on: after an
     /// `Event::Enter`, the pointer is on the other computer again.
     Back { height: f64 },
@@ -109,6 +110,9 @@ pub enum Turn {
 /// The width and height in pixels that the viewer has, and the number of the display it wants,
 /// beginning with 0 for the main one.
 pub type Room = (u16, u16, u8);
+/// The number of a display that the other computer adds for the viewer, in the size of its room. It
+/// is gone once another one is wanted.
+pub const EXTRA: u8 = u8::MAX;
 
 /// Reports that a picture was dealt with, so that the other computer sends another.
 #[derive(Clone, Debug)]
@@ -158,7 +162,7 @@ pub async fn drive(
     while events.try_recv().is_ok() {}
     turn(Turn::Granted);
     if matches!(way, Way::Screen(_)) {
-        turn(Turn::Displays(answer.displays));
+        turn(Turn::Displays(answer.displays, answer.extra));
     }
     let mut sender = Sender::new(answer.lease);
     let mut beat = interval(BEAT);
@@ -312,12 +316,14 @@ async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Frame>) -> Result<()> {
 }
 
 /// The screen of this computer as video, or the reason why there is no more of it. `resize` is
-/// told how many pixels the viewer has and which display it wants, and `quality` which share of the usual data the network
-/// carries. Both are dropped once nobody watches any more.
+/// told how many pixels the viewer has and which display it wants, and `quality` which share of
+/// the usual data the network carries. Both are dropped once nobody watches any more.
 pub struct Pictures {
     pub frames: mpsc::Receiver<std::result::Result<Frame, String>>,
     pub resize: Box<dyn Fn(Room) + Send + Sync>,
     pub displays: u32,
+    /// Whether `EXTRA` can be asked for.
+    pub extra: bool,
     pub quality: Box<dyn Fn(f32) + Send + Sync>,
 }
 
@@ -412,6 +418,7 @@ pub async fn host<I: Injector>(
         reason: reason.to_owned(),
         height: 0.,
         displays: 0,
+        extra: false,
     };
     let ready = async {
         if request.version != VERSION {
@@ -459,6 +466,7 @@ pub async fn host<I: Injector>(
         reason: String::new(),
         height: 0.,
         displays: pictures.as_ref().map_or(0, |pictures| pictures.displays),
+        extra: pictures.as_ref().is_some_and(|pictures| pictures.extra),
     };
     write(&mut tx, &granted).await?;
 
@@ -671,7 +679,7 @@ mod tests {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
-                Turn::Displays(_) | Turn::Picture(..) => panic!("nobody asked for pictures"),
+                Turn::Displays(..) | Turn::Picture(..) => panic!("nobody asked for pictures"),
             })
             .await
         });
@@ -784,6 +792,7 @@ mod tests {
                 frames,
                 resize: Box::new(move |room| resize.send(room).unwrap()),
                 displays: 2,
+                extra: true,
                 quality: Box::new(|_| {}),
             })
         });
@@ -804,7 +813,7 @@ mod tests {
         assert_eq!(shown.recv().await, Some(Turn::Granted));
         let (give, mut rooms) = asked_for.await?;
         assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
-        assert_eq!(shown.recv().await, Some(Turn::Displays(2)));
+        assert_eq!(shown.recv().await, Some(Turn::Displays(2, true)));
         window.send((2560, 258, 1))?;
         assert_eq!(rooms.recv().await, Some((2560, 258, 1)));
         // Larger than what may be on its way at once.
@@ -881,6 +890,7 @@ mod tests {
                         frames,
                         resize,
                         displays: 1,
+                        extra: false,
                         quality: Box::new(|_| {}),
                     })
                 } else {

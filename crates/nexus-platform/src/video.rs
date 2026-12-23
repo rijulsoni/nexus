@@ -9,6 +9,9 @@ const LONGEST: f64 = 2560.;
 pub const USUAL: Room = (1920, 1920, 0);
 /// Width and height in pixels, and the number of the display.
 pub type Room = (u16, u16, u8);
+/// The number of a display that is added only for the viewer.
+#[cfg(target_os = "macos")]
+pub const EXTRA: u8 = u8::MAX;
 pub const RATE: i32 = 60;
 /// Bits a second for each pixel. With these, text looks the same before and after.
 const BITS: f32 = 7.;

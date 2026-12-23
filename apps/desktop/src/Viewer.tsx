@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, EXTRA } from "./api";
 import { follow, FULL_SCREEN, place, Player, roomIn } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
@@ -11,7 +11,16 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [full, setFull] = useState(false);
   const [flow, setFlow] = useState("");
   const [displays, setDisplays] = useState(1);
+  const [extra, setExtra] = useState(false);
+  const [shown, setShown] = useState(0);
+  // The same number, for what runs outside of drawing.
   const display = useRef(0);
+  function show(number: number) {
+    display.current = number;
+    setShown(number);
+    void api.screenRoom(roomIn(canvas.current!.parentElement!, number)).catch(() => {});
+    canvas.current?.focus();
+  }
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -34,6 +43,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   useEffect(() => {
     if (!canvas.current) return;
     display.current = 0;
+    setShown(0);
     const view = canvas.current.parentElement!;
     let current = true;
     let started = false;
@@ -85,6 +95,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       void api.controlStatus().then(({ outgoing, note }) => {
         if (outgoing?.peer === peer && outgoing.screen) {
           setDisplays(outgoing.displays ?? 1);
+          setExtra(outgoing.extra ?? false);
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
         } else {
           over(note?.peer === peer ? note.text : undefined);
@@ -122,15 +133,15 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
         </strong>
-        {state === "shown" && displays > 1 && (
+        {state === "shown" && displays > 1 && shown !== EXTRA && (
+          <button onClick={() => show((shown + 1) % displays)}>Next display</button>
+        )}
+        {state === "shown" && extra && (
           <button
-            onClick={() => {
-              display.current = (display.current + 1) % displays;
-              void api.screenRoom(roomIn(canvas.current!.parentElement!, display.current)).catch(() => {});
-              canvas.current?.focus();
-            }}
+            title={shown === EXTRA ? undefined : `Gives ${name} one more display, which is shown only here`}
+            onClick={() => show(shown === EXTRA ? 0 : EXTRA)}
           >
-            Next display
+            {shown === EXTRA ? "Main display" : "Extra display"}
           </button>
         )}
         {state === "shown" && (

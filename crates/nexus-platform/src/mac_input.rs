@@ -1,6 +1,7 @@
 //! Carries out shared keyboard and mouse input on macOS.
 use crate::edge::{touching, way_in, Screen};
 use crate::keys::{extra, mac_code, modifier};
+use crate::{mac_extra, video::EXTRA};
 use nexus_control::{Button, Injector, Press, Side};
 use std::{
     collections::BTreeSet,
@@ -17,11 +18,11 @@ struct Point {
     y: f64,
 }
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct Rect {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rect {
     origin: Point,
-    width: f64,
-    height: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -305,9 +306,7 @@ impl Injector for MacInjector {
         Ok(())
     }
     fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-        let all = displays();
-        let area = all.get(usize::from(self.display)).or(all.first());
-        let area = *area.ok_or("no display is on")?;
+        let area = bounds(numbered(self.display).ok_or("no display is on")?);
         let wanted = Point {
             x: area.origin.x + x * area.width,
             y: area.origin.y + y * area.height,
@@ -351,15 +350,26 @@ pub(crate) fn screens() -> Vec<Screen> {
 }
 
 fn displays() -> Vec<Rect> {
-    display_numbers()
-        .into_iter()
-        // SAFETY: takes any display number and returns a plain value.
-        .map(|display| unsafe { CGDisplayBounds(display) })
-        .collect()
+    active_displays().into_iter().map(bounds).collect()
+}
+pub(crate) fn bounds(display: u32) -> Rect {
+    // SAFETY: takes any display number and returns a plain value.
+    unsafe { CGDisplayBounds(display) }
+}
+
+/// The display that a viewer means with this number, or the main one if there is none like that.
+pub(crate) fn numbered(number: u8) -> Option<u32> {
+    let extra = mac_extra::number();
+    if number == EXTRA && extra.is_some() {
+        return extra;
+    }
+    let mut all = active_displays();
+    all.retain(|display| Some(*display) != extra);
+    all.get(usize::from(number)).or(all.first()).copied()
 }
 
 /// What macOS calls the displays that are on, the main one first.
-pub(crate) fn display_numbers() -> Vec<u32> {
+pub(crate) fn active_displays() -> Vec<u32> {
     let mut list = [0u32; 16];
     let mut count = 0;
     // SAFETY: the list holds 16 entries and `count` is a valid place to write.

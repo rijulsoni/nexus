@@ -44,7 +44,7 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2 } };
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: true } };
   const canvas = new OffscreenCanvas(1280, 800);
   const draw = canvas.getContext("2d")!;
   const encoder = new VideoEncoder({

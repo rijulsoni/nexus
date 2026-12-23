@@ -92,8 +92,8 @@ struct Outgoing {
     on_left: Option<bool>,
     /// Its screen is shown here, and this takes what is done in that picture.
     input: Option<mpsc::Sender<Event>>,
-    /// How many displays it has.
-    displays: u32,
+    /// How many displays it has, and whether it can add one.
+    displays: (u32, bool),
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
     room: Option<watch::Sender<Room>>,
@@ -119,6 +119,7 @@ struct Target {
     driving: bool,
     screen: bool,
     displays: u32,
+    extra: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -149,7 +150,8 @@ impl Control {
                 granted: outgoing.granted,
                 driving: outgoing.driving,
                 screen: outgoing.input.is_some(),
-                displays: outgoing.displays,
+                displays: outgoing.displays.0,
+                extra: outgoing.displays.1,
             }),
             note: self.note.clone(),
         }
@@ -539,10 +541,10 @@ mod live {
         spawn(async move {
             let show = |turn| match turn {
                 Turn::Granted => mark(&handle, id, true),
-                Turn::Displays(count) => {
+                Turn::Displays(count, extra) => {
                     let app = handle.state::<App>();
                     if let Some(now) = &mut app.control.lock().unwrap().outgoing {
-                        now.displays = count;
+                        now.displays = (count, extra);
                     };
                 }
                 // Fails once the page is gone, and then this ends too.
@@ -585,7 +587,7 @@ mod live {
             driving: false,
             on_left,
             input,
-            displays: 0,
+            displays: (0, false),
             pictures: None,
             room: None,
             stop,
@@ -712,7 +714,7 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
-                News::Turn(Turn::Displays(_) | Turn::Picture(..)) => {}
+                News::Turn(Turn::Displays(..) | Turn::Picture(..)) => {}
                 News::Ended(why) => return why,
             }
             mark(handle, id, captured.is_some());
@@ -748,6 +750,7 @@ mod live {
                 share.resize(room)
             }),
             displays: nexus_platform::display_count() as u32,
+            extra: nexus_platform::can_add_display(),
             quality: Box::new(move |part| same.quality(part)),
         })
     }
