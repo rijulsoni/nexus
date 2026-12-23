@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { api, type Camera, type Clip, type Control, type Label, type Link, type Nearby, type Permission, type Status } from "./api";
+import { CameraChoice } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
@@ -253,6 +254,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     }
   }
 
+  const [cameras, setCameras] = useState<{ id: string; name: string }[]>();
   async function sendFiles() {
     setError(undefined);
     try {
@@ -263,10 +265,15 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await refreshLinks();
   }
 
-  async function shareCamera() {
+  async function shareCamera(camera?: string) {
     setError(undefined);
+    setCameras(undefined);
     try {
-      await api.cameraStart(target);
+      if (!camera) {
+        const all = await api.cameraList();
+        if (all.length > 1) return setCameras(all);
+      }
+      await api.cameraStart(target, camera);
     } catch (reason) {
       setError(String(reason));
     }
@@ -380,6 +387,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const moving = live || link?.kind === "connecting";
   return (
     <>
+      {cameras && (
+        <CameraChoice cameras={cameras} name={other} onChoose={(id) => void shareCamera(id)} onClose={() => setCameras(undefined)} />
+      )}
     <section className={live ? "stage live" : "stage"} aria-label="Connection">
       <div className={onLeft ? "duo swapped" : "duo"}>
         <figure>

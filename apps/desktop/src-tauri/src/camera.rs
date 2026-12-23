@@ -35,7 +35,7 @@ struct Now {
     /// Why the camera went off by itself.
     note: Option<Note>,
 }
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Outgoing {
     id: u64,
     peer: String,
@@ -188,7 +188,7 @@ pub fn camera_status(app: State<'_, App>) -> View {
     let now = app.camera.now();
     let incoming = now.incoming.as_ref().filter(|now| now.declined.is_none());
     View {
-        supported: cfg!(target_os = "macos"),
+        supported: cfg!(any(target_os = "macos", windows)),
         outgoing: now.outgoing.as_ref().map(|now| now.peer.clone()),
         incoming: incoming.map(|now| now.peer.clone()),
         webcam_supported: WEBCAM(),
@@ -317,16 +317,34 @@ pub fn camera_stop(app: State<'_, App>) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// A camera of this computer.
+#[derive(Serialize)]
+pub struct Named {
+    id: String,
+    name: String,
+}
+/// The cameras of this computer, the usual one first. Turns none on.
 #[tauri::command]
-pub async fn camera_start(_: AppHandle, _: String) -> Reply<()> {
-    Err("Sharing the camera works only on a Mac.".into())
+pub async fn camera_list() -> Reply<Vec<Named>> {
+    #[cfg(any(target_os = "macos", windows))]
+    // Asking takes a moment, and on Windows it needs a thread that nothing else has set up.
+    let all = std::thread::spawn(nexus_platform::cameras).join();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let all = Ok::<_, ()>(Vec::new());
+    let all = all.map_err(|_| "The cameras could not be listed.")?;
+    let named = |(id, name)| Named { id, name };
+    Ok(all.into_iter().map(named).collect())
 }
 
-/// Turn the camera of this computer on for a connected one.
-#[cfg(target_os = "macos")]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
-pub async fn camera_start(app: AppHandle, fingerprint: String) -> Reply<()> {
+pub async fn camera_start(_: AppHandle, _: String, _: Option<String>) -> Reply<()> {
+    Err("Sharing the camera works only on a Mac or a PC.".into())
+}
+
+/// macOS asks the user once. Windows has a setting instead, and says no when the camera starts.
+#[cfg(target_os = "macos")]
+async fn allowed() -> Reply<()> {
     let (tell, told) = oneshot::channel();
     let tell = Mutex::new(Some(tell));
     nexus_platform::ask_for_camera(move |granted| {
@@ -338,6 +356,19 @@ pub async fn camera_start(app: AppHandle, fingerprint: String) -> Reply<()> {
         let _ = crate::open_privacy("Privacy_Camera");
         return Err("Allow NEXUS to use the camera in System Settings, then try again.".into());
     }
+    Ok(())
+}
+
+/// Turn a camera of this computer on for a connected one. Without `camera` it is the usual one.
+#[cfg(any(target_os = "macos", windows))]
+#[tauri::command]
+pub async fn camera_start(
+    app: AppHandle,
+    fingerprint: String,
+    camera: Option<String>,
+) -> Reply<()> {
+    #[cfg(target_os = "macos")]
+    allowed().await?;
     let state = app.state::<App>();
     let connection = state
         .connection(&fingerprint)
@@ -360,8 +391,9 @@ pub async fn camera_start(app: AppHandle, fingerprint: String) -> Reply<()> {
     let handle = app.clone();
     spawn(async move {
         let (give, frames) = mpsc::channel(1);
-        let share =
-            nexus_platform::CameraShare::start(move |frame| give.blocking_send(frame).is_ok());
+        let share = nexus_platform::CameraShare::start(camera, move |frame| {
+            give.blocking_send(frame).is_ok()
+        });
         let sending = nexus_transport::camera::send(&connection, frames);
         tokio::pin!(sending);
         let forbidden = async {
@@ -371,7 +403,7 @@ pub async fn camera_start(app: AppHandle, fingerprint: String) -> Reply<()> {
                     return "it is not trusted any more";
                 }
                 if nexus_platform::screen_locked() {
-                    return "this Mac was locked";
+                    return "this computer was locked";
                 }
             }
         };

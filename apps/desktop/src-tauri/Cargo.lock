@@ -2448,6 +2448,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
  "windows 0.61.3",
+ "windows-core 0.61.2",
  "windows-sys 0.61.2",
 ]
 

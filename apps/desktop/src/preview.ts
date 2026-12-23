@@ -44,6 +44,10 @@ function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
+// ?cameras has several to choose from.
+const cameras = ["FaceTime HD Camera", "Logitech BRIO", "OBS Virtual Camera"].map((name, id) => ({ id: String(id), name }));
+if (!new URLSearchParams(location.search).has("cameras")) cameras.length = 1;
+
 // ?camera opens with the camera of the other computer.
 let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, webcam_supported: true, webcam: false, note: null as object | null };
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
@@ -99,6 +103,8 @@ export async function call(command: string, args: Record<string, unknown> = {}):
   switch (command) {
     case "camera_status":
       return { ...camera_ };
+    case "camera_list":
+      return cameras;
     case "camera_start":
       camera_ = { ...camera_, outgoing: args.fingerprint, note: null };
       return;

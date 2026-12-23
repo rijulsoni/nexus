@@ -139,7 +139,9 @@ export const api = {
   displayDriver: () => call<boolean | null>("display_driver"),
   openDisplayDriver: () => call<void>("open_display_driver"),
   cameraStatus: () => call<Camera>("camera_status"),
-  cameraStart: (fingerprint: string) => call<void>("camera_start", { fingerprint }),
+  /** The cameras of this computer, the usual one first. */
+  cameraList: () => call<{ id: string; name: string }[]>("camera_list"),
+  cameraStart: (fingerprint: string, camera?: string) => call<void>("camera_start", { fingerprint, camera }),
   cameraStop: () => call<void>("camera_stop"),
   cameraDecline: () => call<void>("camera_decline"),
   cameraWebcam: (on: boolean) => call<void>("camera_webcam", { on }),

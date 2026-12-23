@@ -717,13 +717,14 @@ mod tests {
         }
     }
 
-    /// The service of Windows does the same with the library.
-    #[test]
-    fn a_program_sees_what_nexus_shows() {
-        let _media = Media::start().unwrap();
+    /// There is only one pipe.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// The camera that Windows would load, but here.
+    fn source() -> IMFMediaSource {
         let class = GUID::from_u128(CLASS);
         // SAFETY: valid objects and places throughout.
-        let source = unsafe {
+        unsafe {
             let mut factory = std::ptr::null_mut();
             DllGetClassObject(&class, &IClassFactory::IID, &mut factory)
                 .ok()
@@ -737,7 +738,59 @@ mod tests {
             activate.SetUINT32(&MF_LOW_LATENCY, 7).unwrap();
             assert_eq!(activate.GetUINT32(&MF_LOW_LATENCY).unwrap(), 7);
             activate.ActivateObject::<IMFMediaSource>().unwrap()
-        };
+        }
+    }
+
+    /// The camera of this PC goes the same way to another computer.
+    #[test]
+    fn what_a_camera_sees_becomes_video() {
+        use crate::win_camera::{film, Reader};
+        use std::sync::atomic::AtomicBool;
+        let _one = locked(&ONE);
+        let _media = Media::start().unwrap();
+        let offer = Offer::new().unwrap();
+        offer.show(plain(77));
+        let source = source();
+        let mut reader = Reader::new(&source).unwrap();
+        let go = AtomicBool::new(false);
+        let begun = Instant::now();
+        loop {
+            let picture = reader.next(&go).unwrap().unwrap();
+            assert_eq!(picture.len(), PICTURE);
+            if picture[WIDTH * 100 + 100].abs_diff(77) < 3 {
+                break;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(10));
+        }
+        let mut decoder = Decoder::new().unwrap();
+        let (mut frames, mut wholes) = (0, Vec::new());
+        film(&mut reader, &go, &mut |frame| {
+            let frame = frame.unwrap();
+            if frame.key {
+                wholes.push(frames);
+            }
+            frames += 1;
+            let pictures = decoder.decode(&frame.data).unwrap();
+            assert!(pictures[0][WIDTH * 100 + 100].abs_diff(77) < 8);
+            // Someone who begins to watch later gets a whole one soon.
+            assert!(frames < 200, "{wholes:?}");
+            wholes.len() < 3
+        })
+        .unwrap();
+        println!("whole pictures: {wholes:?}");
+        assert!(wholes[0] == 0 && wholes[1] <= 100, "{wholes:?}");
+        assert!(reader.next(&AtomicBool::new(true)).unwrap().is_none());
+        drop(reader);
+        // SAFETY: a valid object, which may be off already.
+        let _ = unsafe { source.Shutdown() };
+    }
+
+    /// The service of Windows does the same with the library.
+    #[test]
+    fn a_program_sees_what_nexus_shows() {
+        let _one = locked(&ONE);
+        let _media = Media::start().unwrap();
+        let source = source();
         let offer = Offer::new().unwrap();
         assert!(Offer::new().is_err(), "two at once");
         offer.show(plain(77));

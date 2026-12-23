@@ -879,6 +879,7 @@ fn main() {
             links,
             set_names,
             camera::camera_status,
+            camera::camera_list,
             camera::camera_start,
             camera::camera_stop,
             camera::camera_next,

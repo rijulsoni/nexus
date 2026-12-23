@@ -31,6 +31,8 @@ mod video;
 #[cfg(windows)]
 pub mod webcam;
 #[cfg(windows)]
+mod win_camera;
+#[cfg(windows)]
 mod win_capture;
 #[cfg(windows)]
 mod win_extra;
@@ -47,7 +49,7 @@ use win_input::{place_pointer, pointer_now, screens};
 #[cfg(target_os = "macos")]
 pub use {
     edge::{come_back, EdgeWatch},
-    mac_camera::{ask_for_camera, CameraShare},
+    mac_camera::{ask_for_camera, cameras, CameraShare},
     mac_capture::Capture,
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
@@ -56,6 +58,7 @@ pub use {
 #[cfg(windows)]
 pub use {
     edge::{come_back, EdgeWatch},
+    win_camera::{cameras, CameraShare},
     win_capture::Capture,
     win_extra::{can_add_display, remove_display},
     win_input::WindowsInjector as SystemInjector,

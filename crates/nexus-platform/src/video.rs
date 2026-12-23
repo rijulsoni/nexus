@@ -38,6 +38,39 @@ pub fn fit(width: f64, height: f64, dense: f64, room: Room) -> (i32, i32) {
     (even(width), even(height))
 }
 
+/// Which of the forms that a camera offers, each with its pictures a second, is the best for up to
+/// 1280 × 720: smooth first, then large.
+#[cfg(any(windows, test))]
+pub fn form_for(forms: &[(u32, u32, u32)]) -> Option<usize> {
+    let worth = |&(width, height, rate): &(u32, u32, u32)| {
+        let fits = width <= 1280 && height <= 720;
+        let pixels = i64::from(width) * i64::from(height);
+        let pace = -i64::from(rate.abs_diff(30));
+        (rate >= 20, fits, if fits { pixels } else { -pixels }, pace)
+    };
+    let all = forms.iter().enumerate();
+    let usable = all.filter(|(_, form)| form.0 >= 160 && form.1 >= 120);
+    Some(usable.max_by_key(|(_, form)| worth(form))?.0)
+}
+
+/// An NV12 picture without what fills up its rows. Absent when it is too short.
+#[cfg(any(windows, test))]
+pub fn packed(data: Vec<u8>, width: usize, height: usize, stride: usize) -> Option<Vec<u8>> {
+    let whole = width * height * 3 / 2;
+    if data.len() == whole || stride == width {
+        return (data.len() >= whole).then(|| data[..whole].to_vec());
+    }
+    if stride < width {
+        return None;
+    }
+    let rows = height * 3 / 2;
+    let mut picture = Vec::with_capacity(whole);
+    for row in 0..rows {
+        picture.extend(data.get(row * stride..row * stride + width)?);
+    }
+    Some(picture)
+}
+
 #[cfg(any(windows, test))]
 const WHOLE: u8 = 5;
 #[cfg(any(windows, test))]
@@ -114,6 +147,33 @@ mod tests {
             let size = fit(width, height, dense, room);
             assert_eq!(size, wanted, "{display:?} {room:?}");
         }
+    }
+
+    #[test]
+    fn the_camera_is_smooth_before_it_is_large() {
+        let forms = [
+            (1920, 1080, 30),
+            (1280, 720, 10),
+            (640, 480, 30),
+            (1280, 720, 60),
+            (1280, 720, 30),
+        ];
+        assert_eq!(form_for(&forms), Some(4));
+        assert_eq!(form_for(&forms[..3]), Some(2));
+        assert_eq!(form_for(&forms[..2]), Some(0));
+        assert_eq!(form_for(&forms[1..2]), Some(0));
+        assert_eq!(form_for(&[(80, 60, 30)]), None);
+    }
+
+    #[test]
+    fn rows_lose_what_fills_them_up() {
+        let padded = vec![1, 2, 0, 3, 4, 0, 5, 6, 0];
+        let packed_up = vec![1, 2, 3, 4, 5, 6];
+        assert_eq!(packed(padded.clone(), 2, 2, 3), Some(packed_up.clone()));
+        // Windows may have done it already.
+        assert_eq!(packed(packed_up.clone(), 2, 2, 3), Some(packed_up));
+        assert_eq!(packed(padded, 4, 4, 5), None);
+        assert_eq!(packed(vec![1], 2, 2, 2), None);
     }
 
     #[test]

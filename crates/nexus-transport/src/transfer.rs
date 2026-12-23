@@ -741,9 +741,14 @@ impl Offered {
             _ = self.rx.received_reset() => return Err(STOPPED_THERE.into()),
             _ = connection.closed() => return Err(lost("")),
         };
-        let result = match agreed {
-            Ok(true) => {
-                let mut work = self.work(folder)?;
+        // Also when nothing waits any more, the other side has to hear why.
+        let begun = match agreed {
+            Ok(true) => self.work(folder),
+            Ok(false) => Err("the other computer declined".into()),
+            Err(reason) => Err(reason),
+        };
+        let result = match begun {
+            Ok(mut work) => {
                 if self.again {
                     write(&mut tx, &say(Answer::From(work.place)))
                         .await
@@ -780,7 +785,6 @@ impl Offered {
                 }
                 result
             }
-            Ok(false) => Err("the other computer declined".into()),
             Err(reason) => Err(reason),
         };
         let last = match &result {
@@ -1160,21 +1164,26 @@ mod tests {
         ];
         // Known to both sides, or known to the sender alone while the receiver still waits.
         for silent in [false, true] {
-            let mut parcel = Parcel::new(paths.clone(), false);
+            let mut before = Parcel::new(paths.clone(), false);
+            let here = two.here.clone();
             let far = AtomicBool::new(false);
             let tell = |now: Progress| {
                 far.fetch_or(now.percent >= 20, Ordering::SeqCst);
             };
             let (near, old_far) = (two.near.clone(), two.far.clone());
+            // Stays as it is when silent. Dropping it would end the stream, which a connection that
+            // is dead cannot tell.
+            let mut before_break =
+                Box::pin(here.send(&near, &mut before, || true, |_| {}, pending()));
+            let mut parcel = Parcel::new(paths.clone(), false);
             let mut first = {
-                let sending = two
-                    .here
-                    .send(&near, &mut parcel, || true, |_| {}, pending());
-                tokio::pin!(sending);
                 let offer = tokio::select! {
                     offer = two.offers.recv() => offer.unwrap(),
-                    _ = &mut sending => panic!("it cannot end yet"),
+                    _ = &mut before_break => panic!("it cannot end yet"),
                 };
+                parcel.key = offer.key.clone();
+                parcel.found = Some(look(&paths)?);
+                parcel.begun = true;
                 let mut receiving = Box::pin(offer.receive(&to.0, yes(), tell, pending()));
                 let enough = async {
                     while !far.load(Ordering::SeqCst) {
@@ -1183,16 +1192,15 @@ mod tests {
                 };
                 tokio::select! {
                     _ = enough => {}
-                    _ = &mut sending => panic!("it ended"),
+                    _ = &mut before_break => panic!("it ended"),
                     _ = &mut receiving => panic!("it ended"),
                 }
                 if !silent {
                     near.close(0u32.into(), b"");
-                    assert!(sending.await.is_err());
+                    assert!((&mut before_break).await.is_err());
                 }
                 receiving
             };
-            assert!(parcel.can_go_on());
             let key = parcel.key.clone();
             two.reconnect().await?;
             if !silent {
@@ -1219,7 +1227,8 @@ mod tests {
             assert_eq!((sent?, saved?.len()), (3, 3));
             assert!(began.lock().unwrap().unwrap() >= 20, "from the beginning");
             assert!(two.there.arriving().is_empty());
-            drop(old_far);
+            drop((before_break, old_far));
+            assert!(before.can_go_on() && before.key == key);
         }
         assert_eq!(
             to.names(),
@@ -1274,7 +1283,9 @@ mod tests {
                 offer.receive(&to.0, yes(), |_| {}, pending()).await
             }
         );
-        assert!(sent.is_err() && saved.unwrap_err().contains("Send them again"));
+        for reason in [sent.map(drop), saved.map(drop)] {
+            assert!(reason.unwrap_err().contains("Send them again"));
+        }
         assert_eq!(to.names(), ["a.txt"]);
         Ok(())
     }

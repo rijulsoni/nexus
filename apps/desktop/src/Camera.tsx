@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Camera } from "./api";
 import { place, Player } from "./screen";
+import { Modal } from "./ui";
 
 /** Which camera is on, for as long as one is. */
 export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => string; onWatch: () => void; refresh: () => Promise<void> }) {
@@ -57,6 +58,21 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
         </div>
       )}
     </section>
+  );
+}
+
+/** Which camera of this computer to show. Only asked when there are several. */
+export function CameraChoice(props: { cameras: { id: string; name: string }[]; name: string; onChoose: (id: string) => void; onClose: () => void }) {
+  return (
+    <Modal title={`Which camera should ${props.name} see?`} onClose={props.onClose}>
+      <div className="choices">
+        {props.cameras.map((camera) => (
+          <button key={camera.id} onClick={() => props.onChoose(camera.id)}>
+            {camera.name}
+          </button>
+        ))}
+      </div>
+    </Modal>
   );
 }
 

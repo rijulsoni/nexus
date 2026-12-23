@@ -45,6 +45,33 @@ pub fn ask_for_camera(tell: impl Fn(bool) + 'static) {
     }
 }
 
+/// The cameras of this Mac, each with what macOS calls it and its name, the usual one first. Turns
+/// none on.
+pub fn cameras() -> Vec<(String, String)> {
+    // SAFETY: a constant of the framework, and valid objects.
+    let mut all = unsafe {
+        let Some(video) = AVMediaTypeVideo else {
+            return Vec::new();
+        };
+        let usual = AVCaptureDevice::defaultDeviceWithMediaType(video);
+        let usual = usual.map(|device| device.uniqueID().to_string());
+        // Its replacement wants a list of kinds, and leaves out those that it does not name.
+        #[allow(deprecated)]
+        let all = AVCaptureDevice::devicesWithMediaType(video);
+        let named = |device: Retained<AVCaptureDevice>| {
+            let id = device.uniqueID().to_string();
+            (
+                usual.as_ref() != Some(&id),
+                id,
+                device.localizedName().to_string(),
+            )
+        };
+        all.iter().map(named).collect::<Vec<_>>()
+    };
+    all.sort_by_key(|(other, ..)| *other);
+    all.into_iter().map(|(_, id, name)| (id, name)).collect()
+}
+
 define_class!(
     // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop.
     #[unsafe(super(NSObject))]
@@ -73,14 +100,17 @@ impl Drop for CameraShare {
     }
 }
 impl CameraShare {
-    /// `give` gets every frame, or the reason why there are no more. It may wait, and returns
-    /// false once nobody is watching.
-    pub fn start(give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static) -> Self {
+    /// Turns on the camera that macOS calls `id`, or the usual one. `give` gets every frame, or the
+    /// reason why there are no more. It may wait, and returns false once nobody is watching.
+    pub fn start(
+        id: Option<String>,
+        give: impl FnMut(Result<Frame, String>) -> bool + Send + 'static,
+    ) -> Self {
         let slot = Arc::new(Slot::default());
         let shared = slot.clone();
         std::thread::spawn(move || {
             let mut give = give;
-            if let Err(reason) = share(&shared, &mut give) {
+            if let Err(reason) = share(&shared, id.as_deref(), &mut give) {
                 give(Err(reason));
             }
         });
@@ -90,9 +120,10 @@ impl CameraShare {
 
 fn share(
     slot: &Arc<Slot>,
+    id: Option<&str>,
     give: &mut dyn FnMut(Result<Frame, String>) -> bool,
 ) -> Result<(), String> {
-    let _camera = Camera::start(slot)?;
+    let _camera = Camera::start(slot, id)?;
     pump(slot, 0, WHOLE, &mut |_| {}, give).map(drop)
 }
 
@@ -101,7 +132,7 @@ struct Camera(
     #[allow(dead_code)] Retained<Output>,
 );
 impl Camera {
-    fn start(slot: &Arc<Slot>) -> Result<Self, String> {
+    fn start(slot: &Arc<Slot>, id: Option<&str>) -> Result<Self, String> {
         let output = Output::alloc().set_ivars(slot.clone());
         // SAFETY: init of NSObject.
         let output: Retained<Output> = unsafe { msg_send![super(output), init] };
@@ -109,7 +140,11 @@ impl Camera {
         // only added after the session said that it can take it.
         unsafe {
             let video = AVMediaTypeVideo.ok_or(NONE)?;
-            let device = AVCaptureDevice::defaultDeviceWithMediaType(video).ok_or(NONE)?;
+            let device = match id {
+                Some(id) => AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(id))
+                    .ok_or("that camera is not there any more")?,
+                None => AVCaptureDevice::defaultDeviceWithMediaType(video).ok_or(NONE)?,
+            };
             let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
                 .map_err(|error| error.localizedDescription().to_string())?;
             let pictures = AVCaptureVideoDataOutput::new();
@@ -140,5 +175,20 @@ impl Drop for Camera {
     fn drop(&mut self) {
         // SAFETY: a valid object.
         unsafe { self.0.stopRunning() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turns none on, and computers without a camera have an empty list.
+    #[test]
+    fn cameras_are_named() {
+        let all = cameras();
+        println!("{} cameras", all.len());
+        assert!(all
+            .iter()
+            .all(|(id, name)| !id.is_empty() && !name.is_empty()));
     }
 }

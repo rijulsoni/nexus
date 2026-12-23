@@ -683,6 +683,15 @@ impl Encoder {
         }
     }
 
+    /// The next picture needs none before it.
+    pub(crate) fn ask_for_whole(&self) {
+        if let Ok(settings) = self.encoder.cast::<ICodecAPI>() {
+            let yes = VARIANT::from(1u32);
+            // SAFETY: a valid object, and a value of the type that Windows documents.
+            let _ = unsafe { settings.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &yes) };
+        }
+    }
+
     /// Empty when the encoder left the picture out or keeps it for now.
     fn encode(&mut self, painter: &mut Painter) -> Done<Vec<Frame>> {
         if self.events.is_none() {
