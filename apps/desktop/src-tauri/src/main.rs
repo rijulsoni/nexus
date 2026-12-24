@@ -955,6 +955,7 @@ fn main() {
             camera::camera_webcam,
             camera::camera_obs_page,
             mic::mic_status,
+            mic::mic_list,
             mic::mic_start,
             mic::mic_stop,
             mic::mic_use,

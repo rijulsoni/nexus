@@ -21,10 +21,16 @@ use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSStr
 use std::{
     ffi::c_void,
     ptr::{null, null_mut, NonNull},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
 
 const NONE: &str = "this Mac has no microphone";
+const GONE: &str = "the microphone was unplugged";
+const LOOK: Duration = Duration::from_millis(500);
 /// The names of virtual cables that are known to work, as they begin.
 const CABLES: [&str; 2] = ["BlackHole", "VB-Cable"];
 
@@ -57,6 +63,25 @@ fn is_cable(name: &str) -> bool {
 /// programs.
 pub fn cable() -> Option<(String, String)> {
     microphones().into_iter().find(|(_, name)| is_cable(name))
+}
+
+/// The microphones to choose from, the usual one first. A cable is left out: it would send back
+/// what comes from the other side. Turns none on.
+pub fn mics() -> Vec<(String, String)> {
+    // SAFETY: a constant of the framework, and valid objects.
+    let usual = unsafe {
+        AVMediaTypeAudio
+            .and_then(|audio| AVCaptureDevice::defaultDeviceWithMediaType(audio))
+            .map(|device| device.uniqueID().to_string())
+    };
+    let mut all = microphones();
+    all.retain(|(_, name)| !is_cable(name));
+    all.sort_by_key(|(id, _)| usual.as_ref() != Some(id));
+    all
+}
+fn device(id: &str) -> Option<Retained<AVCaptureDevice>> {
+    // SAFETY: a valid text.
+    unsafe { AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(id)) }
 }
 
 define_class!(
@@ -127,37 +152,32 @@ fn form() -> Retained<NSDictionary<NSString, AnyObject>> {
 }
 
 /// The microphone is on until this is dropped.
-pub struct MicShare(
-    Retained<AVCaptureSession>,
-    #[allow(dead_code)] Retained<Output>,
-);
+pub struct MicShare {
+    session: Retained<AVCaptureSession>,
+    _output: Retained<Output>,
+    stop: Arc<AtomicBool>,
+}
 // SAFETY: a session may be used from any thread, and nothing uses the output but the session.
 unsafe impl Send for MicShare {}
 impl MicShare {
-    /// Turns on the usual microphone. `give` gets what it hears, or the reason why that ended. It
-    /// must not wait.
+    /// Turns on the microphone that `mics` calls so, or the usual one. `give` gets what it hears,
+    /// or the reason why that ended. It must not wait.
     pub fn start(
+        wanted: Option<&str>,
         give: impl Fn(Result<Vec<u8>, String>) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        let id = match wanted {
+            Some(id) => id.to_owned(),
+            None => mics().into_iter().next().ok_or(NONE)?.0,
+        };
+        let device = device(&id).ok_or(GONE)?;
         let give: Arc<Tell> = Arc::new(give);
-        let output = Output::alloc().set_ivars(give);
+        let output = Output::alloc().set_ivars(give.clone());
         // SAFETY: init of NSObject.
         let output: Retained<Output> = unsafe { msg_send![super(output), init] };
         // SAFETY: valid objects and constants of the frameworks throughout, and each part is
         // only added after the session said that it can take it.
         unsafe {
-            let audio = AVMediaTypeAudio.ok_or(NONE)?;
-            let mut device = AVCaptureDevice::defaultDeviceWithMediaType(audio);
-            // A cable that became the usual one would send back what comes from the other side.
-            if let Some(cable) = &device {
-                if is_cable(&cable.localizedName().to_string()) {
-                    let real = microphones().into_iter().find(|(_, name)| !is_cable(name));
-                    device = real.and_then(|(id, _)| {
-                        AVCaptureDevice::deviceWithUniqueID(&NSString::from_str(&id))
-                    });
-                }
-            }
-            let device = device.ok_or(NONE)?;
             let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
                 .map_err(|error| error.localizedDescription().to_string())?;
             let sounds = AVCaptureAudioDataOutput::new();
@@ -173,14 +193,30 @@ impl MicShare {
             session.addInput(&input);
             session.addOutput(&sounds);
             session.startRunning();
-            Ok(Self(session, output))
+            let stop = Arc::new(AtomicBool::new(false));
+            let share = Self {
+                session,
+                _output: output,
+                stop: stop.clone(),
+            };
+            // An unplugged microphone only goes quiet.
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    if !crate::mac_mic::device(&id).is_some_and(|device| device.isConnected()) {
+                        return give(Err(GONE.into()));
+                    }
+                    std::thread::sleep(LOOK);
+                }
+            });
+            Ok(share)
         }
     }
 }
 impl Drop for MicShare {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
         // SAFETY: a valid object.
-        unsafe { self.0.stopRunning() };
+        unsafe { self.session.stopRunning() };
     }
 }
 
@@ -320,7 +356,10 @@ mod tests {
     /// Turns no microphone on. What is played is silence.
     #[test]
     fn silence_is_played_and_unknown_cables_are_refused() {
-        println!("{} microphones", microphones().len());
+        for (id, name) in mics() {
+            assert!(!is_cable(&name) && device(&id).is_some(), "{name}");
+        }
+        assert!(MicShare::start(Some("no such microphone"), |_| ()).is_err());
         // macOS would end the test here if it did not know this form.
         // SAFETY: valid objects.
         unsafe { AVCaptureAudioDataOutput::new().setAudioSettings(Some(&form())) };

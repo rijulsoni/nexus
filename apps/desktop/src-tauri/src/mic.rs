@@ -2,7 +2,7 @@
 //! someone at the computer with the microphone can turn it on, and nothing is played before
 //! someone at the other one wants it. Nothing is kept. With a virtual cable, which the user
 //! installs, other programs can use what arrives as their microphone.
-use crate::{App, Reply};
+use crate::{camera::Named, App, Reply};
 use nexus_transport::{control::Connection, mic::Stream};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
@@ -163,9 +163,22 @@ pub fn mic_stop(app: State<'_, App>) {
     }
 }
 
+/// The microphones of this computer, the usual one first. Turns none on.
+#[tauri::command]
+pub async fn mic_list() -> Reply<Vec<Named>> {
+    #[cfg(any(target_os = "macos", windows))]
+    // Asking takes a moment, and on Windows it needs a thread that nothing else has set up.
+    let all = std::thread::spawn(nexus_platform::mics).join();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let all = Ok::<_, ()>(Vec::new());
+    let all = all.map_err(|_| "The microphones could not be listed.")?;
+    let named = |(id, name)| Named { id, name };
+    Ok(all.into_iter().map(named).collect())
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
-pub async fn mic_start(_: AppHandle, _: String) -> Reply<()> {
+pub async fn mic_start(_: AppHandle, _: String, _: Option<String>) -> Reply<()> {
     Err("Sharing the microphone works only on a Mac or a PC.".into())
 }
 
@@ -186,10 +199,10 @@ async fn allowed() -> Reply<()> {
     Err("Allow NEXUS to use the microphone in System Settings, then try again.".into())
 }
 
-/// Turn the microphone of this computer on for a connected one.
+/// Turn a microphone of this computer on for a connected one. Without `mic` it is the usual one.
 #[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
-pub async fn mic_start(app: AppHandle, fingerprint: String) -> Reply<()> {
+pub async fn mic_start(app: AppHandle, fingerprint: String, mic: Option<String>) -> Reply<()> {
     use std::time::Duration;
     use tokio::sync::mpsc;
     #[cfg(target_os = "macos")]
@@ -222,7 +235,8 @@ pub async fn mic_start(app: AppHandle, fingerprint: String) -> Reply<()> {
             Err(reason) => drop(fail.try_send(reason)),
         };
         // Turning it on takes a moment.
-        let share = tokio::task::spawn_blocking(|| nexus_platform::MicShare::start(hear)).await;
+        let start = move || nexus_platform::MicShare::start(mic.as_deref(), hear);
+        let share = tokio::task::spawn_blocking(start).await;
         let share = share.map_err(crate::text).and_then(|share| share);
         let forbidden = async {
             loop {

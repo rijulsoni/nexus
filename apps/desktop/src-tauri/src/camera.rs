@@ -363,8 +363,8 @@ pub fn camera_stop(app: State<'_, App>) {
 /// A camera of this computer.
 #[derive(Serialize)]
 pub struct Named {
-    id: String,
-    name: String,
+    pub id: String,
+    pub name: String,
 }
 /// The cameras of this computer, the usual one first. Turns none on.
 #[tauri::command]

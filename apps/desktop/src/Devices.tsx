@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf } from "./api";
 import { Browse } from "./Browse";
-import { ShareChoice } from "./Camera";
+import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
@@ -277,7 +277,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     }
   }
 
-  const [cameras, setCameras] = useState<{ id: string; name: string }[]>();
+  const [sharing, setSharing] = useState<Shareable>();
   const [browsing, setBrowsing] = useState(false);
   async function sendFiles() {
     setError(undefined);
@@ -294,17 +294,17 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   async function choose() {
     setError(undefined);
     try {
-      setCameras(camera ? await api.cameraList() : []);
+      const [cameras, mics] = await Promise.all([camera ? api.cameraList() : [], mic ? api.micList() : []]);
+      setSharing({ cameras, mics });
     } catch (reason) {
       setError(String(reason));
     }
   }
-  /** A camera, or the microphone. */
-  async function share(id: string | null) {
+  async function share(kind: "camera" | "mic", id: string) {
     setError(undefined);
-    setCameras(undefined);
+    setSharing(undefined);
     try {
-      await (id === null ? api.micStart(target) : api.cameraStart(target, id));
+      await (kind === "mic" ? api.micStart(target, id) : api.cameraStart(target, id));
     } catch (reason) {
       setError(String(reason));
     }
@@ -418,8 +418,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const moving = live || link?.kind === "connecting";
   return (
     <>
-      {cameras && (
-        <ShareChoice cameras={cameras} mic={Boolean(mic)} name={other} onChoose={(id) => void share(id)} onClose={() => setCameras(undefined)} />
+      {sharing && (
+        <ShareChoice all={sharing} name={other} onChoose={(kind, id) => void share(kind, id)} onClose={() => setSharing(undefined)} />
       )}
       {browsing && focus && live && (
         <Browse key={focus} peer={focus} name={other} onSend={() => void sendFiles()} onClose={() => setBrowsing(false)} />

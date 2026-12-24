@@ -68,7 +68,7 @@ pub use {
     mac_capture::Capture,
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
-    mac_mic::{cable, MicShare, Player},
+    mac_mic::{cable, mics, MicShare, Player},
     mac_page::draw_while_covered,
     mac_privacy::Privacy,
     mac_screen::{may_see_screen, ScreenShare},
@@ -80,7 +80,7 @@ pub use {
     win_capture::Capture,
     win_extra::{can_add_display, remove_display},
     win_input::WindowsInjector as SystemInjector,
-    win_mic::{cable, MicShare, Player},
+    win_mic::{cable, mics, MicShare, Player},
     win_privacy::Privacy,
     win_screen::ScreenShare,
 };

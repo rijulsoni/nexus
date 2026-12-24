@@ -59,6 +59,8 @@ export type Files = {
   outgoing: Moving | null;
   ended: { peer: string; incoming: boolean; copied: boolean; count: number; error: string | null } | null;
 };
+/** A camera or microphone of this computer. */
+export type Named = { id: string; name: string };
 /** Whose microphone is on, by fingerprint, and what happens here with the one that arrives. */
 export type Mic = {
   supported: boolean;
@@ -180,7 +182,7 @@ export const api = {
   openDisplayDriver: () => call<void>("open_display_driver"),
   cameraStatus: () => call<Camera>("camera_status"),
   /** The cameras of this computer, the usual one first. */
-  cameraList: () => call<{ id: string; name: string }[]>("camera_list"),
+  cameraList: () => call<Named[]>("camera_list"),
   cameraStart: (fingerprint: string, camera?: string) => call<void>("camera_start", { fingerprint, camera }),
   cameraStop: () => call<void>("camera_stop"),
   cameraDecline: () => call<void>("camera_decline"),
@@ -198,7 +200,9 @@ export const api = {
     }
   },
   micStatus: () => call<Mic>("mic_status"),
-  micStart: (fingerprint: string) => call<void>("mic_start", { fingerprint }),
+  /** The microphones of this computer, the usual one first. */
+  micList: () => call<Named[]>("mic_list"),
+  micStart: (fingerprint: string, mic?: string) => call<void>("mic_start", { fingerprint, mic }),
   micStop: () => call<void>("mic_stop"),
   /** For the cable, resolves to the microphone to choose in other programs, or null without one. */
   micUse: (way: Mic["way"]) => call<string | null>("mic_use", { way }),

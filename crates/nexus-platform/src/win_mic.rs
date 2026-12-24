@@ -105,17 +105,36 @@ pub fn cable() -> Option<(String, String)> {
     std::thread::spawn(find).join().ok()?
 }
 
-fn microphone() -> Done<IMMDevice> {
+/// All but the cable, the usual one first.
+fn real() -> Done<Vec<Device>> {
     // SAFETY: valid objects.
-    let usual = about(unsafe { all()?.GetDefaultAudioEndpoint(eCapture, eConsole)? })?;
-    if !usual.name.starts_with(CABLE_MIC) {
-        return Ok(usual.device);
-    }
+    let usual = unsafe { all()?.GetDefaultAudioEndpoint(eCapture, eConsole) };
+    let usual = usual.and_then(about).map(|usual| usual.id).ok();
+    let mut found = devices(eCapture)?;
     // The cable often becomes the usual one when it is installed. It would send back what comes
     // from the other side.
-    let mut others = devices(eCapture)?.into_iter();
-    let real = others.find(|device| !device.name.starts_with(CABLE_MIC));
-    real.map(|real| real.device).ok_or(Error::from(MISSING))
+    found.retain(|device| !device.name.starts_with(CABLE_MIC));
+    found.sort_by_key(|device| usual.as_ref() != Some(&device.id));
+    Ok(found)
+}
+/// What Windows calls the microphones to choose from, and their names, the usual one first. Turns
+/// none on. Needs a thread that nothing else has set up.
+pub fn mics() -> Vec<(String, String)> {
+    let list = Media::start().and_then(|_media| real());
+    let named = |device: Device| (device.id, device.name);
+    list.unwrap_or_default().into_iter().map(named).collect()
+}
+fn microphone(wanted: Option<&str>) -> Done<IMMDevice> {
+    let mut all = real()?.into_iter();
+    let found = all.find(|device| wanted.is_none_or(|id| device.id == id));
+    let missing = if wanted.is_some() {
+        AUDCLNT_E_DEVICE_INVALIDATED
+    } else {
+        MISSING
+    };
+    found
+        .map(|found| found.device)
+        .ok_or_else(|| Error::from(missing))
 }
 /// What Windows says when there is no such device.
 const MISSING: HRESULT = HRESULT(0x8007_0490_u32 as i32);
@@ -128,15 +147,17 @@ impl Drop for MicShare {
     }
 }
 impl MicShare {
-    /// Turns on the usual microphone. `give` gets what it hears, or the reason why that ended. It
-    /// must not wait.
+    /// Turns on the microphone that `mics` calls so, or the usual one. `give` gets what it hears,
+    /// or the reason why that ended. It must not wait.
     pub fn start(
+        wanted: Option<&str>,
         give: impl Fn(Result<Vec<u8>, String>) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let ended = stop.clone();
+        let wanted = wanted.map(str::to_owned);
         std::thread::spawn(move || {
-            let result = Media::start().and_then(|_media| listen(&ended, &give));
+            let result = Media::start().and_then(|_media| listen(wanted.as_deref(), &ended, &give));
             if let Err(error) = result {
                 give(Err(if error.code() == MISSING {
                     "this PC has no microphone".into()
@@ -149,8 +170,12 @@ impl MicShare {
     }
 }
 
-fn listen(stop: &AtomicBool, give: &dyn Fn(Result<Vec<u8>, String>)) -> Done<()> {
-    let device = microphone()?;
+fn listen(
+    wanted: Option<&str>,
+    stop: &AtomicBool,
+    give: &dyn Fn(Result<Vec<u8>, String>),
+) -> Done<()> {
+    let device = microphone(wanted)?;
     // SAFETY: valid objects. Windows converts to the form asked for, and the bytes of each piece
     // are only read until it is let go of.
     unsafe {
@@ -287,6 +312,15 @@ mod tests {
     #[test]
     fn silence_is_played_and_unknown_cables_are_refused() {
         println!("cable: {:?}", cable());
+        let all = std::thread::spawn(mics).join().unwrap();
+        assert!(all
+            .iter()
+            .all(|(id, name)| !id.is_empty() && !name.starts_with(CABLE_MIC)));
+        let (tell, told) = mpsc::channel();
+        let _share = MicShare::start(Some("no such microphone"), move |heard| {
+            let _ = tell.send(heard);
+        });
+        assert!(told.recv().unwrap().is_err());
         match Player::start(None) {
             Ok(player) => {
                 player.add(&vec![0; RATE as usize / 5]);

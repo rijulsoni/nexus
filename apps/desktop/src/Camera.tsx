@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Camera } from "./api";
+import { api, type Camera, type Named } from "./api";
 import { place, Player } from "./screen";
 import { Modal } from "./ui";
 
@@ -70,17 +70,26 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
   );
 }
 
-/** Which camera of this computer to show, or null for its microphone. */
-export function ShareChoice(props: { cameras: { id: string; name: string }[]; mic: boolean; name: string; onChoose: (id: string | null) => void; onClose: () => void }) {
+/** What of this computer can be shared. */
+export type Shareable = { cameras: Named[]; mics: Named[] };
+
+/** Which camera or microphone of this computer the other one gets. */
+export function ShareChoice(props: { all: Shareable; name: string; onChoose: (kind: "camera" | "mic", id: string) => void; onClose: () => void }) {
+  const { cameras, mics } = props.all;
   return (
     <Modal title={`What should ${props.name} get?`} onClose={props.onClose}>
       <div className="choices">
-        {props.cameras.map((camera) => (
-          <button key={camera.id} onClick={() => props.onChoose(camera.id)}>
+        {cameras.map((camera) => (
+          <button key={camera.id} onClick={() => props.onChoose("camera", camera.id)}>
             {camera.name}
           </button>
         ))}
-        {props.mic && <button onClick={() => props.onChoose(null)}>Microphone</button>}
+        {mics.map((mic) => (
+          <button key={mic.id} onClick={() => props.onChoose("mic", mic.id)}>
+            {mics.length === 1 ? "Microphone" : /mic/i.test(mic.name) ? mic.name : `${mic.name} (microphone)`}
+          </button>
+        ))}
+        {!cameras.length && !mics.length && <p>This computer has no camera or microphone that is free.</p>}
       </div>
     </Modal>
   );

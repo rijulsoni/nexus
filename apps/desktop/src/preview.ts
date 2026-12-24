@@ -44,6 +44,8 @@ function moveFiles(way: "incoming" | "outgoing", peer: unknown) {
 let answer: ((ok: boolean) => void) | undefined;
 let cancel: (() => void) | undefined;
 
+// Two microphones, or one with ?onemic.
+const mics = [{ id: "built-in", name: "MacBook Air Microphone" }, { id: "usb", name: "USB Headset with a rather long name of its own" }].slice(0, new URLSearchParams(location.search).has("onemic") ? 1 : 2);
 // ?mic opens with the microphone of the other computer. The cable is there once its page was opened.
 let mic = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("mic") ? hex(11) : null, way: "off", note: null as object | null };
 let cable = false;
@@ -108,6 +110,8 @@ export async function call(command: string, args: Record<string, unknown> = {}):
   switch (command) {
     case "mic_status":
       return { ...mic };
+    case "mic_list":
+      return mics;
     case "mic_start":
       mic = { ...mic, outgoing: args.fingerprint, note: null };
       return;

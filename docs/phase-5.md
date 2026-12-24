@@ -32,7 +32,7 @@ Only a system extension can add a camera to macOS, and that takes a paid Apple d
 
 ## The microphone
 
-**Camera or mic** also lists the microphone of this computer. The other one plays nothing by itself: **Listen** plays it over the speakers, and **Use as microphone** offers it to other programs. In one room, a speaker next to the microphone can whistle. NEXUS always takes the usual microphone of the system, and leaves out the virtual cable.
+**Camera or mic** also lists the microphones of this computer, the usual one first and without a virtual cable. Unplugging the one in use ends it. The other one plays nothing by itself: **Listen** plays it over the speakers, and **Use as microphone** offers it to other programs. In one room, a speaker next to the microphone can whistle. NEXUS always takes the usual microphone of the system, and leaves out the virtual cable.
 
 Only a driver can add a microphone, and NEXUS has none. A virtual cable is one: what is played into it comes out as a microphone. NEXUS plays into it when the user has installed one, and otherwise opens its page.
 
