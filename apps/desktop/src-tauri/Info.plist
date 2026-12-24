@@ -8,6 +8,8 @@
   <string>NEXUS shows your camera on the computer you choose, until you turn it off.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>NEXUS lets the computer you choose hear your microphone, until you turn it off.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>NEXUS restarts this Mac when you ask for that on your phone or on a computer that you let use it without asking.</string>
   <key>NSDesktopFolderUsageDescription</key>
   <string>NEXUS shows them to a computer that you let use this one without asking.</string>
   <key>NSDocumentsFolderUsageDescription</key>

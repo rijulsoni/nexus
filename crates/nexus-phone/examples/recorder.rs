@@ -3,7 +3,7 @@
 //! first argument, or the temporary folder. A path on standard input is sent to the phone,
 //! and an empty line stops sending. Its screen is made up, or comes from the file in `NEXUS_PICTURES`:
 //! pictures of H.264, each after its size in four bytes and a byte that is 1 when it is whole.
-use nexus_phone::{start, Control, FromPhone, Picture, View};
+use nexus_phone::{start, Computer, Control, FromPhone, Picture, View};
 use tokio::sync::mpsc;
 
 struct Print(String);
@@ -75,7 +75,15 @@ async fn main() {
     let local = [127, 0, 0, 1].into();
     let folder = std::env::args_os().nth(1);
     let folder = folder.map_or_else(std::env::temp_dir, Into::into);
-    let remote = start("Test computer", local, 0, control, || false, &folder, show)
+    let computer = Computer {
+        locked: || false,
+        show: Box::new(show),
+        power: |what| {
+            println!("{what:?}");
+            Ok(())
+        },
+    };
+    let remote = start("Test computer", local, 0, control, &folder, computer)
         .await
         .expect("could not start");
     println!("{}", remote.link());

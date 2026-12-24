@@ -278,12 +278,13 @@ const phone = open(target, (answer) => (replied(answer), answered(answer)), asyn
     cancel: () => (file.end = "cancelled"),
   };
 }, (text) => sealed.push(text));
-assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true });
+assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
   { t: "key", k: "enter" },
   { t: "media", k: "louder" },
+  { t: "power", w: "sleep" },
   { t: "setclip", s: "from the phone" },
   { t: "getclip" },
 ]) {
@@ -291,12 +292,13 @@ for (const message of [
 }
 assert.deepEqual(await reply, { t: "clip", s: "from the phone" });
 assert.deepEqual(
-  [await line(), await line(), await line(), await line(), await line()],
+  [await line(), await line(), await line(), await line(), await line(), await line()],
   [
     "Move { x: 3.25, y: -4.0 }",
     'Text { s: "नमक 👋" }',
     "Key { k: Enter }",
     "Media { k: Louder }",
+    "Sleep",
     'SetClip { s: "from the phone" }',
   ],
 );

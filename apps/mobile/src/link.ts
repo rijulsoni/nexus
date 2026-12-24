@@ -17,6 +17,7 @@ export type Message =
   | { t: "key"; k: Key }
   | { t: "swipe"; d: "left" | "right" | "up" | "down" }
   | { t: "zoom"; in: boolean }
+  | { t: "power"; w: "sleep" | "restart" }
   | { t: "media"; k: MediaKey }
   | { t: "getclip" | "apps" | "lock" }
   | { t: "launch"; name: string };
@@ -55,14 +56,14 @@ type Reply =
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
-  | { t: "hello"; name: string; screen?: boolean }
+  | { t: "hello"; name: string; screen?: boolean; power?: boolean }
   | { t: "pong" }
   | Answer;
 
 export type State =
   | { kind: "connecting" }
-  /** `screen` when it can show its screen, which older ones cannot. */
-  | { kind: "ready"; computer: string; screen: boolean }
+  /** What older ones cannot do: show the screen, and sleep or restart. */
+  | { kind: "ready"; computer: string; screen: boolean; power: boolean }
   | { kind: "retrying"; reason: string }
   /** The code no longer works, so retrying is pointless. */
   | { kind: "refused" };
@@ -369,7 +370,7 @@ export class Link {
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = this.refusals = 0;
-          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen });
+          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power });
         } else if (reply.t === "file") {
           this.accept(reply.id, reply.name, reply.size);
         } else if (reply.t === "filestop") {

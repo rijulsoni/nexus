@@ -309,6 +309,7 @@ impl Control for System {
             | FromPhone::Apps
             | FromPhone::Screen { .. }
             | FromPhone::Room { .. }
+            | FromPhone::Power { .. }
             | FromPhone::Seen
             | FromPhone::ScreenOff
             | FromPhone::File { .. }

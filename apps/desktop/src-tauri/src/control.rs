@@ -475,6 +475,11 @@ pub async fn unattended_set(
         }
     }
     trust::set_unattended(&fingerprint, on).map_err(text)?;
+    // A restart needs it, and later nobody may be here to answer.
+    #[cfg(target_os = "macos")]
+    if on {
+        nexus_platform::power::ask_to_restart();
+    }
     app.control
         .lock()
         .unwrap()

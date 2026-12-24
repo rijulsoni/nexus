@@ -2,18 +2,29 @@ import { useState } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { tick } from "./feel";
 import { Icon } from "./icons";
-import { color } from "./theme";
+import { Button, color } from "./theme";
 
-/** Every app on the computer, with a search, and a way to lock the screen. */
+const POWER = {
+  lock: ["Lock", "Someone has to unlock it at the computer."],
+  sleep: ["Sleep", "Someone has to wake it at the computer."],
+  restart: ["Restart", "Someone has to log in at the computer, and then scan a new code here."],
+} as const;
+export type Power = keyof typeof POWER;
+
+/** Every app on the computer, with a search, and a way to lock, sleep or restart. */
 export function Apps(props: {
   names?: string[];
   ready: boolean;
   insets: { top: number; bottom: number };
   onClose: () => void;
   onOpen: (name: string) => void;
-  onLock: () => void;
+  /** Older computers can only lock. */
+  canRestart: boolean;
+  onPower: (what: Power) => void;
 }) {
   const [search, setSearch] = useState("");
+  const [power, setPower] = useState(false);
+  const [sure, setSure] = useState<Power>();
   const wanted = search.trim().toLowerCase();
   const names = (props.names ?? []).filter((name) => name.toLowerCase().includes(wanted));
   const empty = !props.ready
@@ -31,11 +42,13 @@ export function Apps(props: {
         <Text style={styles.title}>Apps</Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Lock the computer"
+          accessibilityLabel="Lock, sleep or restart"
+          accessibilityState={{ expanded: power }}
           disabled={!props.ready}
           onPress={() => {
-            tick(true);
-            props.onLock();
+            tick();
+            setPower(!power);
+            setSure(undefined);
           }}
           style={({ pressed }) => [
             styles.lock,
@@ -43,8 +56,8 @@ export function Apps(props: {
             !props.ready && styles.disabled,
           ]}
         >
-          <Icon name="lock" size={20} tint={color.mint} />
-          <Text style={styles.lockWord}>Lock</Text>
+          <Icon name="power" size={20} tint={color.mint} />
+          <Text style={styles.lockWord}>Power</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -56,6 +69,32 @@ export function Apps(props: {
           <Icon name="close" size={20} tint={color.soft} />
         </Pressable>
       </View>
+      {power && (
+        <View style={styles.power}>
+          {sure && <Text style={styles.after}>{POWER[sure][1]}</Text>}
+          <View style={styles.choices}>
+            {sure ? (
+              <>
+                <Button label="Cancel" style={styles.choice} onPress={() => setSure(undefined)} />
+                <Button
+                  primary
+                  label={POWER[sure][0]}
+                  style={styles.choice}
+                  disabled={!props.ready}
+                  onPress={() => {
+                    tick(true);
+                    props.onPower(sure);
+                  }}
+                />
+              </>
+            ) : (
+              (props.canRestart ? (["lock", "sleep", "restart"] as const) : (["lock"] as const)).map((what) => (
+                <Button key={what} label={POWER[what][0]} style={styles.choice} onPress={() => setSure(what)} />
+              ))
+            )}
+          </View>
+        </View>
+      )}
       <TextInput
         style={styles.search}
         value={search}
@@ -109,6 +148,10 @@ const styles = StyleSheet.create({
     backgroundColor: color.panel,
   },
   lockWord: { color: color.text, fontSize: 15, fontWeight: "600" },
+  power: { gap: 12, padding: 14, borderRadius: 22, backgroundColor: color.panel },
+  after: { color: color.text, fontSize: 15, lineHeight: 21 },
+  choices: { flexDirection: "row", gap: 8 },
+  choice: { flex: 1, paddingHorizontal: 6 },
   close: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   search: {
     minHeight: 48,

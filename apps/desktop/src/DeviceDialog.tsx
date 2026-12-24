@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Label, type Permission, type Timing } from "./api";
 import { ControlPermission } from "./ControlDialogs";
+import { PowerLine } from "./PowerLine";
 import { ErrorNote, Fingerprint, Modal, Switch } from "./ui";
 
 export function DeviceDialog(props: {
@@ -9,6 +10,7 @@ export function DeviceDialog(props: {
   onLabel: (label: Label) => void;
   /** This system can be controlled. */
   controllable: boolean;
+  connected: boolean;
   onRevoke: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -110,6 +112,9 @@ export function DeviceDialog(props: {
           {measuring ? "Measuring…" : "Measure"}
         </button>
       </div>
+      {props.controllable && props.connected && (
+        <PowerLine peer={fingerprint} name={label.name || "that computer"} />
+      )}
       {props.controllable && (
         <Switch
           label="It may use this computer without asking"
@@ -122,7 +127,7 @@ export function DeviceDialog(props: {
       {asking && (
         <div className="line fix" role="alert">
           <small>
-            {label.name || "That computer"} can then see and control this one and get its files at any time. This
+            {label.name || "That computer"} can then see, control and restart this one and get its files at any time. This
             computer stays awake and unlocked, so anyone near it can use it too.
           </small>
           <button onClick={() => setAsking(false)}>Cancel</button>

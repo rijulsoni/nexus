@@ -252,6 +252,10 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return { ...files };
     case "files_send":
       return moveFiles("outgoing", args.fingerprint);
+    case "power_ask":
+      await new Promise((done) => setTimeout(done, 300));
+      if (new URLSearchParams(location.search).has("forbidden")) throw "not allowed there";
+      return;
     case "files_look": {
       await new Promise((done) => setTimeout(done, 150));
       // ?forbidden is a computer that does not let this one look.

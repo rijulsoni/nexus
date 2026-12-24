@@ -1,7 +1,8 @@
 //! Looking through the folders of another computer, over a session, and asking for files from
-//! there. Whether that is allowed is up to the computer with the folders. The files then come as
+//! there, or to lock, sleep or restart. Whether that is allowed is up to the computer that is asked. The files then come as
 //! an offer (`transfer`) with the key that the question named, so nobody has to agree again.
 use super::{Error, Result};
+use nexus_core::Power;
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
@@ -38,7 +39,7 @@ const AT_ONCE: usize = 4;
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3")]
+    #[prost(oneof = "Question", tags = "2, 3, 4")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -48,6 +49,9 @@ enum Question {
     Folder(String),
     #[prost(message, tag = "3")]
     Files(Wanted),
+    /// 1 to lock, 2 to sleep, 3 to restart.
+    #[prost(uint32, tag = "4")]
+    Power(u32),
 }
 /// Files and folders that should be offered with this key.
 #[derive(Clone, PartialEq, Message)]
@@ -105,6 +109,19 @@ struct Tell {
     #[prost(message, optional, tag = "2")]
     listing: Option<Listing>,
 }
+
+/// How this computer answers.
+pub struct Answers<A, S, G, P> {
+    /// Says why the other computer may not ask.
+    pub allowed: A,
+    /// Where it can begin to look.
+    pub start: S,
+    /// Offers it the files that it wants.
+    pub give: G,
+    /// Does this soon after it returned, so that the answer still gets away.
+    pub power: P,
+}
+const UNKNOWN: &str = "the other computer does not know this question";
 
 type Said<T> = std::result::Result<T, String>;
 fn lost(_: impl std::fmt::Display) -> String {
@@ -216,17 +233,39 @@ impl Browsing {
             .map(drop)
     }
 
-    /// Takes over a stream that began with one of `KINDS`. `allowed` says why the other computer may
-    /// not look, `start` where it can begin, and `give` offers it the files that it wants.
+    /// Locks the other computer, puts it to sleep or restarts it.
+    pub async fn power(&self, connection: &Connection, what: Power) -> Said<()> {
+        let number = match what {
+            Power::Lock => 1,
+            Power::Sleep => 2,
+            Power::Restart => 3,
+        };
+        let done = self.ask(connection, Question::Power(number)).await;
+        done.map(drop).map_err(|reason| match reason.as_str() {
+            UNKNOWN => "that computer has an older version of NEXUS".into(),
+            _ => reason,
+        })
+    }
+
+    /// Takes over a stream that began with one of `KINDS`.
     pub async fn arrived<G: Future<Output = Said<()>>>(
         &self,
         connection: &Connection,
         kind: u8,
         mut rx: RecvStream,
-        allowed: impl Fn() -> Said<()>,
-        start: impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
-        give: impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
+        answers: Answers<
+            impl Fn() -> Said<()>,
+            impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
+            impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
+            impl FnOnce(Power) -> Said<()>,
+        >,
     ) -> Result<()> {
+        let Answers {
+            allowed,
+            start,
+            give,
+            power,
+        } = answers;
         if kind == TELLS {
             let mut id = vec![0; 16];
             timeout(STEP, rx.read_exact(&mut id)).await??;
@@ -265,7 +304,16 @@ impl Browsing {
                         wanted.paths.iter().map(|path| absolute(path)).collect();
                     give(paths?, wanted.key).await.map(|()| None)
                 }
-                None => Err("the other computer does not know this question".into()),
+                Some(Question::Power(number)) => {
+                    let what = match number {
+                        1 => Power::Lock,
+                        2 => Power::Sleep,
+                        3 => Power::Restart,
+                        _ => return Err(UNKNOWN.into()),
+                    };
+                    power(what).map(|()| None)
+                }
+                None => Err(UNKNOWN.into()),
             }
         };
         let found = timeout(PATIENCE, work).await.unwrap_or_else(|_| {
@@ -484,9 +532,10 @@ mod tests {
         let (near, far) = (near?, far?);
         let open = Arc::new(AtomicBool::new(false));
         let given = Arc::new(Mutex::new(Vec::new()));
+        let done = Arc::new(Mutex::new(Vec::new()));
         let here = Browsing::default();
         for (connection, browsing) in [(near.clone(), here.clone()), (far, Browsing::default())] {
-            let (open, given) = (open.clone(), given.clone());
+            let (open, given, did) = (open.clone(), given.clone(), done.clone());
             let start = folder.0.clone();
             tokio::spawn(async move {
                 while let Ok(mut rx) = connection.accept_uni().await {
@@ -502,7 +551,20 @@ mod tests {
                         given.lock().unwrap().push((paths, key));
                         async { Ok(()) }
                     };
-                    let done = browsing.arrived(&connection, kind[0], rx, allowed, start, give);
+                    let power = |what| {
+                        did.lock().unwrap().push(what);
+                        match what {
+                            Power::Sleep => Err("it cannot sleep".to_owned()),
+                            _ => Ok(()),
+                        }
+                    };
+                    let answers = Answers {
+                        allowed,
+                        start,
+                        give,
+                        power,
+                    };
+                    let done = browsing.arrived(&connection, kind[0], rx, answers);
                     done.await.unwrap();
                 }
             });
@@ -517,6 +579,8 @@ mod tests {
         assert_eq!(here.look(&near, "").await, Err("not allowed".into()));
         assert!(here.want(&near, wanted(&[file])).await.is_err());
         assert!(given.lock().unwrap().is_empty());
+        assert!(here.power(&near, Power::Restart).await.is_err());
+        assert!(done.lock().unwrap().is_empty());
 
         open.store(true, Ordering::SeqCst);
         let first = here.look(&near, "").await.unwrap();
@@ -532,6 +596,14 @@ mod tests {
         here.want(&near, wanted(&[file])).await.unwrap();
         let expected = (vec![PathBuf::from(file)], vec![7; 16]);
         assert_eq!(*given.lock().unwrap(), [expected]);
+        assert_eq!(here.power(&near, Power::Lock).await, Ok(()));
+        assert_eq!(here.power(&near, Power::Restart).await, Ok(()));
+        let slept = here.power(&near, Power::Sleep).await;
+        assert_eq!(slept, Err("it cannot sleep".into()));
+        let all = [Power::Lock, Power::Restart, Power::Sleep];
+        assert_eq!(*done.lock().unwrap(), all);
+        let odd = here.ask(&near, Question::Power(9)).await;
+        assert_eq!(odd, Err(UNKNOWN.into()));
         assert!(here.expected().is_empty());
 
         near.close(0u32.into(), b"");

@@ -90,3 +90,12 @@ mod tests {
 pub mod config;
 pub mod files;
 pub mod pace;
+
+/// What one device can ask a computer to do with itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Power {
+    Lock,
+    Sleep,
+    Restart,
+}

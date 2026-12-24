@@ -36,7 +36,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 ### Use without asking
 
-- **It may use this computer without asking** is off for every computer. It is turned on per trusted computer, only at the computer that is to be used, and never over the network. It covers the keyboard, the mouse and the screen.
+- **It may use this computer without asking** is off for every computer. It is turned on per trusted computer, only at the computer that is to be used, and never over the network. It covers the keyboard, the mouse, the screen, files, and locking, sleeping or restarting while this computer is unlocked. Nothing is closed by force. macOS asks once whether NEXUS may control `loginwindow`, which a restart needs.
 - Whoever holds that other computer, unlocked, can then use this one at any time. Removing the computer ends it, and pairing again does not bring it back.
 - While it is on and connections are accepted, this computer does not lock or sleep by itself, so anyone near it can use it. Locking it by hand still ends control, and it cannot be unlocked from elsewhere.
 - It is shown as always, with **Stop**. After **Stop**, that computer is asked about again for five minutes.
@@ -82,6 +82,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - It is off at launch and starts only from the Phone page. macOS permission to control the computer is also required (Accessibility, or System & App Protection Override since 27.3), and NEXUS refuses to start with permission for chosen apps only.
 - The QR code carries a random 256-bit secret. It is held in memory, never written to disk, and replaced each time the feature starts. Anyone who sees the code while the feature is on can take control.
 - The connection uses `Noise_NNpsk0_25519_ChaChaPoly_SHA256` over a WebSocket on TCP port 49050. The computer uses the `snow` library. The phone uses a small handshake written for this project on top of the noble cryptography libraries. It is tested against `snow` but has had no independent review.
+- The phone can lock, sleep or restart the computer, each after a second tap. All three end its control.
 - Messages are a fixed list with size limits. A phone can open an installed app by its listed name, without arguments, but cannot name a path or run a command. It cannot ask for a file or list any.
 - The phone can look at the main display whenever it is connected, without another question, because it can already do everything there. The dashboard says so while it does. macOS must allow NEXUS to record the screen. Pictures have a random key of their own, sent through the Noise connection and used for one viewing. They are opened in a web view that loads nothing from the network and gets nothing else, and any piece that is changed, repeated or missing ends the viewing. Nothing is stored.
 - Files from the phone go only into Downloads, as new files. Names lose any folder, leading dot and hidden or reordering characters, an existing file is never replaced, and an unfinished file is deleted. NEXUS never opens a received file. A phone can still fill the disk, at up to 4 GB per file.

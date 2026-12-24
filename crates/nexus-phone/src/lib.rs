@@ -10,8 +10,9 @@ mod server;
 mod view;
 
 pub use input::{system_control, Control, ControlError};
+pub use nexus_core::Power;
 pub use outbox::{Sending, Sent};
-pub use server::{start, Remote};
+pub use server::{start, Computer, Remote};
 pub use view::{Picture, View};
 
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,10 @@ pub enum FromPhone {
     },
     /// Lock the screen, which also disconnects the phone.
     Lock,
+    /// Lock, sleep or restart.
+    Power {
+        w: Power,
+    },
     /// Show the main display, in pictures of up to so many pixels.
     Screen {
         w: u16,
@@ -178,6 +183,8 @@ enum ToPhone {
         name: String,
         /// It can show its screen.
         screen: bool,
+        /// It knows `Power`.
+        power: bool,
     },
     Pong,
     Clip {

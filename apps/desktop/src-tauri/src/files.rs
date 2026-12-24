@@ -3,7 +3,7 @@
 //! clipboard come without a question too, but only to be pasted. The WebView never learns paths.
 use crate::{show, text, App, Reply};
 use nexus_transport::{
-    browse::{Browsing, Wanted},
+    browse::{Answers, Browsing, Wanted},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -200,6 +200,19 @@ pub async fn files_get(app: State<'_, App>, fingerprint: String, paths: Vec<Stri
     result
 }
 
+/// Lock a connected computer, put it to sleep or restart it.
+#[tauri::command]
+pub async fn power_ask(
+    app: State<'_, App>,
+    fingerprint: String,
+    what: nexus_phone::Power,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    app.files.browsing.power(&connection, what).await
+}
+
 /// Where someone at another computer can begin to look here.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
@@ -216,8 +229,8 @@ fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
     .collect()
 }
 
-/// Another computer looks through the folders here, or answers. Only one that may use this
-/// computer without asking can look, since it could open every file anyway.
+/// Another computer looks through the folders here, wants to lock or restart, or answers. Only one
+/// that may use this computer without asking can, since it could do all that anyway.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn asked(
     handle: &AppHandle,
@@ -250,9 +263,13 @@ pub fn asked(
                 .map_err(|_| "that computer is still sending other files".to_owned())
         };
         let browsing = &app.files.browsing;
-        let _ = browsing
-            .arrived(&connection, kind, stream, allowed, start, give)
-            .await;
+        let answers = Answers {
+            allowed,
+            start,
+            give,
+            power: crate::power,
+        };
+        let _ = browsing.arrived(&connection, kind, stream, answers).await;
     });
 }
 /// The page explains what to do when it sees this.

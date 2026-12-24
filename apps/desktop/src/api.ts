@@ -15,6 +15,7 @@ export type Link =
   | { kind: "connected"; rtt: number | null }
   | { kind: "waiting"; reason: string; retry: number }
   | { kind: "ended"; reason: string };
+export type Power = "lock" | "sleep" | "restart";
 export type Phone =
   | { kind: "off" }
   | { kind: "needsPermission"; limited: boolean; split: boolean }
@@ -149,6 +150,8 @@ export const api = {
   filesStatus: () => call<Files>("files_status"),
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
   /** What is in a folder there, or where to begin if it is empty. */
+  /** Lock a connected computer, put it to sleep or restart it. */
+  powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
   /** They arrive like files that were sent, without a question. */
   filesGet: (fingerprint: string, paths: string[]) => call<void>("files_get", { fingerprint, paths }),

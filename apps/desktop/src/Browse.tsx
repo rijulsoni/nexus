@@ -10,7 +10,7 @@ function size(bytes: number) {
 }
 const day = (seconds: number) => (seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 /** What the other computer says when it does not let this one look. */
-const NOT_ALLOWED = "not allowed there";
+export const NOT_ALLOWED = "not allowed there";
 
 /** Files for the other computer, and the folders there to get some from. */
 export function Browse(props: { peer: string; name: string; onSend: () => void; onClose: () => void }) {

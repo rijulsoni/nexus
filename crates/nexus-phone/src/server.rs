@@ -2,7 +2,7 @@ use crate::{
     input::{self, Control, Job},
     outbox::{name_of, Outgoing, Queue, Sending, Sent},
     view::{Next, Showing, View},
-    FromPhone, ToPhone, NOISE, PROLOGUE,
+    FromPhone, Power, ToPhone, NOISE, PROLOGUE,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::{SinkExt, StreamExt};
@@ -127,22 +127,29 @@ struct Context {
     jobs: mpsc::Sender<Job>,
     shared: Arc<Mutex<Shared>>,
     changed: Arc<Notify>,
-    locked: fn() -> bool,
     folder: Arc<Path>,
-    show: Arc<Show>,
+    computer: Arc<Computer>,
+}
+
+/// What the system does for a phone, apart from input.
+pub struct Computer {
+    pub locked: fn() -> bool,
+    /// Begins to show the screen, or says why not.
+    pub show: Box<Show>,
+    /// Does this soon after it returned, so that an answer still gets away. May take a while.
+    pub power: fn(Power) -> std::result::Result<(), String>,
 }
 type Show = dyn Fn() -> std::result::Result<View, String> + Send + Sync;
 
 /// Start accepting one phone at a time. `address` goes into the link for the phone to dial,
-/// and files from the phone go into `folder`. `show` begins to show the screen, or says why not.
+/// and files from the phone go into `folder`.
 pub async fn start(
     name: &str,
     address: IpAddr,
     port: u16,
     control: impl Control,
-    locked: fn() -> bool,
     folder: &Path,
-    show: impl Fn() -> std::result::Result<View, String> + Send + Sync + 'static,
+    computer: Computer,
 ) -> Result<Remote> {
     let mut listener = TcpListener::bind(("0.0.0.0", port)).await;
     // A listener that was just stopped can hold its port for a moment.
@@ -171,9 +178,8 @@ pub async fn start(
         jobs: input::run(control),
         shared: shared.clone(),
         changed: changed.clone(),
-        locked,
         folder: folder.into(),
-        show: Arc::new(show),
+        computer: Arc::new(computer),
     };
     let task = tokio::spawn(async move {
         // Aborting this task drops the set, which ends every connection.
@@ -273,7 +279,7 @@ async fn serve(stream: TcpStream, context: Context) {
     else {
         return;
     };
-    if (context.locked)() {
+    if (context.computer.locked)() {
         let s = "The computer is locked.".into();
         let _ = send(&mut socket, &mut noise, &ToPhone::Error { s }).await;
         let _ = timeout(HANDSHAKE, socket.close(None)).await;
@@ -498,6 +504,7 @@ async fn converse(
     let hello = ToPhone::Hello {
         name: context.name.clone(),
         screen: true,
+        power: true,
     };
     send(socket, noise, &hello).await?;
     let watching = |on| {
@@ -519,7 +526,7 @@ async fn converse(
             sealed = receive(socket) => sealed?,
             _ = context.changed.notified() => continue,
             _ = check.tick() => {
-                if (context.locked)() {
+                if (context.computer.locked)() {
                     let s = "The computer is locked.".into();
                     send(socket, noise, &ToPhone::Error { s }).await?;
                     return Ok(());
@@ -578,7 +585,7 @@ async fn converse(
             FromPhone::Screen { w, h } => {
                 // The one before must be gone first.
                 drop(showing.take());
-                let begun = (context.show)().and_then(Showing::new);
+                let begun = (context.computer.show)().and_then(Showing::new);
                 watching(begun.is_ok());
                 Some(match begun {
                     Ok((begun, k)) => {
@@ -588,6 +595,11 @@ async fn converse(
                     }
                     Err(s) => ToPhone::ScreenOff { s },
                 })
+            }
+            FromPhone::Power { w } => {
+                let power = context.computer.power;
+                let done = tokio::task::spawn_blocking(move || power(w)).await?;
+                done.err().map(|s| ToPhone::Error { s })
             }
             FromPhone::Room { w, h } => {
                 showing.iter().for_each(|showing| showing.resize(w, h));
@@ -657,6 +669,19 @@ mod tests {
     fn no_screen() -> std::result::Result<View, String> {
         Err("no screen".into())
     }
+    fn computer(
+        locked: fn() -> bool,
+        show: impl Fn() -> std::result::Result<View, String> + Send + Sync + 'static,
+    ) -> Computer {
+        Computer {
+            locked,
+            show: Box::new(show),
+            power: |what| match what {
+                Power::Restart => Err("it cannot restart".into()),
+                _ => Ok(()),
+            },
+        }
+    }
     async fn host(locked: fn() -> bool) -> Result<(Remote, Log)> {
         host_in(locked, &std::env::temp_dir()).await
     }
@@ -668,9 +693,8 @@ mod tests {
             local,
             0,
             Recorder(log.clone()),
-            locked,
             folder,
-            no_screen,
+            computer(locked, no_screen),
         )
         .await?;
         Ok((remote, log))
@@ -746,13 +770,17 @@ mod tests {
         let mut phone = Phone::dial(&url, &secret).await?;
         assert_eq!(
             phone.hear().await?,
-            r#"{"t":"hello","name":"Mac","screen":true}"#
+            r#"{"t":"hello","name":"Mac","screen":true,"power":true}"#
         );
         assert_eq!(remote.phone().as_deref(), Some("Pixel"));
         phone.say(r#"{"t":"hold","on":true}"#).await?;
         phone.say(r#"{"t":"move","x":1.5,"y":-2}"#).await?;
         phone.say(r#"{"t":"getclip"}"#).await?;
         assert_eq!(phone.hear().await?, r#"{"t":"clip","s":"copied"}"#);
+        phone.say(r#"{"t":"power","w":"sleep"}"#).await?;
+        phone.say(r#"{"t":"power","w":"restart"}"#).await?;
+        let refused = r#"{"t":"error","s":"it cannot restart"}"#;
+        assert_eq!(phone.hear().await?, refused);
         phone.say(r#"{"t":"apps"}"#).await?;
         assert_eq!(phone.hear().await?, r#"{"t":"apps","names":["Notes"]}"#);
         phone.say(r#"{"t":"ping"}"#).await?;
@@ -778,6 +806,7 @@ mod tests {
             r#"{"t":"move","x":1e9,"y":0}"#,
             r#"{"t":"click","b":"left","extra":1}"#,
             r#"{"t":"point","x":1.1,"y":0}"#,
+            r#"{"t":"power","w":"explode"}"#,
             "not json",
         ] {
             let mut phone = Phone::dial(&url, &secret).await?;
@@ -987,7 +1016,7 @@ mod tests {
         };
         let local = [127, 0, 0, 1].into();
         let (recorder, folder) = (Recorder(log.clone()), std::env::temp_dir());
-        let remote = start("Mac", local, 0, recorder, || false, &folder, show).await?;
+        let remote = start("Mac", local, 0, recorder, &folder, computer(|| false, show)).await?;
         let (url, secret) = parts(remote.link());
         let mut phone = Phone::dial(&url, &secret).await?;
         phone.hear().await?;

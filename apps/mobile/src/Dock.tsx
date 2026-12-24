@@ -118,7 +118,7 @@ export function MoreSheet(props: {
     ["copy", "toComputer", "Copied text", "to computer"],
     ["fetch", "toPhone", "Copied text", "to this phone"],
     ["air", "air", "Air mouse", "point with the phone"],
-    ["apps", "apps", "Apps", "open one, or lock"],
+    ["apps", "apps", "Apps", "open, lock, restart"],
   ] as const;
   return (
     <View style={styles.cover} accessibilityViewIsModal>

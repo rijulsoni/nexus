@@ -574,9 +574,12 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
             setChoosing(false);
             if (send({ t: "launch", name })) setNote(`Opening ${name}.`);
           }}
-          onLock={() => {
+          canRestart={state.kind === "ready" && state.power}
+          onPower={(what) => {
             setChoosing(false);
-            send({ t: "lock" });
+            if (what === "lock") send({ t: "lock" });
+            else if (send({ t: "power", w: what }))
+              setNote(what === "sleep" ? "Going to sleep." : "Restarting. A program with unsaved work can hold it up.");
           }}
         />
       )}

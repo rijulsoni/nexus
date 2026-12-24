@@ -604,6 +604,36 @@ async fn reopen(app: AppHandle) {
     app.restart();
 }
 
+/// Locks, sleeps or restarts for another device, once the answer to it had time to leave.
+fn power(what: nexus_phone::Power) -> Reply<()> {
+    use nexus_phone::Power::{Lock, Restart, Sleep};
+    use nexus_platform::power;
+    #[cfg(target_os = "macos")]
+    if what == Lock
+        && !matches!(
+            nexus_platform::preflight().post,
+            nexus_platform::Access::Granted
+        )
+    {
+        return Err("macOS does not let NEXUS press keys there".into());
+    }
+    if what == Restart {
+        power::may_restart()?;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let done = match what {
+            Lock => power::lock(),
+            Sleep => power::sleep(),
+            Restart => power::restart(),
+        };
+        if let Err(reason) = done {
+            eprintln!("{what:?}: {reason}");
+        }
+    });
+    Ok(())
+}
+
 /// The main display, for the phone.
 fn phone_sees() -> Reply<nexus_phone::View> {
     #[cfg(target_os = "macos")]
@@ -645,12 +675,15 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
         Err(error) => return Err(text(error)),
     };
     let address = local_ip().ok_or("Connect this computer to a network first.")?;
-    let locked = nexus_platform::screen_locked;
+    let computer = nexus_phone::Computer {
+        locked: nexus_platform::screen_locked,
+        show: Box::new(phone_sees),
+        power,
+    };
     let port = nexus_phone::PORT;
     let folder = handle.path().download_dir().map_err(text)?;
     let name = device_name();
-    let remote =
-        nexus_phone::start(&name, address, port, control, locked, &folder, phone_sees).await;
+    let remote = nexus_phone::start(&name, address, port, control, &folder, computer).await;
     *slot = Some(remote.map_err(text)?);
     Ok(phone_view(&slot))
 }
@@ -943,6 +976,7 @@ fn main() {
             files::files_send,
             files::files_look,
             files::files_get,
+            files::power_ask,
             files::files_answer,
             files::files_stop,
             files::files_show,

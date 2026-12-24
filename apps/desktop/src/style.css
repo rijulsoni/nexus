@@ -224,6 +224,8 @@ main > .stage + .card, main > .card + .card { margin-top: 16px; }
 .line strong { font-weight: 550; }
 .line > span { min-width: 0; overflow-wrap: anywhere; }
 .line > button { flex-shrink: 0; }
+.power { gap: 8px; }
+.power > span { flex: 1; }
 .going { flex: 1; }
 .files { margin-bottom: 18px; }
 .files .going { flex: 1; }
