@@ -1,7 +1,7 @@
 //! What the video of a Mac and that of a Windows PC have in common.
-use std::time::Duration;
 #[cfg(any(windows, test))]
-use {nexus_control::Frame, std::iter::successors};
+use nexus_control::Frame;
+use std::{iter::successors, time::Duration};
 
 /// The longer side of the video at most. More takes a computer longer than a sixtieth of a second.
 const LONGEST: f64 = 2560.;
@@ -81,8 +81,7 @@ const PICTURE: u8 = 8;
 const DELIMITER: u8 = 9;
 
 /// The units of H.264 between start codes of either length.
-#[cfg(any(windows, test))]
-fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     fn after_code(data: &[u8]) -> Option<&[u8]> {
         let at = data.windows(3).position(|three| three == [0, 0, 1])?;
         Some(&data[at + 3..])

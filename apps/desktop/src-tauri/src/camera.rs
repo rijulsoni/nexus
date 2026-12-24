@@ -1,6 +1,7 @@
 //! The camera of this computer on another one, and the other way round. Only someone at the
 //! computer with the camera can turn it on. Nothing is kept beyond the last two seconds.
-//! On Windows 11 other programs can use the camera that arrives as their webcam.
+//! On Windows 11, and on a Mac with the virtual camera of OBS, other programs can use the camera
+//! that arrives as their webcam.
 use crate::{App, Reply};
 use nexus_control::Frame;
 use nexus_transport::{camera::Arrived, control::Connection};
@@ -17,7 +18,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 const MOST: usize = 600;
 const QUIET: Duration = Duration::from_secs(2);
 /// Pictures that may wait for the webcam, a third of a second.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 const ROOM: usize = 10;
 
 #[derive(Default)]
@@ -43,12 +44,12 @@ struct Outgoing {
     stop: oneshot::Sender<Option<&'static str>>,
 }
 /// The camera of the other computer, for programs on this one.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Webcam {
     id: u64,
-    /// Programs can choose it. Before that Windows is still getting it ready.
+    /// Programs can choose it. Before that the system is still getting it ready.
     ready: bool,
-    /// Ends it when dropped. It is gone from here once Windows has let go of it.
+    /// Ends it when dropped. It is gone from here once the system has let go of it.
     stop: Option<oneshot::Sender<()>>,
 }
 struct Incoming {
@@ -74,6 +75,8 @@ pub struct View {
     /// Whether this system can offer the incoming camera to other programs.
     webcam_supported: bool,
     webcam: bool,
+    /// What it is called there.
+    webcam_name: &'static str,
     note: Option<Note>,
 }
 
@@ -152,7 +155,7 @@ impl Camera {
     }
     /// Gives every picture until the camera is off. If they are not taken in time it leaves out
     /// all up to the next whole one, since those between need the ones before.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows, test)), allow(dead_code))]
     async fn feed(&self, give: &std::sync::mpsc::SyncSender<Frame>) {
         use std::sync::mpsc::TrySendError;
         let (mut next, mut whole) = (0, true);
@@ -193,6 +196,7 @@ pub fn camera_status(app: State<'_, App>) -> View {
         incoming: incoming.map(|now| now.peer.clone()),
         webcam_supported: WEBCAM(),
         webcam: now.webcam.as_ref().is_some_and(|now| now.ready),
+        webcam_name: WEBCAM_NAME,
         note: now.note.clone(),
     }
 }
@@ -200,19 +204,56 @@ pub fn camera_status(app: State<'_, App>) -> View {
 #[cfg(windows)]
 const WEBCAM: fn() -> bool = nexus_platform::webcam::supported;
 #[cfg(not(windows))]
-const WEBCAM: fn() -> bool = || false;
+const WEBCAM: fn() -> bool = || cfg!(target_os = "macos");
+#[cfg(target_os = "macos")]
+const WEBCAM_NAME: &str = nexus_platform::webcam::NAME;
+#[cfg(not(target_os = "macos"))]
+const WEBCAM_NAME: &str = "NEXUS Camera";
 
-#[cfg(not(windows))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
-pub async fn camera_webcam(_: AppHandle, _: bool) -> Reply<()> {
-    Err("Only Windows 11 can do this.".into())
+pub async fn camera_webcam(_: AppHandle, _: bool) -> Reply<bool> {
+    Err("This works only on a Mac or a PC.".into())
+}
+
+/// Opens the page of OBS in the browser. NEXUS installs nothing.
+#[tauri::command]
+pub async fn camera_obs_page() -> Reply<()> {
+    let page = "https://obsproject.com/download";
+    let opened = std::process::Command::new("/usr/bin/open")
+        .arg(page)
+        .spawn();
+    opened.map(drop).map_err(crate::text)
+}
+
+/// Whether there is something that can offer a camera to other programs. Otherwise sets it up,
+/// if NEXUS can.
+#[cfg(target_os = "macos")]
+async fn prepare() -> Reply<bool> {
+    let installed = tokio::task::spawn_blocking(nexus_platform::webcam::installed).await;
+    if !installed.map_err(crate::text)? {
+        return Ok(false);
+    }
+    // For macOS a camera is a camera, also one that only takes pictures.
+    allowed().await.map(|()| true)
+}
+#[cfg(windows)]
+async fn prepare() -> Reply<bool> {
+    use nexus_platform::webcam;
+    let set_up = || match webcam::installed() {
+        true => Ok(()),
+        false => webcam::as_administrator(webcam::INSTALL),
+    };
+    let done = tokio::task::spawn_blocking(set_up).await;
+    done.map_err(crate::text)?.map(|()| true)
 }
 
 /// Offer the camera of the other computer to the programs here, or end that. The first time
-/// Windows asks for an administrator. Returns once programs can choose it.
-#[cfg(windows)]
+/// Windows asks for an administrator. Returns once programs can choose it, or false when OBS is
+/// missing on a Mac.
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
-pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<()> {
+pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<bool> {
     use nexus_platform::webcam;
     if !on {
         let state = app.state::<App>();
@@ -222,18 +263,18 @@ pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<()> {
         }
         for _ in 0..100 {
             if state.camera.now().webcam.is_none() {
-                return Ok(());
+                return Ok(true);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        return Err("Windows has not let go of the webcam yet.".into());
+        return Err("The system has not let go of the webcam yet.".into());
     }
     let (stop, mut stopped) = oneshot::channel();
     let id = {
         let state = app.state::<App>();
         let mut now = state.camera.now();
         if now.webcam.is_some() {
-            return Ok(());
+            return Ok(true);
         }
         now.last += 1;
         let id = now.last;
@@ -244,17 +285,19 @@ pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<()> {
         });
         id
     };
+    let ready = prepare().await;
+    if !matches!(ready, Ok(true)) {
+        let state = app.state::<App>();
+        state.camera.now().webcam.take_if(|now| now.id == id);
+        return ready;
+    }
     let (tell, told) = oneshot::channel();
     let handle = app.clone();
     std::thread::spawn(move || {
         let state = handle.state::<App>();
         let camera = &state.camera;
         let mut tell = Some(tell);
-        let set_up = || match webcam::installed() {
-            true => Ok(()),
-            false => webcam::as_administrator(webcam::INSTALL),
-        };
-        let result = set_up().and_then(|()| {
+        let result = {
             let (give, pictures) = std::sync::mpsc::sync_channel(ROOM);
             let feeder = handle.clone();
             spawn(async move {
@@ -270,13 +313,13 @@ pub async fn camera_webcam(app: AppHandle, on: bool) -> Reply<()> {
                     webcam.ready = true;
                 }
                 if let Some(tell) = tell.take() {
-                    let _ = tell.send(Ok(()));
+                    let _ = tell.send(Ok(true));
                 }
             })
-        });
+        };
         camera.now().webcam.take_if(|now| now.id == id);
         if let Some(tell) = tell {
-            let _ = tell.send(result);
+            let _ = tell.send(result.map(|()| true));
         } else if let Err(error) = result {
             eprintln!("webcam: {error}");
         }

@@ -9,13 +9,15 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
   const [seen, setSeen] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [missing, setMissing] = useState(false);
   if (!camera) return null;
   const { outgoing, incoming } = camera;
   const note = camera.note && !outgoing ? camera.note : null;
   const use = async (on: boolean) => {
     setBusy(true);
     setError(undefined);
-    await api.cameraWebcam(on).catch((reason) => setError(String(reason)));
+    setMissing(false);
+    await api.cameraWebcam(on).then((there) => setMissing(!there), (reason) => setError(String(reason)));
     await refresh();
     setBusy(false);
   };
@@ -41,8 +43,15 @@ export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => st
       )}
       {incoming && camera.webcam && (
         <div className="line">
-          <span className="grow" role="status">Choose <b>NEXUS Camera</b> as the camera in Zoom, Meet or another program.</span>
+          <span className="grow" role="status">Choose <b>{camera.webcam_name}</b> as the camera in Zoom, Meet or another program.</span>
           <button disabled={busy} onClick={() => void use(false)}>Stop webcam</button>
+        </div>
+      )}
+      {incoming && missing && (
+        <div className="line">
+          <span className="grow" role="status">This takes OBS, a free program that is not part of NEXUS. Install it, press Start Virtual Camera in it once and allow that in System Settings. Then quit OBS and try again.</span>
+          <button onClick={() => setMissing(false)}>Close</button>
+          <button className="primary" onClick={() => void api.cameraObsPage().catch((reason) => setError(String(reason)))}>Open its page</button>
         </div>
       )}
       {incoming && error && (

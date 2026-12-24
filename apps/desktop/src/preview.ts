@@ -52,7 +52,9 @@ const cameras = ["FaceTime HD Camera", "Logitech BRIO", "OBS Virtual Camera"].ma
 if (!new URLSearchParams(location.search).has("cameras")) cameras.length = 1;
 
 // ?camera opens with the camera of the other computer.
-let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, webcam_supported: true, webcam: false, note: null as object | null };
+let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSearchParams(location.search).has("camera") ? hex(11) : null, webcam_supported: true, webcam: false, webcam_name: "OBS Virtual Camera", note: null as object | null };
+// OBS is there once its page was opened.
+let obs = false;
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
@@ -136,7 +138,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       camera_ = { ...camera_, incoming: null, webcam: false };
       return;
     case "camera_webcam":
+      if (args.on && !obs) return false;
       camera_ = { ...camera_, webcam: args.on as boolean };
+      return true;
+    case "camera_obs_page":
+      obs = true;
       return;
     case "status":
       return {

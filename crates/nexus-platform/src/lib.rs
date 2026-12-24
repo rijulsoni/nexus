@@ -30,6 +30,9 @@ mod sound;
 pub mod startup;
 #[cfg(any(target_os = "macos", windows))]
 mod video;
+#[cfg(target_os = "macos")]
+#[path = "mac_webcam.rs"]
+pub mod webcam;
 #[cfg(windows)]
 pub mod webcam;
 #[cfg(windows)]

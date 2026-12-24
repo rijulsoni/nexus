@@ -669,7 +669,7 @@ fn parameter_set(format: &CMFormatDescription, index: usize) -> Option<Vec<u8>> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! These encode drawn pictures. The screen is never looked at.
     use super::*;
     use objc2_core_video::{
@@ -679,7 +679,7 @@ mod tests {
     };
 
     /// Grey, with a white bar at `x`.
-    fn drawn(width: usize, height: usize, x: usize) -> CFRetained<CVPixelBuffer> {
+    pub(crate) fn drawn(width: usize, height: usize, x: usize) -> CFRetained<CVPixelBuffer> {
         let mut picture = null_mut();
         unsafe {
             let made =
@@ -699,6 +699,13 @@ mod tests {
             CVPixelBufferUnlockBaseAddress(&picture, CVPixelBufferLockFlags(0));
             picture
         }
+    }
+
+    /// Video of pictures with the bar at these places. A build server may have no encoder.
+    pub(crate) fn video((width, height): (usize, usize), bars: &[usize]) -> Option<Vec<Frame>> {
+        let mut encoder = Encoder::new(width as i32, height as i32, WHOLE).ok()?;
+        let mut frame = |x: &usize| encoder.encode(&drawn(width, height, *x)).unwrap();
+        bars.iter().map(&mut frame).collect()
     }
 
     #[test]

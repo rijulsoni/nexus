@@ -55,7 +55,8 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - It goes off when it is turned off or declined, the connection ends, trust is removed or that computer is locked.
 - The other computer keeps about the last two seconds in memory and stores nothing.
 - **Use as webcam** on Windows 11 gives the incoming camera to every program of the user that may use cameras, as with a real one. Its pipe can be read by the user who runs NEXUS and by the system accounts of the camera service, not over the network, and the library opens it without lending its identity.
-- Setting it up runs NEXUS once as administrator. That NEXUS and the library lie in a folder of the user until then, so a program that already runs as the user could swap them before the question of Windows. This is true of any program installed without an administrator, and a signature would make it visible.
+- On a Mac **Use as webcam** gives it to the virtual camera of OBS, which every program with access to cameras can use. OBS is the work of others and is not checked by NEXUS.
+- Setting it up on Windows runs NEXUS once as administrator. That NEXUS and the library lie in a folder of the user until then, so a program that already runs as the user could swap them before the question of Windows. This is true of any program installed without an administrator, and a signature would make it visible.
 
 ### Files between computers
 

@@ -1,6 +1,6 @@
 # Phase 5 · The camera and microphone of another computer
 
-**Status** Started on 2026-12-23. The camera of a Mac or a PC can be shown on another computer, inside NEXUS. On Windows 11 it can also be a camera that other programs choose, which has not run on a real PC yet.
+**Status** Started on 2026-12-23. The camera of a Mac or a PC can be shown on another computer, inside NEXUS. On Windows 11, and on a Mac with OBS, it can also be a camera that other programs choose, which has not been tried for real yet.
 
 | Part | State |
 | --- | --- |
@@ -10,6 +10,7 @@
 | Send | Done over the session. Tested over loopback |
 | **Camera or mic**, **Watch**, **Decline**, **Turn off** | Done. Tested with sample data |
 | Windows 11: a camera for Zoom and other programs | Written. **Use as webcam** offers it as “NEXUS Camera”. The parts are tested on Windows when GitHub checks a change, the whole only on a real PC |
+| Mac: the same | Written, for a Mac with OBS. Decoding and scaling are tested with drawn pictures. Nothing has been given to OBS yet |
 | Microphone of a Mac or PC | Written. Sending is tested over loopback, playing with silence. No real microphone has been turned on yet |
 | As a microphone for Zoom and other programs | Written, for a computer with a virtual cable that the user installs. Not tried with one yet |
 
@@ -25,7 +26,9 @@ The camera is there only while **Use as webcam** is on, and it goes away with NE
 
 Windows does not ask before a program uses the camera. It has a setting for all programs instead, **Settings › Privacy & security › Camera**, and NEXUS names it when it is off. A camera often gives fewer pictures at a larger size, so NEXUS takes the largest form up to 1280 × 720 that has at least 20 a second. It leaves out “NEXUS Camera”, which shows what comes from the other computer.
 
-On a Mac the picture can only be watched in NEXUS. A webcam for other programs there needs a system extension, which takes a paid Apple developer account.
+## The webcam of a Mac
+
+Only a system extension can add a camera to macOS, and that takes a paid Apple developer account. [OBS](https://obsproject.com/download) is free and has one, which takes pictures from any program. NEXUS decodes the video, brings it to 1920 × 1080 with black bars where needed, and hands it over. The user installs OBS 30 or later, presses **Start Virtual Camera** in it once, allows it in System Settings and quits OBS. After that **Use as webcam** works without OBS running, and other programs choose **OBS Virtual Camera**. While NEXUS gives it nothing, it shows a picture of OBS.
 
 ## The microphone
 
@@ -45,4 +48,5 @@ Sound waits 60 milliseconds, so that late pieces leave no gap. After a break of 
 2. Delay and picture on Wi-Fi, also while the screen is shown.
 3. The same with the camera of a PC. Also with two cameras, with one that another program uses, and with camera access turned off in Windows. The light of the camera has to go off each time.
 4. Windows 11: **Use as webcam**, the permission, then the picture in the Camera app, Zoom and Meet in a browser. Two of them at once. **Stop webcam** and start it again. The camera must be gone after NEXUS was quit or ended in Task Manager.
-5. **Listen** in both directions with the computers in different rooms, and the delay. Then **Use as microphone** with the cable and a recording in Zoom. The sign for a microphone in use has to go away after **Turn off**, **Decline** and locking.
+5. A Mac with OBS: the same with **OBS Virtual Camera**. Whether macOS asks for the camera, and whether it works while OBS is open.
+6. **Listen** in both directions with the computers in different rooms, and the delay. Then **Use as microphone** with the cable and a recording in Zoom. The sign for a microphone in use has to go away after **Turn off**, **Decline** and locking.
