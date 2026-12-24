@@ -57,6 +57,15 @@ Files use one-way streams of an authenticated session as well. Their first byte 
 - An offer has a random `key`. If the connection breaks after `Accepted`, the receiver keeps what it has for up to ten minutes. The sender may then offer the same files with the same key and `again`, over another connection. The receiver sends `From`, the number of complete files and the bytes of the next one, before `Accepted`, and the stream goes on there. The SHA-256 is still that of the whole file. If everything had been saved already, `Saved` follows at once. Without a key of 16 bytes, and for copied files, nothing is kept.
 - Resetting the stream cancels the offer or the transfer. A version that does not know offers never answers, and the sender gives up after ten seconds, or later when the offer is long.
 
+## Looking through folders
+
+A question is one one-way stream: `L` and `Ask`, with a random 16-byte number and either a folder or the files that are wanted. The answer is another: `l`, the number and `Tell`, with the reason why not or the folder's contents. The Rust definitions in `crates/nexus-transport/src/browse.rs` are authoritative.
+
+- An empty folder name asks where to begin: the usual folders of the user and the disks. Any other is a whole path on a disk of the asked computer. Paths to other computers are refused.
+- At most 5,000 entries are told, without hidden ones. Four questions are looked into at a time.
+- For wanted files the question names a key, and up to 1,000 paths. After the answer the files come as an `F` offer with that key, which is how the asking computer knows them.
+- An older version drops the question, and the asking computer gives up after 35 seconds.
+
 ## Microphone
 
 One one-way stream of an authenticated session for as long as the microphone is on: the byte `M`, then pieces of sound, each after its size in two bytes, big-endian, at most 19,200. The sound is 16-bit, one channel, at 48,000 Hz, little-endian. The end of the stream says that the microphone is off, and stopping it at the other end declines it. An older version drops the stream.

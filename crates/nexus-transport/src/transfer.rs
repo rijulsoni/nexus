@@ -226,6 +226,23 @@ impl Parcel {
             begun: false,
         }
     }
+    /// Files that the other computer has asked for with this key, by which it knows them.
+    pub fn wanted(paths: Vec<PathBuf>, key: Vec<u8>) -> Self {
+        Self {
+            key,
+            ..Self::new(paths, false)
+        }
+    }
+    /// Finds the files, also those in folders. `send` does so too if nobody has.
+    pub async fn find(&mut self) -> Said<()> {
+        if self.found.is_none() {
+            let paths = self.paths.clone();
+            // Large folders take a while.
+            let looking = tokio::task::spawn_blocking(move || look(&paths));
+            self.found = Some(looking.await.map_err(text)??);
+        }
+        Ok(())
+    }
     /// Whether another connection can carry the rest.
     pub fn can_go_on(&self) -> bool {
         self.begun && !self.copied
@@ -486,11 +503,8 @@ impl Transfers {
         tell: impl Fn(Progress),
         stop: impl Future<Output = ()>,
     ) -> Said<usize> {
-        if parcel.found.is_none() {
-            let paths = parcel.paths.clone();
-            // Large folders take a while.
-            let looking = tokio::task::spawn_blocking(move || look(&paths));
-            parcel.found = Some(looking.await.map_err(text)??);
+        parcel.find().await?;
+        if parcel.key.is_empty() {
             parcel.key = vec![0; 16];
             getrandom::fill(&mut parcel.key).map_err(text)?;
         }
@@ -1000,6 +1014,28 @@ mod tests {
     }
     fn large() -> Vec<u8> {
         (0..5_000_000u32).map(|n| ((n * 31) >> 3) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn wanted_files_come_with_the_key_of_the_question() -> Result<()> {
+        let mut two = two().await?;
+        let (from, to) = (Folder::new("wanted-from"), Folder::new("wanted-to"));
+        let mut missing = Parcel::wanted(vec![from.0.join("none")], vec![7; 16]);
+        assert!(missing.find().await.is_err());
+        let mut parcel = Parcel::wanted(vec![from.put("a.txt", b"hello")], vec![7; 16]);
+        parcel.find().await.unwrap();
+        let sending = two
+            .here
+            .send(&two.near, &mut parcel, || false, |_| {}, pending());
+        let taking = async {
+            let offer = two.offers.recv().await.unwrap();
+            assert_eq!((&*offer.key, offer.again), (&[7; 16][..], false));
+            offer.receive(&to.0, yes(), |_| {}, pending()).await
+        };
+        let (sent, taken) = tokio::join!(sending, taking);
+        assert_eq!((sent, taken.map(|paths| paths.len())), (Ok(1), Ok(1)));
+        assert_eq!(to.names(), ["a.txt"]);
+        Ok(())
     }
 
     #[tokio::test]

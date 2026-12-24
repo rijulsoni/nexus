@@ -78,6 +78,15 @@ export type Camera = {
   webcam_name: string;
   note: { peer: string; text: string } | null;
 };
+/** A folder of another computer. `folder` is empty where one begins. */
+export type Folder = {
+  folder: string;
+  parent: string;
+  /** `changed` is in seconds since 1970, or 0. */
+  entries: { name: string; path: string; folder: boolean; size: number; changed: number }[];
+  /** It has more than are listed. */
+  more: boolean;
+};
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** True in a plain browser during development, where sample data stands in for Rust. */
@@ -139,6 +148,10 @@ export const api = {
     call<Permission | null>("unattended_set", { fingerprint, on, prompt }),
   filesStatus: () => call<Files>("files_status"),
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
+  /** What is in a folder there, or where to begin if it is empty. */
+  filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
+  /** They arrive like files that were sent, without a question. */
+  filesGet: (fingerprint: string, paths: string[]) => call<void>("files_get", { fingerprint, paths }),
   filesAnswer: (id: number, accept: boolean) => call<void>("files_answer", { id, accept }),
   filesStop: (incoming: boolean) => call<void>("files_stop", { incoming }),
   filesShow: () => call<void>("files_show"),

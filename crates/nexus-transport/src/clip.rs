@@ -1,6 +1,6 @@
 //! Copied text and pictures between computers, over a session. Each message is a stream of its own, one at
 //! a time, so they arrive in order. A side sends them only after the other said that it shares.
-use super::{camera, mic, transfer, Error, Result};
+use super::{browse, camera, mic, transfer, Error, Result};
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
@@ -93,7 +93,8 @@ async fn receive(connection: &Connection) -> Result<Got> {
     let mut first = [0];
     timeout(STEP, rx.read_exact(&mut first)).await??;
     // Messages here begin with the number of a field, which is none of these.
-    if transfer::KINDS.contains(&first[0]) || [camera::KIND, mic::KIND].contains(&first[0]) {
+    let others = [transfer::KINDS, browse::KINDS, [camera::KIND, mic::KIND]];
+    if others.as_flattened().contains(&first[0]) {
         return Ok(Got::Other(first[0], rx));
     }
     let rest = timeout(PICTURE_STEP, rx.read_to_end(LARGEST_PICTURE + EXTRA)).await??;

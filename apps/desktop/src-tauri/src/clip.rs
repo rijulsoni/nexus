@@ -185,6 +185,9 @@ mod live {
                 if kind == nexus_transport::mic::KIND {
                     return crate::mic::arrived(&handle, peer.clone(), &connection, stream);
                 }
+                if nexus_transport::browse::KINDS.contains(&kind) {
+                    return files::asked(&handle, peer.clone(), &connection, kind, stream);
+                }
                 let transfers = handle.state::<App>().files.transfers.clone();
                 let from = connection.clone();
                 let offer = async move { transfers.arrived(&from, kind, stream).await };

@@ -3,6 +3,7 @@
 //! clipboard come without a question too, but only to be pasted. The WebView never learns paths.
 use crate::{show, text, App, Reply};
 use nexus_transport::{
+    browse::{Browsing, Wanted},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -23,6 +24,7 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 pub struct Files {
     pub transfers: Transfers,
+    pub browsing: Browsing,
     state: Mutex<Now>,
 }
 #[derive(Default)]
@@ -34,6 +36,8 @@ struct Now {
     /// How the last ones ended.
     ended: Option<Ended>,
     saved: Option<PathBuf>,
+    /// Files that someone here asked another computer for: the key, whose, and when.
+    wanted: Vec<(Vec<u8>, String, Instant)>,
     /// Counts what was copied here, so that only the latest is sent on.
     copies: u64,
 }
@@ -114,6 +118,146 @@ impl Files {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }
 }
+/// How long files that were asked for may take to be offered.
+const ON_ITS_WAY: Duration = Duration::from_secs(120);
+
+impl Files {
+    fn want(&self, peer: &str, key: &[u8]) {
+        let mut now = self.now();
+        now.wanted.retain(|(_, _, at)| at.elapsed() < ON_ITS_WAY);
+        let one = (key.to_vec(), peer.to_owned(), Instant::now());
+        now.wanted.push(one);
+    }
+    /// Whether someone here asked that computer for these files. Holds only once.
+    fn is_wanted(&self, peer: &str, key: &[u8]) -> bool {
+        let mut now = self.now();
+        let ours = |(known, from, at): &(Vec<u8>, String, Instant)| {
+            known == key && from == peer && at.elapsed() < ON_ITS_WAY
+        };
+        let found = now.wanted.iter().position(ours);
+        found.map(|at| now.wanted.remove(at)).is_some()
+    }
+}
+
+/// What is in a folder of another computer.
+#[derive(Serialize)]
+pub struct Folder {
+    folder: String,
+    parent: String,
+    entries: Vec<Entry>,
+    more: bool,
+}
+#[derive(Serialize)]
+struct Entry {
+    name: String,
+    path: String,
+    folder: bool,
+    size: u64,
+    changed: u64,
+}
+
+/// Look into a folder of a connected computer, or where to begin with an empty one.
+#[tauri::command]
+pub async fn files_look(app: State<'_, App>, fingerprint: String, folder: String) -> Reply<Folder> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let found = app.files.browsing.look(&connection, &folder).await?;
+    let entries = found.entries.into_iter().map(|entry| Entry {
+        name: entry.name,
+        path: entry.path,
+        folder: entry.folder,
+        size: entry.size,
+        changed: entry.changed,
+    });
+    Ok(Folder {
+        folder: found.folder,
+        parent: found.parent,
+        entries: entries.collect(),
+        more: found.more,
+    })
+}
+
+/// Get files and folders of a connected computer. They arrive in Downloads like others.
+#[tauri::command]
+pub async fn files_get(app: State<'_, App>, fingerprint: String, paths: Vec<String>) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let wanted = Wanted::new(paths)?;
+    let key = wanted.key.clone();
+    {
+        let now = app.files.now();
+        if now.incoming.as_ref().is_some_and(|moving| !moving.paused) {
+            return Err("Wait until the other files have arrived.".into());
+        }
+    }
+    app.files.want(&fingerprint, &key);
+    let result = app.files.browsing.want(&connection, wanted).await;
+    if result.is_err() {
+        app.files.is_wanted(&fingerprint, &key);
+    }
+    result
+}
+
+/// Where someone at another computer can begin to look here.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
+    let paths = handle.path();
+    [
+        ("Desktop", paths.desktop_dir()),
+        ("Documents", paths.document_dir()),
+        ("Downloads", paths.download_dir()),
+        ("Pictures", paths.picture_dir()),
+        ("Home", paths.home_dir()),
+    ]
+    .into_iter()
+    .filter_map(|(name, path)| Some((name.to_owned(), path.ok()?)))
+    .collect()
+}
+
+/// Another computer looks through the folders here, or answers. Only one that may use this
+/// computer without asking can look, since it could open every file anyway.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+pub fn asked(
+    handle: &AppHandle,
+    peer: String,
+    connection: &Connection,
+    kind: u8,
+    stream: nexus_transport::browse::Stream,
+) {
+    let (handle, connection) = (handle.clone(), connection.clone());
+    spawn(async move {
+        let app = handle.state::<App>();
+        let allowed = || {
+            if !trust::unattended(&peer) {
+                return Err(NOT_ALLOWED.to_owned());
+            }
+            if nexus_platform::screen_locked() {
+                return Err("that computer is locked".to_owned());
+            }
+            Ok(())
+        };
+        let start = {
+            let handle = handle.clone();
+            move || beginning(&handle)
+        };
+        let give = async |paths, key| {
+            let mut parcel = Parcel::wanted(paths, key);
+            // Before the answer, which can then say what is wrong.
+            parcel.find().await?;
+            send_parcel(&handle, peer.clone(), parcel)
+                .map_err(|_| "that computer is still sending other files".to_owned())
+        };
+        let browsing = &app.files.browsing;
+        let _ = browsing
+            .arrived(&connection, kind, stream, allowed, start, give)
+            .await;
+    });
+}
+/// The page explains what to do when it sees this.
+const NOT_ALLOWED: &str = "not allowed there";
+
 impl From<&Moving> for Bar {
     fn from(moving: &Moving) -> Self {
         let progress = moving.progress.as_ref();
@@ -192,6 +336,9 @@ pub async fn files_send(
 
 /// Send files to a connected computer, unless others are on their way.
 pub fn send(handle: &AppHandle, peer: String, paths: Vec<PathBuf>) -> Reply<()> {
+    send_parcel(handle, peer, Parcel::new(paths, false))
+}
+fn send_parcel(handle: &AppHandle, peer: String, parcel: Parcel) -> Reply<()> {
     let app = handle.state::<App>();
     let connection = app
         .connection(&peer)
@@ -206,7 +353,7 @@ pub fn send(handle: &AppHandle, peer: String, paths: Vec<PathBuf>) -> Reply<()> 
         now.outgoing = Some(Moving::new(&peer, false, Some(stop)));
     }
     let handle = handle.clone();
-    spawn(async move { move_out(&handle, peer, connection, paths, false, stopped).await });
+    spawn(async move { move_out(&handle, peer, connection, parcel, false, stopped).await });
     Ok(())
 }
 
@@ -215,7 +362,7 @@ async fn move_out(
     handle: &AppHandle,
     peer: String,
     mut connection: Connection,
-    paths: Vec<PathBuf>,
+    mut parcel: Parcel,
     copied: bool,
     stopped: oneshot::Receiver<()>,
 ) {
@@ -234,7 +381,6 @@ async fn move_out(
             moving.paused = paused;
         }
     };
-    let mut parcel = Parcel::new(paths, copied);
     let stop = until(stopped);
     tokio::pin!(stop);
     let result = loop {
@@ -325,7 +471,8 @@ pub fn copied(handle: &AppHandle, to: Vec<String>, paths: Vec<PathBuf>) {
             }
             // Files that were sent on purpose are not held up for a copy.
             let Some(stopped) = stopped else { return };
-            move_out(&handle, peer, connection, paths.clone(), true, stopped).await;
+            let parcel = Parcel::new(paths.clone(), true);
+            move_out(&handle, peer, connection, parcel, true, stopped).await;
         }
     });
 }
@@ -440,7 +587,7 @@ pub fn arrived(
             if trust::get(&peer).is_err() || nexus_platform::screen_locked() {
                 return Err("the other computer takes no files now".to_owned());
             }
-            if trust::unattended(&peer) {
+            if trust::unattended(&peer) || app.files.is_wanted(&peer, &key) {
                 return Ok(true);
             }
             let (answer, answered) = oneshot::channel();
@@ -670,6 +817,18 @@ mod tests {
         assert_eq!(std::fs::read_dir(&room).unwrap().count(), 0);
         std::fs::remove_dir(&room).unwrap();
         sweep(&room, None);
+    }
+
+    #[test]
+    fn files_that_were_asked_for_need_no_question_once() {
+        let files = Files::default();
+        files.want("a", b"one");
+        assert!(!files.is_wanted("b", b"one") && !files.is_wanted("a", b"two"));
+        assert!(files.is_wanted("a", b"one"));
+        assert!(!files.is_wanted("a", b"one"));
+        files.want("a", b"two");
+        files.now().wanted[0].2 -= ON_ITS_WAY;
+        assert!(!files.is_wanted("a", b"two"));
     }
 
     #[test]

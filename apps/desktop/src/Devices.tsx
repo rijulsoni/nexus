@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf } from "./api";
+import { Browse } from "./Browse";
 import { ShareChoice } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { DeviceDialog } from "./DeviceDialog";
@@ -276,6 +277,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   }
 
   const [cameras, setCameras] = useState<{ id: string; name: string }[]>();
+  const [browsing, setBrowsing] = useState(false);
   async function sendFiles() {
     setError(undefined);
     try {
@@ -392,8 +394,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         )}
         {live && control?.supported && !control.outgoing && !control.hosted && (
           <>
-            <button className="quiet" title="Drop a folder on this window to send it" onClick={() => void sendFiles()}>
-              Send files
+            <button className="quiet" title="Get files from there, or send some. Drop a folder on this window to send it" onClick={() => setBrowsing(true)}>
+              Files
             </button>
             {(camera || mic) && (
               <button className="quiet" onClick={() => void choose()}>
@@ -417,6 +419,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     <>
       {cameras && (
         <ShareChoice cameras={cameras} mic={Boolean(mic)} name={other} onChoose={(id) => void share(id)} onClose={() => setCameras(undefined)} />
+      )}
+      {browsing && focus && live && (
+        <Browse key={focus} peer={focus} name={other} onSend={() => void sendFiles()} onClose={() => setBrowsing(false)} />
       )}
       {placing && focus && (
         <Placing

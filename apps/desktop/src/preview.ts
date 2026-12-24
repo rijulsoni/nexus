@@ -252,6 +252,18 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return { ...files };
     case "files_send":
       return moveFiles("outgoing", args.fingerprint);
+    case "files_look": {
+      await new Promise((done) => setTimeout(done, 150));
+      // ?forbidden is a computer that does not let this one look.
+      if (new URLSearchParams(location.search).has("forbidden")) throw "not allowed there";
+      const folder = String(args.folder);
+      const inside = (name: string, size?: number) => ({ name, path: `${folder}/${name}`, folder: size === undefined, size: size ?? 0, changed: 1766400000 });
+      if (!folder) return { folder, parent: "", more: false, entries: ["Desktop", "Documents", "Downloads", "Home"].map((name) => ({ ...inside(name), path: `/Users/sam/${name}`, changed: 0 })) };
+      if (folder.endsWith("Empty")) return { folder, parent: folder.slice(0, folder.lastIndexOf("/")), more: false, entries: [] };
+      return { folder, parent: folder.split("/").length > 4 ? folder.slice(0, folder.lastIndexOf("/")) : "", more: false, entries: [inside("Empty"), inside("Invoices 2026"), inside("A very long name of a presentation that does not fit into one line.pptx", 48_200_000), ...Array.from({ length: 14 }, (_, at) => inside(`Notes ${at + 1}.txt`, 950 * (at + 1)))] };
+    }
+    case "files_get":
+      return moveFiles("incoming", args.fingerprint);
     case "files_answer":
       if (args.accept) return moveFiles("incoming", hex(11));
       files = { ...files, asked: null };

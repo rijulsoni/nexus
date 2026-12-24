@@ -910,6 +910,8 @@ fn main() {
             control::screen_room,
             files::files_status,
             files::files_send,
+            files::files_look,
+            files::files_get,
             files::files_answer,
             files::files_stop,
             files::files_show,

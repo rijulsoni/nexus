@@ -274,6 +274,20 @@ dialog form footer { margin-top: 4px; }
 .choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .choices input { position: absolute; opacity: 0; }
 dialog .duo { padding: 16px 0 18px; }
+.where { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+/* The end of a long path says more than its beginning. */
+.where span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.entries { list-style: none; margin: 0; padding: 4px; height: min(320px, 45vh); overflow-y: auto; border-radius: 12px; background: var(--ground); }
+.entries[aria-busy="true"] { opacity: 0.6; }
+.entries li { display: flex; align-items: center; gap: 4px; padding-left: 6px; border-radius: 8px; }
+.entries li:hover { background: var(--line); }
+.entries button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 4px; background: none; box-shadow: none; font-weight: 400; text-align: left; }
+.entries .icon { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.entries span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entries small { flex: none; }
+.entries .day { width: 92px; text-align: right; }
+.entries .none { justify-content: center; height: 100%; }
+.entries .none:hover { background: none; }
 dialog .laptop { width: 136px; }
 dialog .flow { margin-bottom: 8px; }
 dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 14px); }

@@ -122,7 +122,7 @@ export function DeviceDialog(props: {
       {asking && (
         <div className="line fix" role="alert">
           <small>
-            {label.name || "That computer"} can then see and control this one at any time. This
+            {label.name || "That computer"} can then see and control this one and get its files at any time. This
             computer stays awake and unlocked, so anyone near it can use it too.
           </small>
           <button onClick={() => setAsking(false)}>Cancel</button>
