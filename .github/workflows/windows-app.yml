@@ -38,3 +38,33 @@ jobs:
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 14
+      # On this machine nobody is asked for an administrator, because it runs as one.
+      - name: Uninstalling takes the webcam along, an update does not
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)[0].FullName
+          $place = "$env:LOCALAPPDATA\NEXUS"
+          $class = 'HKLM:\SOFTWARE\Classes\CLSID\{5C1F0B0E-7D3A-4F0B-9A57-2F6F3F7C9E41}'
+          $library = "$env:ProgramFiles\NEXUS"
+          function Run($program, $words) {
+            $done = Start-Process $program $words -Wait -PassThru
+            if ($done.ExitCode) { throw "$program $words ended with $($done.ExitCode)" }
+          }
+          function Uninstall($words) {
+            Run "$place\uninstall.exe" $words
+            # It goes on as a copy of itself.
+            for ($i = 0; (Test-Path "$place\uninstall.exe") -and $i -lt 60; $i++) { Start-Sleep 1 }
+            for ($i = 0; (Get-Process Un_*, Un -ErrorAction Ignore) -and $i -lt 60; $i++) { Start-Sleep 1 }
+            if (Test-Path "$place\nexus-desktop.exe") { throw 'NEXUS is still there' }
+          }
+          Run $setup '/S'
+          Run "$place\nexus-desktop.exe" '--install-webcam'
+          if (-not (Test-Path $class) -or -not (Test-Path "$library\webcam-*.dll")) { throw 'the webcam was not set up' }
+          Uninstall '/S /UPDATE'
+          if (-not (Test-Path $class)) { throw 'an update removed the webcam' }
+          Run $setup '/S'
+          Uninstall '/S'
+          if (Test-Path $class) { throw 'the webcam is still registered' }
+          if (Test-Path $library) { throw 'the library is still there' }

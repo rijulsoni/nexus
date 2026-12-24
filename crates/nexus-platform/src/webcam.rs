@@ -24,14 +24,17 @@ use windows::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, ERROR_SUCCESS,
-        INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, LocalFree, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
+        ERROR_PIPE_CONNECTED, ERROR_SUCCESS, INVALID_HANDLE_VALUE,
     },
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
-    Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND},
+    Storage::FileSystem::{
+        MoveFileExW, FILE_FLAG_FIRST_PIPE_INSTANCE, MOVEFILE_DELAY_UNTIL_REBOOT,
+        PIPE_ACCESS_OUTBOUND,
+    },
     System::{
         Com::CoTaskMemFree,
         LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
@@ -54,6 +57,8 @@ use windows_sys::Win32::{
 /// NEXUS starts itself with one of these as administrator.
 pub const INSTALL: &str = "--install-webcam";
 pub const REMOVE: &str = "--remove-webcam";
+/// The uninstaller starts it with this, not as administrator.
+pub const FORGET: &str = "--forget-webcam";
 /// Beside the program.
 const LIBRARY: &str = "nexus_webcam.dll";
 const NAME: PCWSTR = w!("NEXUS Camera");
@@ -526,11 +531,8 @@ fn library() -> Result<(Vec<u8>, PathBuf), String> {
     Ok((data, place))
 }
 
-/// Whether Windows knows the library of this version.
-pub fn installed() -> bool {
-    let Ok((_, place)) = library() else {
-        return false;
-    };
+/// The library that Windows knows, with what else is in the buffer after its zero.
+fn registered() -> Option<[u16; 1024]> {
     let mut value = [0u16; 1024];
     let mut size = size_of_val(&value) as u32;
     // SAFETY: the texts end with zero, and the place is as large as `size` says.
@@ -545,7 +547,15 @@ pub fn installed() -> bool {
             &mut size,
         )
     };
-    result == ERROR_SUCCESS && value.starts_with(&wide(&place)) && place.is_file()
+    (result == ERROR_SUCCESS).then_some(value)
+}
+
+/// Whether Windows knows the library of this version.
+pub fn installed() -> bool {
+    let Ok((_, place)) = library() else {
+        return false;
+    };
+    registered().is_some_and(|value| value.starts_with(&wide(&place))) && place.is_file()
 }
 
 /// Runs in the NEXUS that Windows started as administrator.
@@ -567,12 +577,35 @@ pub fn install() -> Result<(), String> {
 /// Also as administrator.
 pub fn remove() -> Result<(), String> {
     // SAFETY: the text ends with zero.
-    unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, wide(key()).as_ptr()) };
+    match unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, wide(key()).as_ptr()) } {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => {}
+        code => return Err(std::io::Error::from_raw_os_error(code as i32).to_string()),
+    }
     let folder = folder()?;
     clean(&folder, None);
     // Stays if there is something else in it.
-    let _ = std::fs::remove_dir(folder);
+    if folder.exists() && std::fs::remove_dir(&folder).is_err() {
+        delete_later(&folder);
+    }
     Ok(())
+}
+/// For the uninstaller. Asks for an administrator only if there is something to remove.
+pub fn forget() -> Result<(), String> {
+    match registered() {
+        Some(_) => as_administrator(REMOVE),
+        None => Ok(()),
+    }
+}
+/// When Windows starts the next time, and a folder only if it is empty then.
+fn delete_later(path: &Path) {
+    // SAFETY: the text ends with zero, and no new place means that it is deleted.
+    unsafe {
+        MoveFileExW(
+            wide(path).as_ptr(),
+            std::ptr::null(),
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        )
+    };
 }
 
 fn set(key: &str, name: Option<&str>, value: impl AsRef<OsStr>) -> Result<(), String> {
@@ -594,14 +627,15 @@ fn set(key: &str, name: Option<&str>, value: impl AsRef<OsStr>) -> Result<(), St
     }
 }
 
-/// Deletes the libraries of other versions. One that is in use stays until the next time.
+/// Deletes the libraries of other versions. One that is in use stays until Windows starts anew.
 fn clean(folder: &Path, keep: Option<&Path>) {
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = file.file_name();
         let name = name.to_string_lossy();
         let ours = name.starts_with("webcam-") && name.ends_with(".dll");
-        if ours && Some(file.path().as_path()) != keep {
-            let _ = std::fs::remove_file(file.path());
+        if ours && Some(file.path().as_path()) != keep && std::fs::remove_file(file.path()).is_err()
+        {
+            delete_later(&file.path());
         }
     }
 }
@@ -860,6 +894,6 @@ mod tests {
         drop(camera);
         drop(offer);
         remove().unwrap();
-        assert!(!installed());
+        assert!(!installed() && registered().is_none());
     }
 }

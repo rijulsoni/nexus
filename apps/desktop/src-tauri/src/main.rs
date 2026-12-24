@@ -883,13 +883,15 @@ fn cancel_pair(app: State<'_, App>) {
     }
 }
 
-/// NEXUS that Windows started as administrator does only this one thing and ends.
+/// NEXUS that Windows started as administrator, or the uninstaller, does only this one thing and
+/// ends.
 #[cfg(windows)]
 fn set_up_webcam() {
     use nexus_platform::webcam;
     let result = match std::env::args().nth(1).as_deref() {
         Some(webcam::INSTALL) => webcam::install(),
         Some(webcam::REMOVE) => webcam::remove(),
+        Some(webcam::FORGET) => webcam::forget(),
         _ => return,
     };
     std::process::exit(result.is_err().into());

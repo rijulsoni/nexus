@@ -7,6 +7,11 @@
   "bundle": {
     "resources": {
       "webcam/nexus_webcam.dll": "nexus_webcam.dll"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   }
 }

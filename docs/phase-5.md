@@ -18,7 +18,7 @@
 
 Windows loads the library `nexus_webcam.dll` (`crates/nexus-webcam`) into its camera service, and every program then sees a camera with 1280 × 720 points and 30 pictures per second. NEXUS decodes the video and hands the pictures to the library over a pipe. Nothing of it is a driver, so nothing has to be signed.
 
-The service only loads libraries that an administrator has registered. So NEXUS asks for that the first time, and again after an update that changes the library. It copies the library to `Program Files\NEXUS` and names it in the registry. `nexus-desktop.exe --remove-webcam`, started as administrator, undoes both. The uninstaller does not do that yet.
+The service only loads libraries that an administrator has registered. So NEXUS asks for that the first time, and again after an update that changes the library. It copies the library to `Program Files\NEXUS` and names it in the registry. Uninstalling NEXUS undoes both, for which Windows asks for an administrator once more, but only if the webcam was set up. An update leaves it alone. A library that Windows still uses is deleted at its next start. If the permission is refused, the uninstaller offers to try again, and otherwise the library stays without doing anything. `nexus-desktop.exe --remove-webcam`, started as administrator, removes it without uninstalling.
 
 The camera is there only while **Use as webcam** is on, and it goes away with NEXUS. On Windows 10 the button does not appear. There OBS can take the window of NEXUS as a source and offer it as its own virtual camera, which has not been tried.
 
