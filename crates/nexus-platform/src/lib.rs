@@ -20,6 +20,8 @@ mod mac_input;
 #[cfg(target_os = "macos")]
 mod mac_mic;
 #[cfg(target_os = "macos")]
+mod mac_privacy;
+#[cfg(target_os = "macos")]
 mod mac_screen;
 #[cfg(any(windows, all(test, target_os = "macos")))]
 mod pc;
@@ -48,6 +50,8 @@ mod win_input;
 #[cfg(windows)]
 mod win_mic;
 #[cfg(windows)]
+mod win_privacy;
+#[cfg(windows)]
 mod win_screen;
 #[cfg(windows)]
 mod win_sound;
@@ -63,6 +67,7 @@ pub use {
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
     mac_mic::{cable, MicShare, Player},
+    mac_privacy::Privacy,
     mac_screen::{may_see_screen, ScreenShare},
 };
 #[cfg(windows)]
@@ -73,6 +78,7 @@ pub use {
     win_extra::{can_add_display, remove_display},
     win_input::WindowsInjector as SystemInjector,
     win_mic::{cable, MicShare, Player},
+    win_privacy::Privacy,
     win_screen::ScreenShare,
 };
 

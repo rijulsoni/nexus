@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, EXTRA, SOUND } from "./api";
+import { NOT_ALLOWED } from "./Browse";
 import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
@@ -16,10 +17,12 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
-  const [hint, setHint] = useState(false);
+  const [hint, setHint] = useState<string>();
+  const [hidden, setHidden] = useState(false);
+  const [hiding, setHiding] = useState(false);
   useEffect(() => {
     if (!hint) return;
-    const timer = setTimeout(() => setHint(false), 10_000);
+    const timer = setTimeout(() => setHint(undefined), 10_000);
     return () => clearTimeout(timer);
   }, [hint]);
   // The same number, for what runs outside of drawing.
@@ -29,6 +32,25 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     setShown(number);
     void api.screenRoom(roomIn(canvas.current!.parentElement!, number)).catch(() => {});
     canvas.current?.focus();
+  }
+
+  /** Turns the screen black for whoever is there. */
+  async function hide(on: boolean) {
+    canvas.current?.focus();
+    setHiding(true);
+    try {
+      await api.screenHide(peer, on);
+      setHidden(on);
+      setHint(on ? `The screen of ${name} is black there, and its keyboard and mouse do nothing. It shows again when you end this.` : undefined);
+    } catch (why) {
+      const text = String(why);
+      setHint(
+        text === NOT_ALLOWED
+          ? `First turn on “It may use this computer without asking” for this computer, in NEXUS on ${name}.`
+          : `The screen there is ${on ? "not hidden" : "still hidden"}: ${text.replace(/\.$/, "")}.`,
+      );
+    }
+    setHiding(false);
   }
 
   useEffect(() => {
@@ -156,11 +178,22 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
             title={shown === EXTRA ? undefined : `Gives ${name} one more display, which is shown only here`}
             onClick={() => {
               if (extra) return show(shown === EXTRA ? 0 : EXTRA);
-              setHint(!hint);
+              setHint(
+                `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`,
+              );
               canvas.current?.focus();
             }}
           >
             {shown === EXTRA ? "Main display" : "Extra display"}
+          </button>
+        )}
+        {state === "shown" && (
+          <button
+            disabled={hiding}
+            title={`Whoever is at ${name} ${hidden ? "sees its screen again" : "sees only black and cannot use it"}`}
+            onClick={() => void hide(!hidden)}
+          >
+            {hidden ? "Show it there" : "Hide it there"}
           </button>
         )}
         {state === "shown" && heard && (
@@ -191,8 +224,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />
         {state === "shown" && hint && (
           <p className="hint" role="status">
-            {name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display.
-            Then open its screen again.
+            {hint}
           </p>
         )}
         {state !== "shown" && (

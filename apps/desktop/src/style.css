@@ -377,3 +377,18 @@ html.overlay, html.overlay body { background: transparent; overflow: hidden; }
   .island, .island .mini, .island .full { transition: none; }
   .overlay .live { animation: none; }
 }
+
+.viewer header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .viewer header {
+    gap: 6px;
+  }
+  .viewer header button {
+    padding-inline: 10px;
+  }
+}

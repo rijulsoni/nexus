@@ -977,6 +977,7 @@ fn main() {
             files::files_look,
             files::files_get,
             files::power_ask,
+            files::screen_hide,
             files::files_answer,
             files::files_stop,
             files::files_show,

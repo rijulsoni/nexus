@@ -38,7 +38,7 @@ use windows_sys::Win32::{
 };
 
 /// How often the thread looks up when there is no input, in milliseconds.
-const LOOK: u32 = 50;
+pub(crate) const LOOK: u32 = 50;
 /// Virtual keys of the modifiers, in the order of their usages from 0xE0.
 const MODIFIERS: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
 
@@ -129,9 +129,9 @@ unsafe extern "system" fn on_mouse(code: i32, kind: WPARAM, data: LPARAM) -> LRE
 }
 
 /// Gives the keyboard or mouse back when dropped, even during a panic.
-struct Hook(HHOOK);
+pub(crate) struct Hook(HHOOK);
 impl Hook {
-    fn set(kind: i32, run: HOOKPROC) -> Option<Self> {
+    pub(crate) fn set(kind: i32, run: HOOKPROC) -> Option<Self> {
         // SAFETY: a null name means this program, and `run` fits the kind. The result is checked.
         let hook = unsafe { SetWindowsHookExW(kind, run, GetModuleHandleW(std::ptr::null()), 0) };
         (!hook.is_null()).then_some(Self(hook))

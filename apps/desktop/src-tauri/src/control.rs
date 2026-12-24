@@ -49,6 +49,9 @@ struct Hosted {
     peer: String,
     screen: bool,
     presence: Arc<Presence>,
+    /// Hides the screen from whoever is here, and ends with control.
+    #[cfg(any(target_os = "macos", windows))]
+    hidden: Option<nexus_platform::Privacy>,
     stop: oneshot::Sender<()>,
 }
 
@@ -447,6 +450,27 @@ pub fn control_stop(app: State<'_, App>) {
         let _ = hosted.stop.send(());
         state.stopped = Some((hosted.peer, Instant::now()));
     }
+}
+
+/// Hides the screen from whoever is here while that computer looks at it, or shows it again.
+pub fn hide(handle: &AppHandle, peer: &str, on: bool) -> Reply<()> {
+    use tauri::Manager;
+    let app = handle.state::<App>();
+    let mut state = app.control.lock().unwrap();
+    let hosted = state
+        .hosted
+        .as_mut()
+        .filter(|hosted| hosted.peer == peer && hosted.screen)
+        .ok_or("look at its screen first")?;
+    if !on {
+        hosted.hidden = None;
+    } else if hosted.hidden.is_none() {
+        let handle = handle.clone();
+        // This computer is locked by then.
+        let left = move || control_stop(handle.state());
+        hosted.hidden = Some(nexus_platform::Privacy::start(left)?);
+    }
+    Ok(())
 }
 
 /// The computers that may use this one without being asked about.
@@ -890,6 +914,7 @@ mod live {
                 peer,
                 screen: watched.load(Ordering::SeqCst),
                 presence: presence.clone(),
+                hidden: None,
                 stop,
             });
             Ok(Noticed {

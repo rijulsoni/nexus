@@ -333,8 +333,10 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       <KeyboardAvoidingView
         style={[
           styles.body,
-          full ? styles.full : { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 },
+          full ? [styles.full, { paddingLeft: insets.left, paddingRight: insets.right }] : { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 },
         ]}
+        // After turning, Android can still take away the height of a keyboard that is gone.
+        enabled={!full}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         {!full && <View style={styles.header}>
@@ -593,7 +595,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ground },
   body: { flex: 1, gap: 12, paddingHorizontal: 14 },
-  full: { gap: 0, paddingHorizontal: 0 },
+  full: { gap: 0, backgroundColor: "#0a1015" },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 8 },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: color.warn },
   dotLive: { backgroundColor: color.mint },

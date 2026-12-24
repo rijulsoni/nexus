@@ -151,6 +151,7 @@ export const api = {
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
   /** What is in a folder there, or where to begin if it is empty. */
   /** Lock a connected computer, put it to sleep or restart it. */
+  screenHide: (fingerprint: string, on: boolean) => call<void>("screen_hide", { fingerprint, on }),
   powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
   /** They arrive like files that were sent, without a question. */

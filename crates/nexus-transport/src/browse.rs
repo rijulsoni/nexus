@@ -1,5 +1,5 @@
 //! Looking through the folders of another computer, over a session, and asking for files from
-//! there, or to lock, sleep or restart. Whether that is allowed is up to the computer that is asked. The files then come as
+//! there, or to lock, sleep, restart or hide its screen. Whether that is allowed is up to the computer that is asked. The files then come as
 //! an offer (`transfer`) with the key that the question named, so nobody has to agree again.
 use super::{Error, Result};
 use nexus_core::Power;
@@ -49,9 +49,9 @@ enum Question {
     Folder(String),
     #[prost(message, tag = "3")]
     Files(Wanted),
-    /// 1 to lock, 2 to sleep, 3 to restart.
+    /// 1 to lock, 2 to sleep, 3 to restart, 4 to hide the screen there, 5 to show it again.
     #[prost(uint32, tag = "4")]
-    Power(u32),
+    Order(u32),
 }
 /// Files and folders that should be offered with this key.
 #[derive(Clone, PartialEq, Message)]
@@ -110,6 +110,34 @@ struct Tell {
     listing: Option<Listing>,
 }
 
+/// What one computer can tell another to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Acts soon after the answer, so that this still gets away.
+    Power(Power),
+    /// Hide the screen from whoever is there, or no more.
+    Hide(bool),
+}
+impl Order {
+    const ALL: [Self; 5] = [
+        Self::Power(Power::Lock),
+        Self::Power(Power::Sleep),
+        Self::Power(Power::Restart),
+        Self::Hide(true),
+        Self::Hide(false),
+    ];
+    fn number(self) -> u32 {
+        Self::ALL
+            .iter()
+            .position(|order| *order == self)
+            .unwrap_or(0) as u32
+            + 1
+    }
+    fn from_number(number: u32) -> Option<Self> {
+        Self::ALL.get(number.checked_sub(1)? as usize).copied()
+    }
+}
+
 /// How this computer answers.
 pub struct Answers<A, S, G, P> {
     /// Says why the other computer may not ask.
@@ -118,8 +146,7 @@ pub struct Answers<A, S, G, P> {
     pub start: S,
     /// Offers it the files that it wants.
     pub give: G,
-    /// Does this soon after it returned, so that the answer still gets away.
-    pub power: P,
+    pub obey: P,
 }
 const UNKNOWN: &str = "the other computer does not know this question";
 
@@ -233,14 +260,9 @@ impl Browsing {
             .map(drop)
     }
 
-    /// Locks the other computer, puts it to sleep or restarts it.
-    pub async fn power(&self, connection: &Connection, what: Power) -> Said<()> {
-        let number = match what {
-            Power::Lock => 1,
-            Power::Sleep => 2,
-            Power::Restart => 3,
-        };
-        let done = self.ask(connection, Question::Power(number)).await;
+    /// Tells the other computer to do this.
+    pub async fn order(&self, connection: &Connection, order: Order) -> Said<()> {
+        let done = self.ask(connection, Question::Order(order.number())).await;
         done.map(drop).map_err(|reason| match reason.as_str() {
             UNKNOWN => "that computer has an older version of NEXUS".into(),
             _ => reason,
@@ -257,14 +279,14 @@ impl Browsing {
             impl Fn() -> Said<()>,
             impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
             impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
-            impl FnOnce(Power) -> Said<()>,
+            impl FnOnce(Order) -> Said<()>,
         >,
     ) -> Result<()> {
         let Answers {
             allowed,
             start,
             give,
-            power,
+            obey,
         } = answers;
         if kind == TELLS {
             let mut id = vec![0; 16];
@@ -304,14 +326,8 @@ impl Browsing {
                         wanted.paths.iter().map(|path| absolute(path)).collect();
                     give(paths?, wanted.key).await.map(|()| None)
                 }
-                Some(Question::Power(number)) => {
-                    let what = match number {
-                        1 => Power::Lock,
-                        2 => Power::Sleep,
-                        3 => Power::Restart,
-                        _ => return Err(UNKNOWN.into()),
-                    };
-                    power(what).map(|()| None)
+                Some(Question::Order(number)) => {
+                    obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
                 }
                 None => Err(UNKNOWN.into()),
             }
@@ -551,10 +567,10 @@ mod tests {
                         given.lock().unwrap().push((paths, key));
                         async { Ok(()) }
                     };
-                    let power = |what| {
+                    let obey = |what| {
                         did.lock().unwrap().push(what);
                         match what {
-                            Power::Sleep => Err("it cannot sleep".to_owned()),
+                            Order::Power(Power::Sleep) => Err("it cannot sleep".to_owned()),
                             _ => Ok(()),
                         }
                     };
@@ -562,7 +578,7 @@ mod tests {
                         allowed,
                         start,
                         give,
-                        power,
+                        obey,
                     };
                     let done = browsing.arrived(&connection, kind[0], rx, answers);
                     done.await.unwrap();
@@ -579,7 +595,10 @@ mod tests {
         assert_eq!(here.look(&near, "").await, Err("not allowed".into()));
         assert!(here.want(&near, wanted(&[file])).await.is_err());
         assert!(given.lock().unwrap().is_empty());
-        assert!(here.power(&near, Power::Restart).await.is_err());
+        assert!(here
+            .order(&near, Order::Power(Power::Restart))
+            .await
+            .is_err());
         assert!(done.lock().unwrap().is_empty());
 
         open.store(true, Ordering::SeqCst);
@@ -596,14 +615,18 @@ mod tests {
         here.want(&near, wanted(&[file])).await.unwrap();
         let expected = (vec![PathBuf::from(file)], vec![7; 16]);
         assert_eq!(*given.lock().unwrap(), [expected]);
-        assert_eq!(here.power(&near, Power::Lock).await, Ok(()));
-        assert_eq!(here.power(&near, Power::Restart).await, Ok(()));
-        let slept = here.power(&near, Power::Sleep).await;
-        assert_eq!(slept, Err("it cannot sleep".into()));
-        let all = [Power::Lock, Power::Restart, Power::Sleep];
-        assert_eq!(*done.lock().unwrap(), all);
-        let odd = here.ask(&near, Question::Power(9)).await;
-        assert_eq!(odd, Err(UNKNOWN.into()));
+        for order in Order::ALL {
+            let expected = match order {
+                Order::Power(Power::Sleep) => Err("it cannot sleep".into()),
+                _ => Ok(()),
+            };
+            assert_eq!(here.order(&near, order).await, expected);
+        }
+        assert_eq!(*done.lock().unwrap(), Order::ALL);
+        for odd in [0, 6] {
+            let odd = here.ask(&near, Question::Order(odd)).await;
+            assert_eq!(odd, Err(UNKNOWN.into()));
+        }
         assert!(here.expected().is_empty());
 
         near.close(0u32.into(), b"");

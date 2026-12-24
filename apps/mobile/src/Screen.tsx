@@ -1,6 +1,6 @@
 import * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { tick } from "./feel";
 import { Icon, type IconName } from "./icons";
@@ -18,6 +18,9 @@ const { LANDSCAPE, PORTRAIT_UP } = ScreenOrientation.OrientationLock;
 /** The phone may refuse, and then the picture is only as large as it was. */
 export const turn = (wide: boolean) =>
   void ScreenOrientation.lockAsync(wide ? LANDSCAPE : PORTRAIT_UP).catch(() => {});
+
+/** Kept until the app is closed. */
+let lastFill = false;
 
 function Round(props: { icon: IconName; label: string; onPress: () => void }) {
   return (
@@ -45,7 +48,10 @@ export function Screen(props: {
   children?: ReactNode;
 }) {
   const { ready, wide, send } = props;
+  const [fill, setFill] = useState(lastFill);
   const viewer = useRef<ViewerHandle>(null);
+  /** Upright, a stretched picture would be unreadable. */
+  const shape = () => viewer.current?.post(JSON.stringify({ fill: wide && fill }));
   const room = useRef<{ w: number; h: number }>(undefined);
   /** For what outlives one drawing of this. */
   const now = useRef(props);
@@ -70,6 +76,7 @@ export function Screen(props: {
   useEffect(() => {
     turn(wide);
   }, [wide]);
+  useEffect(shape, [wide, fill]);
   useEffect(
     () => () => {
       now.current.send({ t: "screenoff" });
@@ -90,7 +97,10 @@ export function Screen(props: {
     }
     if (message.t === "ready" || message.t === "room") {
       room.current = { w: message.w, h: message.h };
-      if (message.t === "ready") return ask();
+      if (message.t === "ready") {
+        shape();
+        return ask();
+      }
     }
     send(message);
   }
@@ -101,6 +111,16 @@ export function Screen(props: {
       <Viewer ref={viewer} onSaid={said} />
       <View style={[styles.buttons, wide && styles.beside]} pointerEvents="box-none">
         {wide && <Round icon="keyboard" label="Keyboard" onPress={props.onKeyboard} />}
+        {wide && (
+          <Round
+            icon={fill ? "fit" : "fill"}
+            label={fill ? "True shape" : "Fill the phone"}
+            onPress={() => {
+              lastFill = !fill;
+              setFill(lastFill);
+            }}
+          />
+        )}
         <Round
           icon={wide ? "smaller" : "larger"}
           label={wide ? "Upright" : "Full screen"}

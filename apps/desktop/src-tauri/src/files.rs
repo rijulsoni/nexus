@@ -3,7 +3,7 @@
 //! clipboard come without a question too, but only to be pasted. The WebView never learns paths.
 use crate::{show, text, App, Reply};
 use nexus_transport::{
-    browse::{Answers, Browsing, Wanted},
+    browse::{Answers, Browsing, Order, Wanted},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -210,7 +210,19 @@ pub async fn power_ask(
     let connection = app
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
-    app.files.browsing.power(&connection, what).await
+    app.files
+        .browsing
+        .order(&connection, Order::Power(what))
+        .await
+}
+
+/// Turn the screen of the computer that is used from here black over there, or no more.
+#[tauri::command]
+pub async fn screen_hide(app: State<'_, App>, fingerprint: String, on: bool) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    app.files.browsing.order(&connection, Order::Hide(on)).await
 }
 
 /// Where someone at another computer can begin to look here.
@@ -267,7 +279,10 @@ pub fn asked(
             allowed,
             start,
             give,
-            power: crate::power,
+            obey: |order| match order {
+                Order::Power(what) => crate::power(what),
+                Order::Hide(on) => crate::control::hide(&handle, &peer, on),
+            },
         };
         let _ = browsing.arrived(&connection, kind, stream, answers).await;
     });

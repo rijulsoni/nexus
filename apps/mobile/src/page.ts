@@ -1,8 +1,8 @@
 /** The page inside the web view. It has what React Native lacks: a video decoder, and encryption
  *  that is not slow JavaScript. It opens the pictures, shows them, and turns touches into input.
  *
- *  It is told `{"key": …}` when pictures begin and `{"off": true}` when they stop; everything
- *  else is a sealed piece of a picture. It says `ready` with its room in pixels, `felt` for a
+ *  It is told `{"key": …}` when pictures begin, `{"off": true}` when they stop, and `{"fill": …}`
+ *  whether to stretch them over the whole phone; everything else is a sealed piece of a picture. It says `ready` with its room in pixels, `felt` for a
  *  vibration, `trouble` with a reason, and otherwise what the computer is to be told. */
 export const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -23,7 +23,7 @@ const say = (m) => native ? native.postMessage(JSON.stringify(m)) : parent.postM
 const limit = (v, low, high) => Math.min(high, Math.max(low, v));
 
 // Where the picture is
-let zoom = 1, left = 0, top_ = 0, wide = 0, high = 0, asked = "";
+let filled = false, zoom = 1, left = 0, top_ = 0, wide = 0, high = 0, asked = "";
 const LARGEST = 6;
 function place() {
   const W = innerWidth, H = innerHeight;
@@ -31,11 +31,12 @@ function place() {
   // Text stays sharp when a picture that nearly fits is not scaled.
   const exact = 1 / devicePixelRatio;
   if (fit > exact && fit < exact * 1.02) fit = exact;
-  wide = canvas.width * fit * zoom;
-  high = canvas.height * fit * zoom;
+  const x = (filled ? W / canvas.width : fit) * zoom, y = (filled ? H / canvas.height : fit) * zoom;
+  wide = canvas.width * x;
+  high = canvas.height * y;
   left = wide <= W ? (W - wide) / 2 : limit(left, W - wide, 0);
   top_ = high <= H ? (H - high) / 2 : limit(top_, H - high, 0);
-  canvas.style.transform = "translate(" + left + "px," + top_ + "px) scale(" + fit * zoom + ")";
+  canvas.style.transform = "translate(" + left + "px," + top_ + "px) scale(" + x + "," + y + ")";
 }
 function room() {
   // Zoomed in, more pixels show more.
@@ -57,6 +58,8 @@ function resized() {
   }, 300);
 }
 addEventListener("resize", resized);
+// Some phones tell the new size before it is there.
+new ResizeObserver(resized).observe(document.documentElement);
 
 // Pictures
 let decoder, codec = "", stamp = 0, shown = 0, unanswered = 0, software = false, started = false, since = [];
@@ -169,6 +172,7 @@ function heard(event) {
   if (text[0] !== "{") return void (work = work.then(() => piece(text)).catch(trouble));
   const order = JSON.parse(text);
   if (order.key) work = work.then(() => begin(order.key)).catch(trouble);
+  if ("fill" in order && filled !== order.fill) { filled = order.fill; zoom = 1; resized(); }
   if (order.off) { key = undefined; canvas.className = "off"; }
 }
 // Android gives messages to the document, everything else to the window.

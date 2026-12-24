@@ -18,8 +18,8 @@ use std::{
     time::Instant,
 };
 
-type Ref = *mut c_void;
-type Callback = extern "C" fn(proxy: Ref, kind: u32, event: Ref, state: Ref) -> Ref;
+pub(crate) type Ref = *mut c_void;
+pub(crate) type Callback = extern "C" fn(proxy: Ref, kind: u32, event: Ref, state: Ref) -> Ref;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -32,8 +32,8 @@ extern "C" {
         state: Ref,
     ) -> Ref;
     fn CGEventTapEnable(tap: Ref, on: bool);
-    fn CGEventGetFlags(event: Ref) -> u64;
-    fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
+    pub(crate) fn CGEventGetFlags(event: Ref) -> u64;
+    pub(crate) fn CGEventGetIntegerValueField(event: Ref, field: u32) -> i64;
     fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -42,9 +42,9 @@ extern "C" {
     fn CFMachPortInvalidate(port: Ref);
     fn CFRunLoopGetCurrent() -> Ref;
     fn CFRunLoopAddSource(run_loop: Ref, source: Ref, mode: *const c_void);
-    fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, once: bool) -> i32;
+    pub(crate) fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, once: bool) -> i32;
     fn CFRelease(value: *const c_void);
-    static kCFRunLoopDefaultMode: *const c_void;
+    pub(crate) static kCFRunLoopDefaultMode: *const c_void;
 }
 #[link(name = "Carbon", kind = "framework")]
 extern "C" {
@@ -54,19 +54,19 @@ extern "C" {
 const BUTTON_NUMBER: u32 = 3;
 const DELTA_X: u32 = 4;
 const DELTA_Y: u32 = 5;
-const CODE: u32 = 9;
-const USER_DATA: u32 = 42;
+pub(crate) const CODE: u32 = 9;
+pub(crate) const USER_DATA: u32 = 42;
 const PIXELS_Y: u32 = 96;
 const PIXELS_X: u32 = 97;
 /// Mouse buttons, movement and drags, keys, modifiers and scrolling.
-const KINDS: [u32; 14] = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 22, 25, 26, 27];
+pub(crate) const KINDS: [u32; 14] = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 22, 25, 26, 27];
 /// How often the thread looks up when there is no input.
-const LOOK: f64 = 0.05;
+pub(crate) const LOOK: f64 = 0.05;
 
-const ESCAPE: u32 = 0x29;
+pub(crate) const ESCAPE: u32 = 0x29;
 const CAPS_LOCK: u32 = 0x39;
 /// Control and Option.
-const SHORTCUT: u64 = 0x4_0000 | 0x8_0000;
+pub(crate) const SHORTCUT: u64 = 0x4_0000 | 0x8_0000;
 
 /// Turns macOS events into shared ones.
 impl Reader {
@@ -164,9 +164,36 @@ extern "C" fn tapped(_: Ref, kind: u32, event: Ref, state: Ref) -> Ref {
 }
 
 /// Gives the keyboard and mouse back to this Mac when dropped, even during a panic.
-struct Tap {
+pub(crate) struct Tap {
     port: Ref,
     source: Ref,
+}
+impl Tap {
+    /// Sits first at the hardware level, may hold events back, and calls back on this thread while
+    /// its run loop runs. `state` must outlive it.
+    pub(crate) fn first(callback: Callback, state: Ref) -> Option<Self> {
+        let mask = KINDS.iter().fold(0, |all, kind| all | 1 << kind);
+        // SAFETY: results are checked before use, and released here or by Drop.
+        unsafe {
+            let port = CGEventTapCreate(0, 0, 0, mask, callback, state);
+            if port.is_null() {
+                return None;
+            }
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+            if source.is_null() {
+                CFRelease(port);
+                return None;
+            }
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+            CGEventTapEnable(port, true);
+            Some(Self { port, source })
+        }
+    }
+    /// After macOS switched it off.
+    pub(crate) fn enable(&self) {
+        // SAFETY: valid until dropped.
+        unsafe { CGEventTapEnable(self.port, true) };
+    }
 }
 impl Drop for Tap {
     fn drop(&mut self) {
@@ -240,27 +267,12 @@ impl Drop for Capture {
 fn capture(state: State, ready: &mpsc::Sender<bool>) -> Option<Ended> {
     let stop = state.stop.clone();
     let state = Box::into_raw(Box::new(state));
-    let mask = KINDS.iter().fold(0, |all, kind| all | 1 << kind);
-    // SAFETY: `state` outlives the tap, which is dropped before it below. Results are checked
-    // before use. The tap sits first at the hardware level and may hold events back.
-    let tap = unsafe {
-        let port = CGEventTapCreate(0, 0, 0, mask, tapped, state.cast());
-        if port.is_null() {
-            None
-        } else {
-            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
-            if source.is_null() {
-                CFRelease(port);
-                None
-            } else {
-                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
-                // Movement is still reported, but the pointer here stays where it is.
-                CGAssociateMouseAndMouseCursorPosition(0);
-                CGEventTapEnable(port, true);
-                Some(Tap { port, source })
-            }
-        }
-    };
+    // `state` outlives the tap, which is dropped before it below.
+    let tap = Tap::first(tapped, state.cast());
+    if tap.is_some() {
+        // SAFETY: a plain value. Movement is still reported, but the pointer stays where it is.
+        unsafe { CGAssociateMouseAndMouseCursorPosition(0) };
+    }
     let _ = ready.send(tap.is_some());
     if tap.is_some() {
         let mut checked = Instant::now();

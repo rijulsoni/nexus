@@ -68,7 +68,7 @@ A question is one one-way stream: `L` and `Ask`, with a random 16-byte number an
 - An empty folder name asks where to begin: the usual folders of the user and the disks. Any other is a whole path on a disk of the asked computer. Paths to other computers are refused.
 - At most 5,000 entries are told, without hidden ones. Four questions are looked into at a time.
 - For wanted files the question names a key, and up to 1,000 paths. After the answer the files come as an `F` offer with that key, which is how the asking computer knows them.
-- The same question can instead ask the computer to lock (1), sleep (2) or restart (3). The answer comes first, and it acts within a second. A version that knows folders but not this answers that it does not know the question.
+- The same question can instead ask the computer to lock (1), sleep (2) or restart (3). The answer comes first, and it acts within a second. It can also ask it to hide its screen from whoever is there (4) or show it again (5), which is answered once done, and only while the asking computer looks at that screen. A version that knows folders but not this answers that it does not know the question.
 - A version without any of this drops the question, and the asking computer gives up after 35 seconds.
 
 ## Microphone
