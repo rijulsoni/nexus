@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, EXTRA, SOUND } from "./api";
 import { NOT_ALLOWED } from "./Browse";
+import { Recorder, screenshot } from "./recorder";
 import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
 
 /** The screen of another computer, used as if one sat in front of it. */
@@ -18,6 +19,13 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
   const [hint, setHint] = useState<string>();
+  /** The hint is about a file that can be shown. */
+  const [saved, setSaved] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const tools = useRef<HTMLDivElement>(null);
+  /** How long it has been going on, in seconds. */
+  const [recorded, setRecorded] = useState<number>();
+  const recorder = useRef<Recorder>(undefined);
   const [hidden, setHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
   useEffect(() => {
@@ -25,6 +33,55 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const timer = setTimeout(() => setHint(undefined), 10_000);
     return () => clearTimeout(timer);
   }, [hint]);
+  function tell(text?: string, file = false) {
+    setHint(text);
+    setSaved(file);
+  }
+  useEffect(() => {
+    if (!menu) return;
+    const away = (event: PointerEvent) => !tools.current?.contains(event.target as Node) && setMenu(false);
+    window.addEventListener("pointerdown", away, true);
+    return () => window.removeEventListener("pointerdown", away, true);
+  }, [menu]);
+  const recording = recorded !== undefined;
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => {
+      if (recorder.current) setRecorded(Math.floor((Date.now() - recorder.current.since) / 1000));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  async function picture() {
+    try {
+      await screenshot(canvas.current!);
+      tell("The screenshot is in Downloads.", true);
+    } catch (why) {
+      tell(`The screenshot was not saved: ${String(why).replace(/\.$/, "")}.`);
+    }
+  }
+  async function record() {
+    if (recorder.current) return;
+    let mine: Recorder;
+    try {
+      mine = await Recorder.start(canvas.current!, sound.current!);
+    } catch (why) {
+      return tell(`It cannot record: ${String(why).replace(/\.$/, "")}.`);
+    }
+    recorder.current = mine;
+    setRecorded(0);
+    // The screen may have ended while the file was made.
+    if (ended.current) mine.stop();
+    try {
+      await mine.saved;
+      tell("The recording is in Downloads.", true);
+    } catch (why) {
+      tell(`The recording broke off: ${String(why).replace(/\.$/, "")}. What came before it, if anything, is in Downloads.`);
+    }
+    recorder.current = undefined;
+    setRecorded(undefined);
+  }
+  const ended = useRef(false);
   // The same number, for what runs outside of drawing.
   const display = useRef(0);
   function show(number: number) {
@@ -41,10 +98,10 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     try {
       await api.screenHide(peer, on);
       setHidden(on);
-      setHint(on ? `The screen of ${name} is black there, and its keyboard and mouse do nothing. It shows again when you end this.` : undefined);
+      tell(on ? `The screen of ${name} is black there, and its keyboard and mouse do nothing. It shows again when you end this.` : undefined);
     } catch (why) {
       const text = String(why);
-      setHint(
+      tell(
         text === NOT_ALLOWED
           ? `First turn on “It may use this computer without asking” for this computer, in NEXUS on ${name}.`
           : `The screen there is ${on ? "not hidden" : "still hidden"}: ${text.replace(/\.$/, "")}.`,
@@ -74,6 +131,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   useEffect(() => {
     if (!canvas.current) return;
     display.current = 0;
+    ended.current = false;
     setShown(0);
     const view = canvas.current.parentElement!;
     let current = true;
@@ -90,6 +148,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const over = (why?: string) => {
       if (!current) return;
       current = false;
+      ended.current = true;
+      recorder.current?.stop();
       release?.();
       setReason(why);
       setState("over");
@@ -97,6 +157,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const player = new Player(
       canvas.current,
       () => {
+        recorder.current?.shown();
         if (!current || release || !canvas.current) return;
         setState("shown");
         release = follow(canvas.current);
@@ -140,6 +201,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     }, 700);
     return () => {
       current = false;
+      ended.current = true;
+      recorder.current?.stop();
       clearTimeout(start);
       clearTimeout(settling);
       resized.disconnect();
@@ -173,29 +236,6 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         {state === "shown" && displays > 1 && shown !== EXTRA && (
           <button onClick={() => show((shown + 1) % displays)}>Next display</button>
         )}
-        {state === "shown" && (
-          <button
-            title={shown === EXTRA ? undefined : `Gives ${name} one more display, which is shown only here`}
-            onClick={() => {
-              if (extra) return show(shown === EXTRA ? 0 : EXTRA);
-              setHint(
-                `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`,
-              );
-              canvas.current?.focus();
-            }}
-          >
-            {shown === EXTRA ? "Main display" : "Extra display"}
-          </button>
-        )}
-        {state === "shown" && (
-          <button
-            disabled={hiding}
-            title={`Whoever is at ${name} ${hidden ? "sees its screen again" : "sees only black and cannot use it"}`}
-            onClick={() => void hide(!hidden)}
-          >
-            {hidden ? "Show it there" : "Hide it there"}
-          </button>
-        )}
         {state === "shown" && heard && (
           <button
             onClick={() => {
@@ -218,13 +258,47 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
             {full ? "Exit full screen" : "Full screen"}
           </button>
         )}
+        {recording && (
+          <button className="recording" onClick={() => recorder.current?.stop()}>
+            Stop recording {Math.floor(recorded / 60)}:{String(recorded % 60).padStart(2, "0")}
+          </button>
+        )}
+        {state === "shown" && (
+          <div className="tools" ref={tools} onKeyDown={(event) => event.key === "Escape" && setMenu(false)}>
+            <button aria-expanded={menu} onClick={() => setMenu(!menu)}>More</button>
+            {menu && (
+              <div className="menu" onClick={() => (setMenu(false), canvas.current?.focus())}>
+                <button onClick={() => void picture()}>Take a screenshot</button>
+                {!recording && <button onClick={() => void record()}>Record the screen</button>}
+                <button
+                  onClick={() => {
+                    if (extra) return show(shown === EXTRA ? 0 : EXTRA);
+                    tell(
+                      `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`,
+                    );
+                  }}
+                >
+                  {shown === EXTRA ? "Main display" : "Extra display"}
+                </button>
+                <button
+                  disabled={hiding}
+                  title={`Whoever is at ${name} ${hidden ? "sees its screen again" : "sees only black and cannot use it"}`}
+                  onClick={() => void hide(!hidden)}
+                >
+                  {hidden ? "Show it there" : "Hide it there"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <button onClick={props.onClose}>{state === "shown" ? "End" : "Close"}</button>
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />
-        {state === "shown" && hint && (
+        {(state === "shown" || saved) && hint && (
           <p className="hint" role="status">
             {hint}
+            {saved && <button onClick={() => void api.recordShow().catch((why) => tell(String(why)))}>Show</button>}
           </p>
         )}
         {state !== "shown" && (

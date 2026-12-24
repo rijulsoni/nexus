@@ -98,6 +98,12 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return invoke<T>(command, args);
 }
 
+/** Sends bytes as they are, because as numbers in a list they would be slow. */
+async function give(command: string, bytes: Uint8Array, headers: Record<string, string> = {}): Promise<void> {
+  if (isPreview) return void (await (await import("./preview")).call(command, { bytes }));
+  await invoke(command, bytes, { headers });
+}
+
 export const api = {
   status: () => call<Status>("status"),
   identity: (create: boolean) => call<string | null>("identity", { create }),
@@ -149,16 +155,23 @@ export const api = {
     call<Permission | null>("unattended_set", { fingerprint, on, prompt }),
   filesStatus: () => call<Files>("files_status"),
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
-  /** What is in a folder there, or where to begin if it is empty. */
-  /** Lock a connected computer, put it to sleep or restart it. */
+  /** Turn the screen that is looked at black for whoever is there, or no more. */
   screenHide: (fingerprint: string, on: boolean) => call<void>("screen_hide", { fingerprint, on }),
+  /** Lock a connected computer, put it to sleep or restart it. */
   powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
+  /** What is in a folder there, or where to begin if it is empty. */
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
   /** They arrive like files that were sent, without a question. */
   filesGet: (fingerprint: string, paths: string[]) => call<void>("files_get", { fingerprint, paths }),
   filesAnswer: (id: number, accept: boolean) => call<void>("files_answer", { id, accept }),
   filesStop: (incoming: boolean) => call<void>("files_stop", { incoming }),
   filesShow: () => call<void>("files_show"),
+  /** All of these are about new files in Downloads. */
+  screenshotSave: (name: string, picture: Uint8Array) => give("screenshot_save", picture, { name }),
+  recordingStart: (name: string) => call<void>("recording_start", { name }),
+  recordingAdd: (part: Uint8Array) => give("recording_add", part),
+  recordingEnd: () => call<void>("recording_end"),
+  recordShow: () => call<void>("record_show"),
   /** Whether the system opens NEXUS when the user logs in. */
   opensItself: () => call<boolean>("opens_itself"),
   setOpensItself: (on: boolean) => call<void>("set_opens_itself", { on }),

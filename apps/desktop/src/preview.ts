@@ -252,6 +252,14 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return { ...files };
     case "files_send":
       return moveFiles("outgoing", args.fingerprint);
+    case "screenshot_save":
+    case "recording_add":
+      ((window as unknown as { saved?: unknown[] }).saved ??= []).push(args.bytes);
+      return;
+    case "recording_start":
+    case "recording_end":
+    case "record_show":
+      return;
     case "screen_hide":
     case "power_ask":
       await new Promise((done) => setTimeout(done, 300));

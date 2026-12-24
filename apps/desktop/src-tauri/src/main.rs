@@ -6,6 +6,7 @@ mod control;
 mod files;
 mod mic;
 mod overlay;
+mod record;
 mod tray;
 
 use nexus_core::config::{self, Config};
@@ -55,6 +56,7 @@ struct App {
     mic: mic::Mic,
     clip: clip::Clip,
     files: files::Files,
+    record: record::Record,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
     awake: Mutex<Option<nexus_platform::Awake>>,
@@ -981,6 +983,11 @@ fn main() {
             files::files_answer,
             files::files_stop,
             files::files_show,
+            record::screenshot_save,
+            record::recording_start,
+            record::recording_add,
+            record::recording_end,
+            record::record_show,
             opens_itself,
             set_opens_itself,
             display_driver,

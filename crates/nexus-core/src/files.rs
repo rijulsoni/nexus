@@ -58,25 +58,14 @@ impl Incoming {
     pub fn finish(mut self) -> io::Result<PathBuf> {
         // Windows cannot rename a file that is still open.
         drop(self.file.take());
-        for number in 1..1000 {
-            let target = self.folder.join(numbered(&self.name, number));
-            // Claim the name first, so that nothing else can take it in between.
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&target)
-            {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-            if let Err(error) = std::fs::rename(&self.partial, &target) {
-                let _ = std::fs::remove_file(&target);
-                return Err(error);
-            }
-            return Ok(target);
+        // Claim the name first, so that nothing else can take it in between.
+        let (claimed, target) = fresh_file(&self.folder, &self.name)?;
+        drop(claimed);
+        if let Err(error) = std::fs::rename(&self.partial, &target) {
+            let _ = std::fs::remove_file(&target);
+            return Err(error);
         }
-        Err(io::Error::other("too many files have this name"))
+        Ok(target)
     }
 }
 
@@ -86,6 +75,20 @@ impl Drop for Incoming {
         // Already gone when the file was finished.
         let _ = std::fs::remove_file(&self.partial);
     }
+}
+
+/// A new, empty file with a safe name, never one that was there before.
+pub fn fresh_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
+    let name = safe_name(name);
+    for number in 1..1000 {
+        let path = folder.join(numbered(&name, number));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("too many files have this name"))
 }
 
 /// A new folder with a safe name, never one that was there before.
@@ -153,6 +156,16 @@ pub fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_file_never_replaces_another() {
+        let folder = std::env::temp_dir().join(format!("nexus-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let make = || fresh_file(&folder, "../A.png").unwrap().1;
+        assert_eq!(make(), folder.join("A.png"));
+        assert_eq!(make(), folder.join("A 2.png"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn names_stay_inside_the_folder() {

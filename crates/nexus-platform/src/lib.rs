@@ -20,6 +20,8 @@ mod mac_input;
 #[cfg(target_os = "macos")]
 mod mac_mic;
 #[cfg(target_os = "macos")]
+mod mac_page;
+#[cfg(target_os = "macos")]
 mod mac_privacy;
 #[cfg(target_os = "macos")]
 mod mac_screen;
@@ -67,6 +69,7 @@ pub use {
     mac_extra::can_add_display,
     mac_input::MacInjector as SystemInjector,
     mac_mic::{cable, MicShare, Player},
+    mac_page::draw_while_covered,
     mac_privacy::Privacy,
     mac_screen::{may_see_screen, ScreenShare},
 };

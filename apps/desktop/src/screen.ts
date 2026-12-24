@@ -182,16 +182,43 @@ const HERTZ = 48_000;
 /** Plays the sound that comes among the pictures: two bytes for the left, two for the right. */
 export class Sound {
   private context?: AudioContext;
+  /** Everything goes through here, and then to the speakers. */
+  private all?: GainNode;
+  private speakers?: GainNode;
+  private tapped?: MediaStreamAudioDestinationNode;
   /** When the last piece ends. */
   private until = 0;
   muted = false;
 
+  private open(): AudioContext {
+    if (!this.context) {
+      this.context = new AudioContext({ sampleRate: HERTZ, latencyHint: "interactive" });
+      this.all = this.context.createGain();
+      this.speakers = this.context.createGain();
+      this.speakers.gain.value = this.muted ? 0 : 1;
+      this.all.connect(this.speakers).connect(this.context.destination);
+    }
+    if (this.context.state === "suspended") void this.context.resume().catch(() => {});
+    return this.context;
+  }
+
+  /** The sound for a recording, which has it even while it is muted here. */
+  tap(): MediaStream {
+    this.untap();
+    this.tapped = this.open().createMediaStreamDestination();
+    this.all!.connect(this.tapped);
+    return this.tapped.stream;
+  }
+  untap() {
+    if (this.tapped) this.all?.disconnect(this.tapped);
+    this.tapped = undefined;
+  }
+
   add(bytes: Uint8Array) {
     const length = Math.floor(bytes.length / 4);
-    if (this.muted || !length) return;
+    if ((this.muted && !this.tapped) || !length) return;
     // Only now, because a computer that plays nothing needs none.
-    const context = (this.context ??= new AudioContext({ sampleRate: HERTZ, latencyHint: "interactive" }));
-    if (context.state === "suspended") void context.resume().catch(() => {});
+    const context = this.open();
     const now = context.currentTime;
     if (this.until < now) this.until = now + AHEAD;
     // Rather a gap than sound that runs behind the picture.
@@ -204,7 +231,7 @@ export class Sound {
     }
     const source = context.createBufferSource();
     source.buffer = piece;
-    source.connect(context.destination);
+    source.connect(this.all!);
     source.start(this.until);
     this.until += length / HERTZ;
   }
@@ -212,7 +239,7 @@ export class Sound {
   mute(muted: boolean) {
     this.muted = muted;
     // What was planned already goes quiet as well.
-    void (muted ? this.context?.suspend() : this.context?.resume())?.catch(() => {});
+    if (this.speakers) this.speakers.gain.value = muted ? 0 : 1;
   }
 
   close() {
