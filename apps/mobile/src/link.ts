@@ -6,6 +6,11 @@ export type Key = "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "le
 export type MediaKey = "play" | "next" | "previous" | "louder" | "quieter" | "mute";
 export type Message =
   | { t: "move" | "scroll"; x: number; y: number }
+  /** A place on the computer's main display, from 0 to 1. */
+  | { t: "point"; x: number; y: number }
+  /** The room for its pictures, in pixels. */
+  | { t: "screen" | "room"; w: number; h: number }
+  | { t: "seen" | "screenoff" }
   | { t: "click"; b: "left" | "right" }
   | { t: "hold"; on: boolean }
   | { t: "text" | "setclip"; s: string }
@@ -16,7 +21,12 @@ export type Message =
   | { t: "getclip" | "apps" | "lock" }
   | { t: "launch"; name: string };
 /** Answers meant for the screen. */
-export type Answer = { t: "clip" | "error"; s: string } | { t: "apps"; names: string[] };
+export type Answer =
+  | { t: "clip" | "error"; s: string }
+  /** Pictures follow, sealed with this key. */
+  | { t: "screen"; k: string }
+  | { t: "screenoff"; s: string }
+  | { t: "apps"; names: string[] };
 /** Something to send, read piece by piece. */
 export type Source = {
   name: string;
@@ -45,13 +55,14 @@ type Reply =
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
-  | { t: "hello"; name: string }
+  | { t: "hello"; name: string; screen?: boolean }
   | { t: "pong" }
   | Answer;
 
 export type State =
   | { kind: "connecting" }
-  | { kind: "ready"; computer: string }
+  /** `screen` when it can show its screen, which older ones cannot. */
+  | { kind: "ready"; computer: string; screen: boolean }
   | { kind: "retrying"; reason: string }
   /** The code no longer works, so retrying is pointless. */
   | { kind: "refused" };
@@ -112,6 +123,7 @@ export class Link {
   private onState: (state: State) => void;
   private onReply: (reply: Answer) => void;
   private save?: (name: string, size: number) => Promise<Sink>;
+  private onPicture?: (sealed: string) => void;
 
   constructor(
     target: Target,
@@ -120,6 +132,7 @@ export class Link {
     onState: (state: State) => void,
     onReply: (reply: Answer) => void,
     save?: (name: string, size: number) => Promise<Sink>,
+    onPicture?: (sealed: string) => void,
   ) {
     this.target = target;
     this.name = name;
@@ -127,6 +140,7 @@ export class Link {
     this.onState = onState;
     this.onReply = onReply;
     this.save = save;
+    this.onPicture = onPicture;
     this.open();
   }
 
@@ -328,6 +342,8 @@ export class Link {
     socket.onerror = () => fail("Can’t reach the computer.");
     socket.onmessage = (event) => {
       heard = Date.now();
+      // Pieces of pictures come as text, sealed with a key of their own, and go on as they are.
+      if (typeof event.data === "string") return ready ? this.onPicture?.(event.data) : undefined;
       try {
         const data = new Uint8Array(event.data as ArrayBuffer);
         if (!this.session) {
@@ -353,7 +369,7 @@ export class Link {
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = this.refusals = 0;
-          this.onState({ kind: "ready", computer: reply.name });
+          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen });
         } else if (reply.t === "file") {
           this.accept(reply.id, reply.name, reply.size);
         } else if (reply.t === "filestop") {

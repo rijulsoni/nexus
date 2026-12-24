@@ -89,3 +89,4 @@ mod tests {
 
 pub mod config;
 pub mod files;
+pub mod pace;

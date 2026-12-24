@@ -7,10 +7,12 @@ mod apps;
 mod input;
 mod outbox;
 mod server;
+mod view;
 
 pub use input::{system_control, Control, ControlError};
 pub use outbox::{Sending, Sent};
 pub use server::{start, Remote};
+pub use view::{Picture, View};
 
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +76,11 @@ pub enum FromPhone {
         x: f64,
         y: f64,
     },
+    /// Go to a place on the main display, from 0 to 1.
+    Point {
+        x: f64,
+        y: f64,
+    },
     Click {
         b: MouseButton,
     },
@@ -133,12 +140,27 @@ pub enum FromPhone {
     },
     /// Lock the screen, which also disconnects the phone.
     Lock,
+    /// Show the main display, in pictures of up to so many pixels.
+    Screen {
+        w: u16,
+        h: u16,
+    },
+    /// The room for the pictures changed.
+    Room {
+        w: u16,
+        h: u16,
+    },
+    /// One more picture was taken.
+    Seen,
+    /// Stop showing the display.
+    ScreenOff,
 }
 
 impl FromPhone {
     fn is_valid(&self) -> bool {
         let near = |v: &f64| v.is_finite() && v.abs() <= 2000.;
         match self {
+            Self::Point { x, y } => [x, y].iter().all(|v| (0. ..=1.).contains(*v)),
             Self::Move { x, y } | Self::Scroll { x, y } => near(x) && near(y),
             Self::Text { s } | Self::SetClip { s } => s.len() <= MAX_TEXT,
             Self::Hello { name } => name.len() <= 256,
@@ -154,6 +176,8 @@ impl FromPhone {
 enum ToPhone {
     Hello {
         name: String,
+        /// It can show its screen.
+        screen: bool,
     },
     Pong,
     Clip {
@@ -186,5 +210,13 @@ enum ToPhone {
     /// Give up on file `id`.
     FileStop {
         id: u32,
+    },
+    /// Pictures follow as text messages, sealed with this new key.
+    Screen {
+        k: String,
+    },
+    /// There are no more pictures, for this reason.
+    ScreenOff {
+        s: String,
     },
 }

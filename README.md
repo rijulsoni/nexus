@@ -36,7 +36,7 @@ If Windows Firewall asks, allow access on private networks only.
 
 ## Phone app
 
-`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, types live, controls media playback and volume, works as an air mouse, turns slides, opens apps, locks the screen, copies text both ways, sends photos and files to the computer’s Downloads folder, and receives files from the computer. The phone and the computer must be on the same network.
+`apps/mobile` is an Expo (React Native) app that turns a phone into a trackpad and keyboard for the computer, shows the computer’s screen to touch, types live, controls media playback and volume, works as an air mouse, turns slides, opens apps, locks the screen, copies text both ways, sends photos and files to the computer’s Downloads folder, and receives files from the computer. The phone and the computer must be on the same network.
 
 1. Install **Expo Go** on the phone from the App Store or Play Store.
 2. On the computer:
@@ -52,6 +52,8 @@ If Windows Firewall asks, allow access on private networks only.
 5. In the phone app, tap **Scan code** and point it at the code in NEXUS.
 
 The trackpad understands: slide, tap, two-finger tap for right-click, two-finger scroll with a glide, pinch to zoom, three- or four-finger swipes (also on the slider below the trackpad, because many Android phones take a screenshot on three fingers) for desktops and open windows, and tap-then-hold to drag. Pinch and swipes send the matching keyboard shortcuts.
+
+**More**, then **Computer screen** shows the main display in place of the trackpad: tap to click, hold to right-click, hold and slide to drag, slide to scroll (or to move around when zoomed in), pinch to zoom. The arrows turn it sideways over the whole phone. A Mac asks for **Screen & System Audio Recording** the first time. There is no sound on the phone, and only the main display is shown. The phone needs a current Android System WebView, or iOS 16.4.
 
 `npm test` runs the phone's link code against the real Rust service with a recorder in place of the pointer and keyboard. The app has been tested in a browser and bundles for Android and iOS. It has not been run on a physical phone yet.
 

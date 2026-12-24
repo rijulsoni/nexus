@@ -476,6 +476,8 @@ enum PhoneView {
     On {
         link: String,
         phone: Option<String>,
+        /// It is looking at the screen.
+        watching: bool,
         /// The name of the last file it sent.
         received: Option<String>,
         /// The file on its way to the phone.
@@ -504,6 +506,7 @@ fn phone_view(remote: &Option<nexus_phone::Remote>) -> PhoneView {
         Some(remote) => PhoneView::On {
             link: remote.link().to_owned(),
             phone: remote.phone(),
+            watching: remote.watching(),
             received: remote
                 .received()
                 .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())),
@@ -601,6 +604,33 @@ async fn reopen(app: AppHandle) {
     app.restart();
 }
 
+/// The main display, for the phone.
+fn phone_sees() -> Reply<nexus_phone::View> {
+    #[cfg(target_os = "macos")]
+    if !nexus_platform::may_see_screen(true) {
+        return Err("On the Mac, allow NEXUS under Privacy & Security, Screen & System Audio Recording. Then quit NEXUS there and open it again.".into());
+    }
+    let (give, pictures) = tokio::sync::mpsc::channel(1);
+    let share = nexus_platform::ScreenShare::start(
+        move |frame| {
+            let picture = frame.map(|frame| nexus_phone::Picture {
+                whole: frame.key,
+                data: frame.data,
+            });
+            give.blocking_send(picture).is_ok()
+        },
+        |_sound| {},
+    );
+    // Showing ends once both of these are gone.
+    let share = Arc::new(share);
+    let same = share.clone();
+    Ok(nexus_phone::View {
+        pictures,
+        resize: Box::new(move |width, height| share.resize((width, height, 0))),
+        quality: Box::new(move |part| same.quality(part)),
+    })
+}
+
 /// Let one phone control this computer. Always off until the user asks for it.
 #[tauri::command]
 async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Reply<PhoneView> {
@@ -619,7 +649,8 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
     let port = nexus_phone::PORT;
     let folder = handle.path().download_dir().map_err(text)?;
     let name = device_name();
-    let remote = nexus_phone::start(&name, address, port, control, locked, &folder).await;
+    let remote =
+        nexus_phone::start(&name, address, port, control, locked, &folder, phone_sees).await;
     *slot = Some(remote.map_err(text)?);
     Ok(phone_view(&slot))
 }

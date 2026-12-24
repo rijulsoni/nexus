@@ -1,14 +1,18 @@
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Control } from "./Control";
 import { parseCode, type Target } from "./link";
+import { turn } from "./Screen";
 import { Start } from "./Start";
 
 export function App() {
   // Kept in memory only, like the secret on the computer.
   const [target, setTarget] = useState<Target>();
   const [notice, setNotice] = useState<string>();
+
+  // Only the computer's screen is ever shown sideways.
+  useEffect(() => turn(false), []);
 
   function code(text: string): boolean {
     const next = parseCode(text);

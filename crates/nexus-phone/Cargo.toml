@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+aes-gcm = "0.11.1"
 arboard = { version = "3.7", default-features = false }
 base64 = "0.23"
 enigo = { version = "0.6.1", features = ["platform_specific"] }

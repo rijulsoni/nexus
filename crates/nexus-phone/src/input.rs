@@ -40,7 +40,6 @@ struct System {
     /// Fractions left over from rounding, so slow movement is not lost.
     rest: [f64; 4],
     /// Where the last movement sent the pointer.
-    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     sent: Option<(i32, i32, Instant)>,
 }
 
@@ -237,6 +236,14 @@ impl Control for System {
                 }
                 self.slide(x, y)
             }
+            FromPhone::Point { x, y } => self.enigo.main_display().and_then(|(width, height)| {
+                let at = |share: f64, size: i32| {
+                    ((share * f64::from(size)) as i32).clamp(0, (size - 1).max(0))
+                };
+                let (x, y) = (at(*x, width), at(*y, height));
+                self.sent = Some((x, y, Instant::now()));
+                self.enigo.move_mouse(x, y, Coordinate::Abs)
+            }),
             FromPhone::Scroll { x, y } => {
                 let (x, y) = (self.whole(2, *x), self.whole(3, *y));
                 let mut result = Ok(());
@@ -300,6 +307,10 @@ impl Control for System {
             | FromPhone::Ping
             | FromPhone::GetClip
             | FromPhone::Apps
+            | FromPhone::Screen { .. }
+            | FromPhone::Room { .. }
+            | FromPhone::Seen
+            | FromPhone::ScreenOff
             | FromPhone::File { .. }
             | FromPhone::FileStop
             | FromPhone::Got { .. }

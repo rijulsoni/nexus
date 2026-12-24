@@ -4,7 +4,7 @@
     "slug": "nexus",
     "version": "0.1.0",
     "scheme": "nexus",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#121c24",
     "icon": "./assets/icon.png",
@@ -27,6 +27,7 @@
         "cameraPermission": false,
         "microphonePermission": false
       }],
+      ["expo-screen-orientation", { "initialOrientation": "PORTRAIT_UP" }],
       "expo-document-picker",
       "expo-file-system",
       "expo-status-bar"

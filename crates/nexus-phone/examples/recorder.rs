@@ -1,8 +1,10 @@
 //! A stand-in computer for testing the mobile app. It prints what a phone sends and never
 //! touches the real pointer, keyboard or clipboard. Files go into the folder given as the
 //! first argument, or the temporary folder. A path on standard input is sent to the phone,
-//! and an empty line stops sending.
-use nexus_phone::{start, Control, FromPhone};
+//! and an empty line stops sending. Its screen is made up, or comes from the file in `NEXUS_PICTURES`:
+//! pictures of H.264, each after its size in four bytes and a byte that is 1 when it is whole.
+use nexus_phone::{start, Control, FromPhone, Picture, View};
+use tokio::sync::mpsc;
 
 struct Print(String);
 impl Control for Print {
@@ -26,13 +28,54 @@ impl Control for Print {
     }
 }
 
+fn pictures() -> Vec<Picture> {
+    let Some(path) = std::env::var_os("NEXUS_PICTURES") else {
+        let made = |index: usize| Picture {
+            whole: index == 0,
+            data: (0..if index == 0 { 200_000 } else { 100 })
+                .map(|at| ((at + index) % 251) as u8)
+                .collect(),
+        };
+        return (0..100).map(made).collect();
+    };
+    let bytes = std::fs::read(path).expect("could not read the pictures");
+    let mut rest = bytes.as_slice();
+    let mut all = Vec::new();
+    while let [a, b, c, d, whole, more @ ..] = rest {
+        let (data, after) = more.split_at(u32::from_be_bytes([*a, *b, *c, *d]) as usize);
+        all.push(Picture {
+            whole: *whole == 1,
+            data: data.to_vec(),
+        });
+        rest = after;
+    }
+    all
+}
+
+fn show() -> Result<View, String> {
+    let (give, frames) = mpsc::channel(1);
+    std::thread::spawn(move || {
+        for picture in pictures().into_iter().cycle() {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            if give.blocking_send(Ok(picture)).is_err() {
+                return println!("looked away");
+            }
+        }
+    });
+    Ok(View {
+        pictures: frames,
+        resize: Box::new(|width, height| println!("room {width} {height}")),
+        quality: Box::new(|_| {}),
+    })
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
     let control = Print("text from the computer".into());
     let local = [127, 0, 0, 1].into();
     let folder = std::env::args_os().nth(1);
     let folder = folder.map_or_else(std::env::temp_dir, Into::into);
-    let remote = start("Test computer", local, 0, control, || false, &folder)
+    let remote = start("Test computer", local, 0, control, || false, &folder, show)
         .await
         .expect("could not start");
     println!("{}", remote.link());

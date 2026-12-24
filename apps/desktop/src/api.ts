@@ -18,7 +18,7 @@ export type Link =
 export type Phone =
   | { kind: "off" }
   | { kind: "needsPermission"; limited: boolean; split: boolean }
-  | { kind: "on"; link: string; phone: string | null; received: string | null; sending: Sending | null; sent: Sent | null };
+  | { kind: "on"; link: string; phone: string | null; watching: boolean; received: string | null; sending: Sending | null; sent: Sent | null };
 export type Sending = { name: string; percent: number; waiting: number };
 export type Sent = { name: string; error: string | null };
 /** `screen` when only seeing the screen is missing. */

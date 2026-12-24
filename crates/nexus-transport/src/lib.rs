@@ -348,5 +348,4 @@ pub async fn ping_trusted(address: SocketAddr, fingerprint: &str) -> Result<Repo
     Ok(report)
 }
 
-mod pace;
 pub mod pairing;

@@ -1,6 +1,7 @@
 use crate::{
     input::{self, Control, Job},
     outbox::{name_of, Outgoing, Queue, Sending, Sent},
+    view::{Next, Showing, View},
     FromPhone, ToPhone, NOISE, PROLOGUE,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -39,6 +40,8 @@ const MAX_PENDING: usize = 8;
 struct Active {
     id: u64,
     name: String,
+    /// It is looking at the screen.
+    watching: bool,
     /// Dropping this ends the connection.
     _end: oneshot::Sender<()>,
 }
@@ -72,6 +75,11 @@ impl Remote {
     pub fn phone(&self) -> Option<String> {
         let shared = lock(&self.shared);
         shared.active.as_ref().map(|active| active.name.clone())
+    }
+    /// Whether the connected phone is looking at the screen.
+    pub fn watching(&self) -> bool {
+        let shared = lock(&self.shared);
+        shared.active.as_ref().is_some_and(|active| active.watching)
     }
     /// The last file a phone sent.
     pub fn received(&self) -> Option<PathBuf> {
@@ -121,10 +129,12 @@ struct Context {
     changed: Arc<Notify>,
     locked: fn() -> bool,
     folder: Arc<Path>,
+    show: Arc<Show>,
 }
+type Show = dyn Fn() -> std::result::Result<View, String> + Send + Sync;
 
 /// Start accepting one phone at a time. `address` goes into the link for the phone to dial,
-/// and files from the phone go into `folder`.
+/// and files from the phone go into `folder`. `show` begins to show the screen, or says why not.
 pub async fn start(
     name: &str,
     address: IpAddr,
@@ -132,6 +142,7 @@ pub async fn start(
     control: impl Control,
     locked: fn() -> bool,
     folder: &Path,
+    show: impl Fn() -> std::result::Result<View, String> + Send + Sync + 'static,
 ) -> Result<Remote> {
     let mut listener = TcpListener::bind(("0.0.0.0", port)).await;
     // A listener that was just stopped can hold its port for a moment.
@@ -162,6 +173,7 @@ pub async fn start(
         changed: changed.clone(),
         locked,
         folder: folder.into(),
+        show: Arc::new(show),
     };
     let task = tokio::spawn(async move {
         // Aborting this task drops the set, which ends every connection.
@@ -276,6 +288,7 @@ async fn serve(stream: TcpStream, context: Context) {
         shared.active = Some(Active {
             id: shared.next,
             name,
+            watching: false,
             _end: end,
         });
         shared.next
@@ -287,7 +300,7 @@ async fn serve(stream: TcpStream, context: Context) {
     tokio::select! {
         biased;
         _ = ended => {}
-        _ = converse(&mut socket, &mut noise, &context) => {}
+        _ = converse(&mut socket, &mut noise, &context, id) => {}
     }
     let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
 }
@@ -480,9 +493,20 @@ async fn converse(
     socket: &mut Socket,
     noise: &mut TransportState,
     context: &Context,
+    id: u64,
 ) -> Result<()> {
-    let name = context.name.clone();
-    send(socket, noise, &ToPhone::Hello { name }).await?;
+    let hello = ToPhone::Hello {
+        name: context.name.clone(),
+        screen: true,
+    };
+    send(socket, noise, &hello).await?;
+    let watching = |on| {
+        let mut shared = lock(&context.shared);
+        if let Some(active) = shared.active.as_mut().filter(|active| active.id == id) {
+            active.watching = on;
+        }
+    };
+    let mut showing: Option<Showing> = None;
     let mut check = interval(Duration::from_millis(500));
     let mut last = tokio::time::Instant::now();
     let mut inbox = Inbox::default();
@@ -490,6 +514,8 @@ async fn converse(
     loop {
         outbox.pump(socket, noise, context).await?;
         let sealed = tokio::select! {
+            // What the phone says goes before the next piece of a picture.
+            biased;
             sealed = receive(socket) => sealed?,
             _ = context.changed.notified() => continue,
             _ = check.tick() => {
@@ -500,6 +526,19 @@ async fn converse(
                 }
                 if last.elapsed() > SILENCE {
                     return Err(Error::new(ErrorKind::TimedOut, "phone went silent").into());
+                }
+                continue;
+            }
+            next = Showing::next(&mut showing) => {
+                match next {
+                    Next::Piece(text) => {
+                        timeout(HANDSHAKE, socket.send(Message::Text(text.into()))).await??;
+                    }
+                    Next::Ended(s) => {
+                        showing = None;
+                        watching(false);
+                        send(socket, noise, &ToPhone::ScreenOff { s }).await?;
+                    }
                 }
                 continue;
             }
@@ -536,6 +575,33 @@ async fn converse(
                 None
             }
             FromPhone::Ping => Some(ToPhone::Pong),
+            FromPhone::Screen { w, h } => {
+                // The one before must be gone first.
+                drop(showing.take());
+                let begun = (context.show)().and_then(Showing::new);
+                watching(begun.is_ok());
+                Some(match begun {
+                    Ok((begun, k)) => {
+                        begun.resize(w, h);
+                        showing = Some(begun);
+                        ToPhone::Screen { k }
+                    }
+                    Err(s) => ToPhone::ScreenOff { s },
+                })
+            }
+            FromPhone::Room { w, h } => {
+                showing.iter().for_each(|showing| showing.resize(w, h));
+                None
+            }
+            FromPhone::Seen => {
+                showing.iter_mut().for_each(Showing::seen);
+                None
+            }
+            FromPhone::ScreenOff => {
+                showing = None;
+                watching(false);
+                None
+            }
             FromPhone::GetClip => {
                 let (done, result) = oneshot::channel();
                 let job = Job::Clipboard(done);
@@ -588,13 +654,25 @@ mod tests {
             vec!["Notes".into()]
         }
     }
+    fn no_screen() -> std::result::Result<View, String> {
+        Err("no screen".into())
+    }
     async fn host(locked: fn() -> bool) -> Result<(Remote, Log)> {
         host_in(locked, &std::env::temp_dir()).await
     }
     async fn host_in(locked: fn() -> bool, folder: &Path) -> Result<(Remote, Log)> {
         let log = Log::default();
         let local = [127, 0, 0, 1].into();
-        let remote = start("Mac", local, 0, Recorder(log.clone()), locked, folder).await?;
+        let remote = start(
+            "Mac",
+            local,
+            0,
+            Recorder(log.clone()),
+            locked,
+            folder,
+            no_screen,
+        )
+        .await?;
         Ok((remote, log))
     }
     fn parts(link: &str) -> (String, [u8; 32]) {
@@ -666,7 +744,10 @@ mod tests {
         let (remote, log) = host(|| false).await?;
         let (url, secret) = parts(remote.link());
         let mut phone = Phone::dial(&url, &secret).await?;
-        assert_eq!(phone.hear().await?, r#"{"t":"hello","name":"Mac"}"#);
+        assert_eq!(
+            phone.hear().await?,
+            r#"{"t":"hello","name":"Mac","screen":true}"#
+        );
         assert_eq!(remote.phone().as_deref(), Some("Pixel"));
         phone.say(r#"{"t":"hold","on":true}"#).await?;
         phone.say(r#"{"t":"move","x":1.5,"y":-2}"#).await?;
@@ -696,6 +777,7 @@ mod tests {
             r#"{"t":"run","s":"ls"}"#,
             r#"{"t":"move","x":1e9,"y":0}"#,
             r#"{"t":"click","b":"left","extra":1}"#,
+            r#"{"t":"point","x":1.1,"y":0}"#,
             "not json",
         ] {
             let mut phone = Phone::dial(&url, &secret).await?;
@@ -877,6 +959,105 @@ mod tests {
         let mut again = Phone::dial(&url, &secret).await?;
         assert!(again.hear().await?.contains("locked"));
         eventually(|| remote.phone().is_none()).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_screen_waits_for_the_phone_and_ends_with_it() -> Result<()> {
+        use crate::Picture;
+        use aes_gcm::{
+            aead::{Aead, KeyInit},
+            Aes256Gcm, Nonce,
+        };
+        use base64::engine::general_purpose::STANDARD;
+        use tokio_tungstenite::tungstenite::Error as Broken;
+
+        let log = Log::default();
+        let (rooms, gives) = (log.clone(), Arc::new(Mutex::new(Vec::new())));
+        let given = gives.clone();
+        let show = move || {
+            let (give, pictures) = mpsc::channel(8);
+            given.lock().unwrap().push(give);
+            let rooms = rooms.clone();
+            Ok(View {
+                pictures,
+                resize: Box::new(move |w, h| rooms.lock().unwrap().push(format!("{w} {h}"))),
+                quality: Box::new(|_| {}),
+            })
+        };
+        let local = [127, 0, 0, 1].into();
+        let (recorder, folder) = (Recorder(log.clone()), std::env::temp_dir());
+        let remote = start("Mac", local, 0, recorder, || false, &folder, show).await?;
+        let (url, secret) = parts(remote.link());
+        let mut phone = Phone::dial(&url, &secret).await?;
+        phone.hear().await?;
+        phone.say(r#"{"t":"screen","w":1080,"h":1920}"#).await?;
+        let answer: serde_json::Value = serde_json::from_str(&phone.hear().await?)?;
+        assert!(answer["t"] == "screen" && remote.watching());
+        let key: [u8; 32] = STANDARD
+            .decode(answer["k"].as_str().unwrap())?
+            .try_into()
+            .unwrap();
+        let cipher = Aes256Gcm::new(&key.into());
+        let give = gives.lock().unwrap()[0].clone();
+        let data: Vec<u8> = (0..100_000u32).map(|at| (at % 251) as u8).collect();
+        for whole in [true, false, false, false] {
+            let data = if whole { data.clone() } else { vec![7] };
+            give.send(Ok(Picture { whole, data })).await?;
+        }
+        let mut count = 0u64;
+        let mut open = |sealed: &str| {
+            let mut nonce = [0; 12];
+            nonce[4..].copy_from_slice(&count.to_be_bytes());
+            count += 1;
+            let sealed = STANDARD.decode(sealed).unwrap();
+            cipher
+                .decrypt(&Nonce::from(nonce), sealed.as_slice())
+                .unwrap()
+        };
+        let mut all = Vec::<u8>::new();
+        for kinds in [vec![1, 1, 1, 3], vec![2], vec![2]] {
+            for kind in kinds {
+                let Some(Ok::<_, Broken>(Message::Text(text))) = phone.socket.next().await else {
+                    panic!("no picture");
+                };
+                let piece = open(&text);
+                assert_eq!(piece[0], kind);
+                all.extend(&piece[1..]);
+            }
+        }
+        assert!(all[..data.len()] == data && all[data.len()..] == [7, 7]);
+        // The fourth waits until one was taken, while everything else goes on.
+        let more = timeout(Duration::from_millis(100), phone.socket.next()).await;
+        assert!(more.is_err());
+        phone.say(r#"{"t":"point","x":0.5,"y":1}"#).await?;
+        phone.say(r#"{"t":"room","w":1920,"h":1080}"#).await?;
+        phone.say(r#"{"t":"ping"}"#).await?;
+        assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
+        phone.say(r#"{"t":"seen"}"#).await?;
+        let Some(Ok(Message::Text(text))) = phone.socket.next().await else {
+            panic!("no picture");
+        };
+        assert_eq!(open(&text), [2, 7]);
+        let said = ["1080 1920", "Point { x: 0.5, y: 1.0 }", "1920 1080"];
+        assert_eq!(*log.lock().unwrap(), said);
+        // Looking away, leaving and a reason from the computer all end it.
+        phone.say(r#"{"t":"screenoff"}"#).await?;
+        eventually(|| give.is_closed() && !remote.watching()).await;
+        phone.say(r#"{"t":"screen","w":1080,"h":1920}"#).await?;
+        phone.hear().await?;
+        let give = gives.lock().unwrap()[1].clone();
+        give.send(Err("no display is on".into())).await?;
+        assert_eq!(
+            phone.hear().await?,
+            r#"{"t":"screenoff","s":"no display is on"}"#
+        );
+        assert!(give.is_closed() && !remote.watching());
+        phone.say(r#"{"t":"screen","w":1080,"h":1920}"#).await?;
+        phone.hear().await?;
+        let give = gives.lock().unwrap()[2].clone();
+        drop(phone);
+        eventually(|| give.is_closed() && !remote.watching()).await;
         Ok(())
     }
 }

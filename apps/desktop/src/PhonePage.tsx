@@ -89,7 +89,7 @@ export function PhonePage(props: { phone: Phone; setPhone: (phone: Phone) => voi
             {phone.kind === "off" && (
               <>
                 <h2>Use your phone as a trackpad and keyboard</h2>
-                <p>It can also send photos and files here, and copy text both ways.</p>
+                <p>It can also show this screen, send photos and files here, and copy text both ways.</p>
               </>
             )}
             {phone.kind === "needsPermission" && (
@@ -108,12 +108,12 @@ export function PhonePage(props: { phone: Phone; setPhone: (phone: Phone) => voi
             {phone.kind === "on" && !phone.phone && (
               <>
                 <h2>Scan this with the NEXUS app on your phone</h2>
-                <p>Anyone who scans it can control this computer, so don’t share a picture of it.</p>
+                <p>Anyone who scans it can see and control this computer, so don’t share a picture of it.</p>
               </>
             )}
             {phone.kind === "on" && phone.phone && (
               <>
-                <h2>{phone.phone} is in control</h2>
+                <h2>{phone.phone} is in control{phone.watching && " and sees this screen"}</h2>
                 <p>Stopping disconnects it. It will need a new code to come back.</p>
               </>
             )}

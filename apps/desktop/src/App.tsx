@@ -138,7 +138,7 @@ export function App() {
         <div className="nav-foot">
           {phone.kind === "on" && phone.phone && (
             <button className="controlled" onClick={() => setPage("Phone")}>
-              <i /> {phone.phone} is in control
+              <i /> {phone.phone} is in control{phone.watching && " and sees your screen"}
             </button>
           )}
           {isPreview && <p>Preview with sample data</p>}

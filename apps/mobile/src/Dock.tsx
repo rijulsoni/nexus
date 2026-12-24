@@ -101,7 +101,7 @@ export function Dock(props: {
   );
 }
 
-export type Choice = "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
+export type Choice = "screen" | "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
 
 /** The things used now and then, shown only when asked for. */
 export function MoreSheet(props: {
@@ -110,6 +110,7 @@ export function MoreSheet(props: {
   onPick: (what: Choice) => void;
 }) {
   const items = [
+    ["screen", "screen", "Computer screen", "see it and touch it"],
     ["media", "media", "Media control", "play, skip and volume"],
     ["slides", "slides", "Slides", "next, back, timer"],
     ["photo", "photo", "Photo or video", "to computer"],
@@ -136,7 +137,11 @@ export function MoreSheet(props: {
               accessibilityRole="button"
               accessibilityLabel={where.startsWith("to ") ? `${title} ${where}` : title}
               onPress={() => props.onPick(what)}
-              style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.tile,
+                what === "screen" && styles.first,
+                pressed && styles.pressed,
+              ]}
             >
               <Icon name={icon} size={28} tint={color.mint} />
               <View>
@@ -204,6 +209,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: color.raised,
   },
+  first: { flexBasis: "100%", minHeight: 0, flexDirection: "row", justifyContent: "flex-start", alignItems: "center" },
   title: { color: color.text, fontSize: 17, fontWeight: "600" },
   where: { color: color.soft, fontSize: 14, lineHeight: 19 },
 });

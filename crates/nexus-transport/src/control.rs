@@ -1,10 +1,11 @@
 //! Keyboard and mouse sharing over an authenticated connection.
-use super::{pace::Pace, Error, Result};
+use super::{Error, Result};
 use nexus_control::{
     habits::{Habits, System},
     wire::{Action, Answer, Motion, Request, MAX_FRAME},
     Event, Frame, Injector, Lease, Sender, Side,
 };
+use nexus_core::pace::Pace;
 use prost::Message;
 pub use quinn::Connection;
 use quinn::{RecvStream, SendStream};

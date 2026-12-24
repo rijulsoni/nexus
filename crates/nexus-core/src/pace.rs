@@ -16,7 +16,7 @@ const LATE: Duration = Duration::from_millis(60);
 const CALM: Duration = Duration::from_secs(3);
 const LONGEST_CALM: Duration = Duration::from_secs(40);
 
-pub(crate) struct Pace {
+pub struct Pace {
     /// When those pictures were sent that nobody has seen yet.
     sent: VecDeque<Instant>,
     delays: Vec<Duration>,
@@ -30,7 +30,7 @@ pub(crate) struct Pace {
 }
 
 impl Pace {
-    pub(crate) fn new(now: Instant) -> Self {
+    pub fn new(now: Instant) -> Self {
         Self {
             sent: VecDeque::new(),
             delays: Vec::new(),
@@ -42,11 +42,11 @@ impl Pace {
             share: 1.,
         }
     }
-    pub(crate) fn sent(&mut self, now: Instant) {
+    pub fn sent(&mut self, now: Instant) {
         self.sent.push_back(now);
     }
     /// So many more pictures were shown. Returns the new share of the best quality if it changes.
-    pub(crate) fn shown(&mut self, count: usize, now: Instant) -> Option<f32> {
+    pub fn shown(&mut self, count: usize, now: Instant) -> Option<f32> {
         for sent in self.sent.drain(..count.min(self.sent.len())) {
             let delay = now.duration_since(sent);
             self.fastest = self.fastest.min(delay);

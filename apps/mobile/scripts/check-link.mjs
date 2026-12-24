@@ -2,7 +2,7 @@
 // the computer's pointer and keyboard. Usage: node scripts/check-link.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createDecipheriv, randomBytes } from "node:crypto";
 import { connect, createServer } from "node:net";
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -215,7 +215,7 @@ const deadline = setTimeout(() => {
 const code = await line();
 const target = parseCode(code);
 assert.ok(target, code);
-const open = (where, onReply = () => {}, save) => {
+const open = (where, onReply = () => {}, save, onPicture) => {
   let link;
   const state = new Promise((done) => {
     link = new Link(
@@ -225,6 +225,7 @@ const open = (where, onReply = () => {}, save) => {
       (next) => (next.kind === "ready" || next.kind === "refused") && done(next),
       onReply,
       save,
+      onPicture,
     );
   });
   return { link, state };
@@ -257,11 +258,13 @@ assert.equal((await line()).toLowerCase(), "release");
 shaky.close();
 
 let replied;
+let answered = () => {};
+const sealed = [];
 const reply = new Promise((done) => (replied = done));
 /** What came from the computer: one entry per file, with its pieces and how it ended. */
 const inbox = [];
 let failNext = "";
-const phone = open(target, replied, async (name, size) => {
+const phone = open(target, (answer) => (replied(answer), answered(answer)), async (name, size) => {
   if (failNext === "create") throw new Error("no space");
   const file = { name, size, pieces: [], end: "" };
   inbox.push(file);
@@ -274,8 +277,8 @@ const phone = open(target, replied, async (name, size) => {
     finish: async () => void (file.end = "finished"),
     cancel: () => (file.end = "cancelled"),
   };
-});
-assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer" });
+}, (text) => sealed.push(text));
+assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
@@ -357,6 +360,48 @@ assert.equal(await line(), "sent clip.mov: None");
 assert.deepEqual(inbox.slice(3).map((file) => file.end), ["cancelled", "cancelled", "finished"]);
 assert.ok(Buffer.concat(inbox[5].pieces).equals(Buffer.from(body)));
 
+// The screen: pictures arrive whole and in order, no more than three without an answer, and
+// input goes on meanwhile.
+const begun = new Promise((done) => (answered = done));
+assert.ok(phone.link.send({ t: "screen", w: 1080, h: 1500 }));
+const key = Buffer.from((await begun).k, "base64");
+assert.equal(await line(), "room 1080 1500");
+let count = 0;
+const shown = [];
+let part = [];
+const unseal = () => {
+  while (sealed.length) {
+    const nonce = Buffer.alloc(12);
+    nonce.writeUInt32BE(count++, 8);
+    const bytes = Buffer.from(sealed.shift(), "base64");
+    const open = createDecipheriv("aes-256-gcm", key, nonce).setAuthTag(bytes.subarray(-16));
+    const plain = Buffer.concat([open.update(bytes.subarray(0, -16)), open.final()]);
+    part.push(plain.subarray(1));
+    if (!(plain[0] & 2)) continue;
+    shown.push({ whole: !!(plain[0] & 1), data: Buffer.concat(part) });
+    part = [];
+  }
+};
+const pictures = async (wanted) => {
+  while (unseal(), shown.length < wanted) await new Promise((done) => setTimeout(done, 2));
+};
+await pictures(3);
+assert.ok(phone.link.send({ t: "point", x: 0.25, y: 1 }));
+assert.equal(await line(), "Point { x: 0.25, y: 1.0 }");
+await new Promise((done) => setTimeout(done, 100));
+unseal();
+assert.equal(shown.length, 3);
+for (let i = 4; i <= 50; i++) {
+  assert.ok(phone.link.send({ t: "seen" }));
+  await pictures(i);
+}
+assert.deepEqual([shown[0].whole, shown[0].data.length, shown[1].whole], [true, 200_000, false]);
+assert.ok(shown.slice(0, 50).every(({ data }, i) => data.every((byte, at) => byte === (at + i) % 251)));
+assert.ok(phone.link.send({ t: "room", w: 2400, h: 1080 }));
+assert.equal(await line(), "room 2400 1080");
+assert.ok(phone.link.send({ t: "screenoff" }));
+assert.equal(await line(), "looked away");
+
 // Long enough for several heartbeats: the connection must survive being idle.
 await new Promise((done) => setTimeout(done, 7000));
 assert.ok(phone.link.send({ t: "click", b: "left" }));
@@ -364,5 +409,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, idle, disconnect");
+console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, screen, idle, disconnect");
 process.exit(0);

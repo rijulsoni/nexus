@@ -22,6 +22,7 @@ import { Dock, MoreSheet, type Choice } from "./Dock";
 import { Trackpad } from "./gestures";
 import { Icon } from "./icons";
 import { Media } from "./Media";
+import { Screen, type ScreenHandle } from "./Screen";
 import { Slides } from "./Slides";
 import { felt, Pad } from "./Pad";
 import { Link, type Key, type Message, type State, type Target } from "./link";
@@ -61,6 +62,11 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   const [apps, setApps] = useState<string[]>();
   const [choosing, setChoosing] = useState(false);
   const [panel, setPanel] = useState<"media" | "slides" | "air">();
+  /** The computer's screen instead of the trackpad. */
+  const [watching, setWatching] = useState(false);
+  const [wide, setWide] = useState(false);
+  const screen = useRef<ScreenHandle>(null);
+  const explained = useRef(false);
   const skipped = useRef(false);
   const [hints, setHints] = useState(true);
   const [sending, setSending] = useState<{ title: string; part: number }>();
@@ -106,6 +112,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       (reply) => {
         if (reply.t === "error") return setNote(reply.s);
         if (reply.t === "apps") return setApps(reply.names);
+        if (reply.t === "screen") return screen.current?.begin(reply.k);
+        if (reply.t === "screenoff") return look(false, reply.s);
         Clipboard.setStringAsync(reply.s).then(
           () => setNote("Copied the computer’s text to this phone."),
           () => setNote("Couldn’t copy to this phone."),
@@ -143,6 +151,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           throw reason;
         }
       },
+      (sealed) => screen.current?.picture(sealed),
     );
     link.current = active;
     const app = AppState.addEventListener("change", (now) => {
@@ -164,18 +173,19 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   // The phone's back gesture closes what is open instead of leaving the app.
   useEffect(() => {
-    if (!more && !typing && !panel && !choosing) return;
+    if (!more && !typing && !panel && !choosing && !watching) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (choosing) setChoosing(false);
       else if (more) setMore(false);
-      else {
+      else if (typing || panel) {
         setTyping(false);
         setPanel(undefined);
-      }
+      } else if (wide) setWide(false);
+      else look(false);
       return true;
     });
     return () => back.remove();
-  }, [more, typing, panel, choosing]);
+  }, [more, typing, panel, choosing, watching, wide]);
 
   // Text from before a dropped connection may or may not have arrived.
   useEffect(() => {
@@ -275,9 +285,27 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
     if (add) link.current?.send({ t: "text", s: add });
   }
 
+  function look(on: boolean, why?: string) {
+    setWatching(on);
+    setWide(false);
+    if (why) setNote(why);
+  }
+
+  /** From the screen, where a click may put the cursor somewhere else as well. */
+  function touched(message: Message) {
+    if (message.t === "click" || message.t === "hold") forget();
+    return link.current?.send(message) ?? false;
+  }
+
   function choose(what: Choice) {
     setMore(false);
-    if (what === "apps") {
+    if (what === "screen") {
+      if (state.kind === "ready" && !state.screen)
+        return setNote("Update NEXUS on the computer to see its screen.");
+      look(true);
+      if (!explained.current) setNote("Tap to click, hold to right-click or drag, pinch to zoom.");
+      explained.current = true;
+    } else if (what === "apps") {
       setChoosing(true);
       // Asked again each time, because apps come and go. The last list shows meanwhile.
       send({ t: "apps" });
@@ -290,45 +318,70 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   const trouble = state.kind === "retrying" ? `${state.reason} Reconnecting…` : "Connecting…";
 
+  /** Nothing but the computer's screen. */
+  const full = watching && wide;
+  const toast = note && !sending && (
+    <View style={styles.toast} pointerEvents="none">
+      <Text style={styles.toastText} accessibilityLiveRegion="polite">
+        {note}
+      </Text>
+    </View>
+  );
+
   return (
     <View style={styles.screen}>
       <KeyboardAvoidingView
-        style={[styles.body, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }]}
+        style={[
+          styles.body,
+          full ? styles.full : { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 },
+        ]}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <View style={styles.header}>
+        {!full && <View style={styles.header}>
           <View style={[styles.dot, ready && styles.dotLive]} />
           <Text style={styles.name} numberOfLines={1} accessibilityLiveRegion="polite">
             {ready ? state.computer : trouble}
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Disconnect"
+            accessibilityLabel={watching ? "Close the screen" : "Disconnect"}
             hitSlop={8}
-            onPress={() => onLeave()}
+            onPress={() => (watching ? look(false) : onLeave())}
             style={({ pressed }) => [styles.leave, pressed && styles.pressed]}
           >
             <Icon name="close" size={20} tint={color.soft} />
           </Pressable>
-        </View>
+        </View>}
 
-        <Pad
-          pad={pad}
-          ready={ready}
-          hints={hints && !typing}
-          onUsed={() => setHints(false)}
-          onAction={send}
-        >
-          {note && !sending && (
-            <View style={styles.toast} pointerEvents="none">
-              <Text style={styles.toastText} accessibilityLiveRegion="polite">
-                {note}
-              </Text>
-            </View>
-          )}
-        </Pad>
+        {!watching && (
+          <Pad
+            pad={pad}
+            ready={ready}
+            hints={hints && !typing}
+            onUsed={() => setHints(false)}
+            onAction={send}
+          >
+            {toast}
+          </Pad>
+        )}
+        {watching && (
+          <Screen
+            ref={screen}
+            ready={ready}
+            wide={wide}
+            send={touched}
+            onWide={setWide}
+            onKeyboard={() => {
+              setWide(false);
+              setTyping(true);
+            }}
+            onClose={(why) => look(false, why)}
+          >
+            {toast}
+          </Screen>
+        )}
 
-        {sending && (
+        {sending && !full && (
           <View style={styles.sending}>
             <View style={styles.sendingWords}>
               <Text style={styles.sendingName} numberOfLines={1}>
@@ -350,7 +403,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           </View>
         )}
 
-        {receiving && (
+        {receiving && !full && (
           <View style={styles.sending}>
             <View style={styles.sendingWords}>
               <Text style={styles.sendingName} numberOfLines={1}>
@@ -372,7 +425,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           </View>
         )}
 
-        {arrivals.length > 0 && !receiving && (
+        {arrivals.length > 0 && !receiving && !full && (
           <View style={styles.arrived}>
             <View style={styles.arrivedWords}>
               <Icon name="toPhone" size={24} tint={color.mint} />
@@ -418,7 +471,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           </View>
         )}
 
-        {typing ? (
+        {full ? null : typing ? (
           <>
             <View style={styles.modes}>
               <View style={styles.switch} accessibilityRole="radiogroup">
@@ -537,6 +590,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ground },
   body: { flex: 1, gap: 12, paddingHorizontal: 14 },
+  full: { gap: 0, paddingHorizontal: 0 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 8 },
   dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: color.warn },
   dotLive: { backgroundColor: color.mint },
