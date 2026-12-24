@@ -14,7 +14,7 @@ The desktop WebView loads bundled content under a strict CSP and may call only t
 
 ### Keyboard and mouse sharing
 
-These rules hold in the engine and the desktop app. They are tested over loopback, not yet between two computers.
+These rules hold in the engine and the desktop app. They are tested over loopback, and the keyboard, mouse and screen have been used between a Mac and a Windows PC. The failure cases at the end of this page have not been tried on purpose between two computers.
 
 - Nothing is carried out before the user of the controlled computer agrees, each time or once and for all for a computer (see below). An unanswered request expires after 60 seconds, and one computer controls it at a time.
 - One yes covers going back and forth over the edge until control ends. While the pointer is on the controlling computer, its keyboard and mouse are not read. Only the pointer position is looked at, and whether a mouse button is down. The controlled computer shows **Stop** all the time, in the window and in the menu bar.
@@ -30,7 +30,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 ### Showing the screen
 
-- The screen is captured only after someone at that computer pressed **Allow** on a question that says so, or let that computer come without being asked, and only until control ends. Trust and the screen lock are checked as for control.
+- The screen is captured only after someone at that computer pressed **Allow** on a question that says so, or let that computer come without being asked, and only until control ends. Trust and the screen lock are checked as for control. A viewer takes no more than four pictures and one second of sound ahead of what it shows, so the other computer cannot fill its memory.
 - Everything on the display that is looked at is sent. The viewer can switch to any display of that computer without another question, and can add an extra one to a Mac, or to a PC with the Virtual Display Driver, which goes away with control. That driver is the work of others, runs on the PC whether NEXUS does or not, and lets any program there send it commands. NEXUS does not check it. This includes notifications and passwords that are shown. What the computer plays is sent too, but never its microphone. The window and macOS both show that it goes on.
 - Pictures are sent over the authenticated session only, and never stored on either side.
 
@@ -55,7 +55,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 - Only someone at the computer with the camera turns it on, for one connected computer. No message asks for it. macOS asks once whether NEXUS may use the camera. Windows does not ask, it only has a setting for all programs. The light of the camera is on meanwhile, if it has one.
 - It goes off when it is turned off or declined, the connection ends, trust is removed or that computer is locked.
-- The other computer keeps about the last two seconds in memory and stores nothing.
+- The other computer keeps about the last two seconds in memory, at most 32 MiB, and stores nothing.
 - **Use as webcam** on Windows 11 gives the incoming camera to every program of the user that may use cameras, as with a real one. Its pipe can be read by the user who runs NEXUS and by the system accounts of the camera service, not over the network, and the library opens it without lending its identity.
 - On a Mac **Use as webcam** gives it to the virtual camera of OBS, which every program with access to cameras can use. OBS is the work of others and is not checked by NEXUS.
 - Setting it up on Windows runs NEXUS once as administrator. That NEXUS and the library lie in a folder of the user until then, so a program that already runs as the user could swap them before the question of Windows. This is true of any program installed without an administrator, and a signature would make it visible.
@@ -103,4 +103,4 @@ Before connecting two machines, test these failure cases.
 | Old input arrives after a handoff | Reject stale session and ownership identifiers. |
 | User locks the screen or revokes access | Stop the affected session and require fresh approval. |
 
-These are design requirements. Input between two computers is implemented for macOS and Windows but has not run between two real computers yet.
+These are design requirements. Input between two computers is implemented for macOS and Windows but has been used between a Mac and a PC, but these failures have only been tested over loopback.

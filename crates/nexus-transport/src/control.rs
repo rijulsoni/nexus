@@ -12,7 +12,7 @@ use quinn::{RecvStream, SendStream};
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
@@ -288,6 +288,8 @@ async fn look(
     mut room: watch::Receiver<Room>,
 ) -> Result<()> {
     let (mut tx, mut rx) = timeout(SILENCE, connection.open_bi()).await??;
+    // Only what the page here has not dealt with. The other side counts more, never less.
+    let waiting = AtomicUsize::new(0);
     // The other side only learns of the stream when something arrives on it.
     room.mark_changed();
     let report = async {
@@ -299,18 +301,25 @@ async fn look(
                     let message = [ROOM, a, b, c, d, display];
                     tx.write_all(&message).await?;
                 }
-                Some(()) = taken.recv() => tx.write_all(&[TAKEN]).await?,
+                Some(()) = taken.recv() => {
+                    waiting.fetch_sub(1, Ordering::SeqCst);
+                    tx.write_all(&[TAKEN]).await?;
+                }
                 else => return Ok(()),
             }
         }
     };
     tokio::select! {
-        result = receive(&mut rx, show) => result,
+        result = receive(&mut rx, show, &waiting) => result,
         result = report => result,
     }
 }
 
-async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Piece>) -> Result<()> {
+async fn receive(
+    rx: &mut RecvStream,
+    show: mpsc::Sender<Piece>,
+    waiting: &AtomicUsize,
+) -> Result<()> {
     loop {
         let mut header = [0; 5];
         rx.read_exact(&mut header).await?;
@@ -318,6 +327,10 @@ async fn receive(rx: &mut RecvStream, show: mpsc::Sender<Piece>) -> Result<()> {
         let size = u32::from_be_bytes(size) as usize;
         if size > LARGEST_FRAME {
             return Err(Error::other("a picture is too large").into());
+        }
+        // Otherwise it could fill the memory here.
+        if key != SOUND && waiting.fetch_add(1, Ordering::SeqCst) >= UNTAKEN {
+            return Err(Error::other("too many pictures came at once").into());
         }
         let mut data = vec![0; size];
         rx.read_exact(&mut data).await?;
@@ -909,6 +922,36 @@ mod tests {
         timeout(Duration::from_secs(5), host.task).await???;
         assert_eq!(host.seen.log().last().unwrap(), "Left false");
         assert!(rooms.recv().await.is_none() && give.is_closed());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_floods_the_viewer_is_left() -> Result<()> {
+        let pair = pair().await?;
+        let (show, mut shown) = mpsc::channel(100);
+        let (_tell, taken) = mpsc::unbounded_channel();
+        let (_window, room) = watch::channel((800, 600, 0));
+        let flood = async {
+            let (mut tx, _rx) = pair.far.accept_bi().await?;
+            for _ in 0..20 {
+                // It may be closed before the last one.
+                let _ = write_piece(&mut tx, 0, &[7; 10]).await;
+            }
+            std::future::pending::<Result<()>>().await
+        };
+        let result = tokio::select! {
+            result = timeout(Duration::from_secs(5), look(&pair.near, show, taken, room)) => result?,
+            result = flood => return result,
+        };
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("too many pictures"));
+        let mut count = 0;
+        while shown.try_recv().is_ok() {
+            count += 1;
+        }
+        assert_eq!(count, UNTAKEN);
         Ok(())
     }
 

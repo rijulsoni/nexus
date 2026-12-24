@@ -12,7 +12,7 @@ use nexus_transport::{
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -354,11 +354,51 @@ enum Piece {
     Sound(Vec<u8>),
 }
 
+/// How much sound may wait for the page, in bytes: one second. A page that is out of sight may not
+/// ask for any, and then the sound is left out. Pictures are limited where they arrive.
+const MOST_SOUND: usize = 48_000 * 4;
+
+/// The way to the page.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+struct Give {
+    to: mpsc::UnboundedSender<Piece>,
+    sound: Arc<AtomicUsize>,
+}
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+impl Give {
+    // Both fail once the page is gone, and then the viewing ends too.
+    fn picture(&self, frame: Frame, taken: Taken) {
+        let _ = self.to.send(Piece::Picture(frame, taken));
+    }
+    fn sound(&self, sound: Vec<u8>) {
+        let size = sound.len();
+        if self.sound.load(Ordering::SeqCst) + size <= MOST_SOUND {
+            self.sound.fetch_add(size, Ordering::SeqCst);
+            let _ = self.to.send(Piece::Sound(sound));
+        }
+    }
+}
+
 /// Pictures and sound on their way to the page.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Pictures {
     next: mpsc::UnboundedReceiver<Piece>,
+    /// How much sound waits in `next`.
+    sound: Arc<AtomicUsize>,
     /// Those that the page has now.
     handed: Vec<Taken>,
+}
+
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn way() -> (Give, Pictures) {
+    let (to, next) = mpsc::unbounded_channel();
+    let sound = Arc::<AtomicUsize>::default();
+    let pictures = Pictures {
+        next,
+        sound: sound.clone(),
+        handed: Vec::new(),
+    };
+    (Give { to, sound }, pictures)
 }
 
 /// All pictures that are there, or the next one: for each a byte, 1 if it needs none before it,
@@ -381,7 +421,10 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
     let mut next = pictures.next.recv().await;
     while let Some(piece) = next {
         let (kind, data) = match piece {
-            Piece::Sound(sound) => (2, sound),
+            Piece::Sound(sound) => {
+                pictures.sound.fetch_sub(sound.len(), Ordering::SeqCst);
+                (2, sound)
+            }
             Piece::Picture(frame, taken) => {
                 pictures.handed.push(taken);
                 (frame.key.into(), frame.data)
@@ -577,12 +620,8 @@ mod live {
     pub fn look(handle: AppHandle, peer: String, room: Room, connection: Connection) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (id, stopped) = begin(&handle, &peer, Some(events), None)?;
-        let (give, next) = mpsc::unbounded_channel();
+        let (give, pictures) = super::way();
         let (window, room) = watch::channel(room);
-        let pictures = super::Pictures {
-            next,
-            handed: Vec::new(),
-        };
         if let Some(now) = handle
             .state::<App>()
             .control
@@ -603,9 +642,8 @@ mod live {
                         now.displays = (count, extra);
                     };
                 }
-                // Fails once the page is gone, and then this ends too.
-                Turn::Picture(frame, taken) => drop(give.send(Piece::Picture(frame, taken))),
-                Turn::Sound(sound) => drop(give.send(Piece::Sound(sound))),
+                Turn::Picture(frame, taken) => give.picture(frame, taken),
+                Turn::Sound(sound) => give.sound(sound),
                 Turn::Back { .. } => {}
             };
             let work = async {
@@ -945,6 +983,23 @@ mod tests {
             .checked_sub(RESPITE)
             .map(|when| ("B".into(), when));
         assert!(!state.was_stopped("B"));
+    }
+
+    #[test]
+    fn sound_that_nobody_asks_for_does_not_pile_up() {
+        let (give, mut pictures) = way();
+        for _ in 0..500 {
+            give.sound(vec![0; 3840]);
+        }
+        let mut waiting = 0;
+        while let Ok(Piece::Sound(sound)) = pictures.next.try_recv() {
+            pictures.sound.fetch_sub(sound.len(), Ordering::SeqCst);
+            waiting += sound.len();
+        }
+        assert_eq!(waiting, MOST_SOUND);
+        // There is room again.
+        give.sound(vec![0; 3840]);
+        assert!(pictures.next.try_recv().is_ok());
     }
 
     #[test]

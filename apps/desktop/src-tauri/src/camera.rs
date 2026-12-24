@@ -16,6 +16,8 @@ use tokio::sync::{mpsc, oneshot, Notify};
 
 /// More pictures than between two whole ones. Beyond that something is wrong.
 const MOST: usize = 600;
+/// The same in bytes, far more than two seconds of any camera.
+const MOST_DATA: usize = 32 * 1024 * 1024;
 const QUIET: Duration = Duration::from_secs(2);
 /// Pictures that may wait for the webcam, a third of a second.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
@@ -119,7 +121,13 @@ impl Camera {
             *at = Instant::now();
             return false;
         }
-        if picture.key || incoming.pictures.len() >= MOST {
+        let data: usize = incoming
+            .pictures
+            .iter()
+            .map(|(_, one)| one.data.len())
+            .sum();
+        let full = incoming.pictures.len() >= MOST || data + picture.data.len() > MOST_DATA;
+        if picture.key || full {
             incoming.pictures.clear();
         }
         if picture.key || !incoming.pictures.is_empty() {
@@ -540,6 +548,21 @@ mod tests {
         camera.over(1);
         assert_eq!(camera.message(5), Some(vec![]));
         assert!(camera.arrived("b", 2, picture(true, 7)));
+    }
+
+    #[test]
+    fn a_camera_cannot_fill_the_memory() {
+        let camera = Camera::default();
+        let large = |key| Frame {
+            key,
+            data: vec![0; MOST_DATA / 8],
+        };
+        camera.arrived("a", 1, large(true));
+        for _ in 0..40 {
+            camera.arrived("a", 1, large(false));
+            let now = camera.now();
+            assert!(now.incoming.as_ref().unwrap().pictures.len() <= 8);
+        }
     }
 
     #[tokio::test]
