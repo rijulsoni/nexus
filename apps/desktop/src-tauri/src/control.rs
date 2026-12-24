@@ -6,7 +6,7 @@ use crate::show;
 use crate::{split_permission, text, App, Reply};
 use nexus_control::{Button, Event, Frame};
 use nexus_transport::{
-    control::{Connection, Room, Taken},
+    control::{Connection, Quality, Room, Taken, View as Look},
     trust,
 };
 use serde::{Deserialize, Serialize};
@@ -109,7 +109,7 @@ struct Outgoing {
     displays: (u32, bool),
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
-    room: Option<watch::Sender<Room>>,
+    view: Option<watch::Sender<Look>>,
     stop: oneshot::Sender<()>,
 }
 #[derive(Clone, Serialize)]
@@ -306,11 +306,12 @@ pub async fn screen_start(
     app: State<'_, App>,
     fingerprint: String,
     room: Room,
+    quality: u8,
 ) -> Reply<()> {
     let connection = app
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
-    look(handle, fingerprint, room, connection)
+    look(handle, fingerprint, view(room, quality), connection)
 }
 
 /// What the user does in the picture of the other screen.
@@ -460,12 +461,17 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
     Ok(Response::new(message))
 }
 
-/// The page has a different number of pixels for the picture now.
+fn view(room: Room, quality: u8) -> Look {
+    let quality = Quality::from_number(quality);
+    Look { room, quality }
+}
+
+/// The page has a different number of pixels for the picture now, or another quality is wanted.
 #[tauri::command]
-pub fn screen_room(app: State<'_, App>, room: Room) {
+pub fn screen_room(app: State<'_, App>, room: Room, quality: u8) {
     let state = app.control.lock().unwrap();
-    if let Some(now) = state.outgoing.as_ref().and_then(|now| now.room.as_ref()) {
-        let _ = now.send(room);
+    if let Some(now) = state.outgoing.as_ref().and_then(|now| now.view.as_ref()) {
+        let _ = now.send(view(room, quality));
     }
 }
 
@@ -586,7 +592,7 @@ fn start(_: AppHandle, _: String, _: bool, _: Connection) -> Reply<()> {
     Err("not available".into())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn look(_: AppHandle, _: String, _: Room, _: Connection) -> Reply<()> {
+fn look(_: AppHandle, _: String, _: Look, _: Connection) -> Reply<()> {
     Err("Using another computer through its screen works only on macOS and Windows.".into())
 }
 /// Without an adapter nothing answers, so a request is refused after a while.
@@ -640,11 +646,11 @@ mod live {
         Ok(())
     }
 
-    pub fn look(handle: AppHandle, peer: String, room: Room, connection: Connection) -> Reply<()> {
+    pub fn look(handle: AppHandle, peer: String, view: Look, connection: Connection) -> Reply<()> {
         let (events, inbox) = mpsc::channel(QUEUE);
         let (id, stopped) = begin(&handle, &peer, Some(events), None)?;
         let (give, pictures) = super::way();
-        let (window, room) = watch::channel(room);
+        let (window, view) = watch::channel(view);
         if let Some(now) = handle
             .state::<App>()
             .control
@@ -653,7 +659,7 @@ mod live {
             .outgoing
             .as_mut()
         {
-            now.room = Some(window);
+            now.view = Some(window);
             now.pictures = Some(Arc::new(tokio::sync::Mutex::new(pictures)));
         }
         spawn(async move {
@@ -670,7 +676,7 @@ mod live {
                 Turn::Back { .. } => {}
             };
             let work = async {
-                match control::drive(&connection, Way::Screen(room), inbox, show).await {
+                match control::drive(&connection, Way::Screen(view), inbox, show).await {
                     Ok(()) => Ok("control ended".into()),
                     Err(error) => Err(text(error)),
                 }
@@ -707,7 +713,7 @@ mod live {
             input,
             displays: (0, false),
             pictures: None,
-            room: None,
+            view: None,
             stop,
         });
         Ok((state.last, stopped))

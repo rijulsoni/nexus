@@ -134,9 +134,9 @@ export const api = {
    * `SOUND`, and then what the other computer plays. More are
    * fetched only once it is done, so that they cannot pile up here. False ends it.
    */
-  async screenStart(fingerprint: string, room: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
-    if (isPreview) return (await import("./preview")).screen(fingerprint, room, onPicture);
-    await call<void>("screen_start", { fingerprint, room });
+  async screenStart(fingerprint: string, room: Room, quality: Quality, onPicture: (message: Uint8Array) => Promise<boolean>) {
+    if (isPreview) return (await import("./preview")).screen(fingerprint, room, quality, onPicture);
+    await call<void>("screen_start", { fingerprint, room, quality });
     for (;;) {
       const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
       if (!all.length) return;
@@ -144,7 +144,7 @@ export const api = {
     }
   },
   /** So the other computer sends just as many pixels as are seen here. */
-  screenRoom: (room: Room) => call<void>("screen_room", { room }),
+  screenRoom: (room: Room, quality: Quality) => call<void>("screen_room", { room, quality }),
   fullScreen: (on: boolean) => call<void>("full_screen", { on }),
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
@@ -229,6 +229,25 @@ export const api = {
 
 /** Width and height in pixels here, and the number of the display there, from 0. */
 export type Room = [number, number, number];
+/** Places in `QUALITIES`. The other computer knows them by these numbers. */
+export type Quality = 0 | 1 | 2;
+export const QUALITIES = [
+  ["Auto", "Clear on a good connection. On a slow one it blurs a little to stay quick"],
+  ["Sharp", "Stays clear on a slow connection too, but moves less smoothly there"],
+  ["Data saver", "For a hotspot. A smaller picture with about a fifth of the data"],
+] as const;
+const QUALITY = "nexus.quality";
+function qualities(): Record<string, Quality> {
+  try {
+    return JSON.parse(localStorage.getItem(QUALITY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+/** What was last chosen for the screen of that computer. */
+export const readQuality = (peer: string): Quality => qualities()[peer] ?? 0;
+export const writeQuality = (peer: string, quality: Quality) =>
+  localStorage.setItem(QUALITY, JSON.stringify({ ...qualities(), [peer]: quality }));
 /** The number of a display that the other computer adds, only to be shown here. */
 export const EXTRA = 255;
 export const SOUND = 2;

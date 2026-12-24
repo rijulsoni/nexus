@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, SOUND, type Passing } from "./api";
+import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Passing, type Quality } from "./api";
 import { NOT_ALLOWED } from "./Browse";
 import { Recorder, screenshot } from "./recorder";
 import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
@@ -30,6 +30,9 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
+  const [quality, setQuality] = useState(() => readQuality(peer));
+  // The same, for what runs outside of drawing.
+  const wanted = useRef(quality);
   const [hint, setHint] = useState<string>();
   /** The hint is about a file that can be shown. */
   const [saved, setSaved] = useState(false);
@@ -98,10 +101,19 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const ended = useRef(false);
   // The same number, for what runs outside of drawing.
   const display = useRef(0);
+  function fit() {
+    void api.screenRoom(roomIn(canvas.current!.parentElement!, display.current), wanted.current).catch(() => {});
+  }
+  function choose(next: Quality) {
+    wanted.current = next;
+    setQuality(next);
+    writeQuality(peer, next);
+    fit();
+  }
   function show(number: number) {
     display.current = number;
     setShown(number);
-    void api.screenRoom(roomIn(canvas.current!.parentElement!, number)).catch(() => {});
+    fit();
     canvas.current?.focus();
   }
 
@@ -155,7 +167,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const resized = new ResizeObserver(() => {
       if (canvas.current) place(canvas.current);
       clearTimeout(settling);
-      settling = setTimeout(() => started && void api.screenRoom(roomIn(view, display.current)).catch(() => {}), 200);
+      settling = setTimeout(() => started && canvas.current && fit(), 200);
     });
     resized.observe(view);
     let release: (() => void) | undefined;
@@ -190,7 +202,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, roomIn(view, display.current), async (picture) => {
+      api.screenStart(peer, roomIn(view, display.current), wanted.current, async (picture) => {
         if (current && picture[0] === SOUND) {
           speaker.add(picture.subarray(1));
           setHeard(true);
@@ -339,6 +351,19 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
                 >
                   {hidden ? "Show it there" : "Hide it there"}
                 </button>
+                <div className="quality" role="group" aria-label="Quality">
+                  <span>Quality</span>
+                  {QUALITIES.map(([label, about], number) => (
+                    <button
+                      key={label}
+                      title={about}
+                      aria-pressed={quality === number}
+                      onClick={() => choose(number as Quality)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

@@ -71,7 +71,7 @@ impl ScreenShare {
     pub fn resize(&self, room: Room) {
         wish(&self.0).room = Some(room);
     }
-    /// How much of the usual data each picture may take, up to 1. For slow networks.
+    /// How much of the usual data each picture may take. Less for slow networks.
     pub fn quality(&self, share: f32) {
         wish(&self.0).share = Some(share);
     }
