@@ -760,17 +760,26 @@ fn let_go(handle: &AppHandle) {
     nexus_platform::remove_display();
 }
 
-/// Files dropped on the window go to the phone while one is connected, or else to the computer. Closing the window
-/// keeps NEXUS in the menu bar.
+/// Files dropped on the window go to the computer whose screen it shows, or else to the phone while
+/// one is connected, or else to the computer. Closing the window keeps NEXUS in the menu bar.
 fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if tray::is_there(window.app_handle()) && window.hide().is_ok() {
             api.prevent_close();
         }
     }
-    let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event else {
+    let tauri::WindowEvent::DragDrop(event) = event else {
         return;
     };
+    let paths = match event {
+        tauri::DragDropEvent::Drop { paths, .. } => paths,
+        tauri::DragDropEvent::Enter { .. } => return files::dragged(window.app_handle(), true),
+        tauri::DragDropEvent::Leave => return files::dragged(window.app_handle(), false),
+        _ => return,
+    };
+    if files::dropped(window.app_handle(), paths) {
+        return;
+    }
     let (handle, paths) = (window.app_handle().clone(), paths.clone());
     tauri::async_runtime::spawn(async move {
         let app = handle.state::<App>();
@@ -979,6 +988,7 @@ fn main() {
             control::screen_room,
             files::files_status,
             files::files_send,
+            files::files_aim,
             files::files_look,
             files::files_get,
             files::power_ask,

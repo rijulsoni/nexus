@@ -15,7 +15,7 @@
 | Less data per picture on a slow network | Done: when pictures are shown late, each gets less data, down to a tenth, and more again once they are on time. Tested with a simulated network and the encoder of a Mac, not on a slow connection |
 | Quality | **More** has Auto, Sharp and Data saver, remembered for each computer and kept when the connection comes back. Auto blurs down to a tenth of the data on a slow network, Sharp only to half. Data saver takes a quarter of the data for each pixel, and at most 1600 pixels. With drawn moving pictures at 2560 × 1600 a Mac made 15.5 Mbit/s with Auto and 3.0 with Data saver. More data than Auto takes made nothing clearer. Both computers need this version. Not tried between two computers |
 | Other displays | Written for both systems. **Next display** shows the next one, and clicks land there. Only the switching itself is tested; never run with two real displays |
-| Sound | Written for both systems. It comes with the picture and can be muted, about 60 ms behind, and takes 1.5 Mbit/s while something plays. The Windows part is only compiled; never heard between two computers |
+| Sound | Written for both systems. It comes with the picture and can be muted, about 60 ms behind, and takes 1.5 Mbit/s while something plays. Muted, it is not sent, unless the screen is being recorded. The Windows part is only compiled; never heard between two computers |
 
 ## From another place
 

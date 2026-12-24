@@ -17,7 +17,7 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use tauri::{async_runtime::spawn, AppHandle, Manager, State};
+use tauri::{async_runtime::spawn, AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
@@ -40,6 +40,8 @@ struct Now {
     wanted: Vec<(Vec<u8>, String, Instant)>,
     /// Counts what was copied here, so that only the latest is sent on.
     copies: u64,
+    /// The computer whose screen fills the window, so files dropped there are for it.
+    aim: Option<String>,
 }
 struct Asked {
     id: u64,
@@ -364,6 +366,38 @@ pub async fn files_send(
         .map(|file| file.into_path().map_err(text))
         .collect::<Reply<Vec<_>>>()?;
     send(window.app_handle(), fingerprint, paths)
+}
+
+/// Files that are dropped on the window from now on are for that computer, or nobody in particular.
+#[tauri::command]
+pub fn files_aim(app: State<'_, App>, fingerprint: Option<String>) {
+    app.files.now().aim = fingerprint;
+}
+/// What the page learns when files are dragged over the window or dropped on it.
+#[derive(Clone, Serialize)]
+struct Dragged {
+    over: bool,
+    sent: bool,
+    error: Option<String>,
+}
+/// Files are dragged over the window, or not any more.
+pub fn dragged(handle: &AppHandle, over: bool) {
+    if handle.state::<App>().files.now().aim.is_some() {
+        let sent = false;
+        let error = None;
+        let _ = handle.emit("dragged", Dragged { over, sent, error });
+    }
+}
+/// Sends dropped files to the computer whose screen is shown. False if there is none.
+pub fn dropped(handle: &AppHandle, paths: &[PathBuf]) -> bool {
+    let Some(peer) = handle.state::<App>().files.now().aim.clone() else {
+        return false;
+    };
+    let error = send(handle, peer, paths.to_vec()).err();
+    let sent = error.is_none();
+    let over = false;
+    let _ = handle.emit("dragged", Dragged { over, sent, error });
+    true
 }
 
 /// Send files to a connected computer, unless others are on their way.

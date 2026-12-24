@@ -61,6 +61,7 @@ export type Files = {
   outgoing: Moving | null;
   ended: { peer: string; incoming: boolean; copied: boolean; count: number; error: string | null } | null;
 };
+export type Dragged = { over: boolean; sent: boolean; error: string | null };
 /** A camera or microphone of this computer. */
 export type Named = { id: string; name: string };
 /** Whose microphone is on, by fingerprint, and what happens here with the one that arrives. */
@@ -134,17 +135,17 @@ export const api = {
    * `SOUND`, and then what the other computer plays. More are
    * fetched only once it is done, so that they cannot pile up here. False ends it.
    */
-  async screenStart(fingerprint: string, room: Room, quality: Quality, onPicture: (message: Uint8Array) => Promise<boolean>) {
-    if (isPreview) return (await import("./preview")).screen(fingerprint, room, quality, onPicture);
-    await call<void>("screen_start", { fingerprint, room, quality });
+  async screenStart(fingerprint: string, room: Room, quality: Quality, quiet: boolean, onPicture: (message: Uint8Array) => Promise<boolean>) {
+    if (isPreview) return (await import("./preview")).screen(fingerprint, room, quality, quiet, onPicture);
+    await call<void>("screen_start", { fingerprint, room, quality, quiet });
     for (;;) {
       const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
       if (!all.length) return;
       for (const picture of split(all)) if (!(await onPicture(picture))) return;
     }
   },
-  /** So the other computer sends just as many pixels as are seen here. */
-  screenRoom: (room: Room, quality: Quality) => call<void>("screen_room", { room, quality }),
+  /** So the other computer sends just as many pixels as are seen here, and no sound if `quiet`. */
+  screenRoom: (room: Room, quality: Quality, quiet: boolean) => call<void>("screen_room", { room, quality, quiet }),
   fullScreen: (on: boolean) => call<void>("full_screen", { on }),
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
@@ -158,6 +159,18 @@ export const api = {
   unattendedSet: (fingerprint: string, on: boolean, prompt: boolean) =>
     call<Permission | null>("unattended_set", { fingerprint, on, prompt }),
   filesStatus: () => call<Files>("files_status"),
+  /** Files dropped on the window are for that computer, until it is null. */
+  filesAim: (fingerprint: string | null) => call<void>("files_aim", { fingerprint }),
+  /** Files are dragged over the window or were dropped on it, while `filesAim` has a computer. */
+  onDragged(tell: (dragged: Dragged) => void): () => void {
+    if (isPreview) {
+      const heard = (event: Event) => tell((event as CustomEvent<Dragged>).detail);
+      window.addEventListener("dragged", heard);
+      return () => window.removeEventListener("dragged", heard);
+    }
+    const stop = listen<Dragged>("dragged", (event) => tell(event.payload));
+    return () => void stop.then((unlisten) => unlisten());
+  },
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
   /** Turn the screen that is looked at black for whoever is there, or no more. */
   screenHide: (fingerprint: string, on: boolean) => call<void>("screen_hide", { fingerprint, on }),

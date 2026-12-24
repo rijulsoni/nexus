@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Passing, type Quality } from "./api";
+import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality } from "./api";
 import { NOT_ALLOWED } from "./Browse";
+import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
 import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
 
@@ -30,6 +31,50 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
   const [shown, setShown] = useState(0);
+  /** Files are held over the window. */
+  const [over, setOver] = useState(false);
+  /** Files that were dropped here are on their way, and what became of them. */
+  const [sending, setSending] = useState(false);
+  const [moving, setMoving] = useState<Files["outgoing"]>(null);
+  const [dropped, setDropped] = useState<string>();
+  useEffect(() => {
+    void api.filesAim(peer).catch(() => {});
+    const stop = api.onDragged(({ over, sent, error }) => {
+      setOver(over);
+      if (sent) setSending(true);
+      if (sent || over) setDropped(undefined);
+      if (error) setDropped(error);
+    });
+    return () => {
+      stop();
+      void api.filesAim(null).catch(() => {});
+    };
+  }, [peer]);
+  useEffect(() => {
+    if (!sending) return;
+    let current = true;
+    const look = async () => {
+      const files = await api.filesStatus().catch(() => undefined);
+      if (!current || !files) return;
+      setMoving(files.outgoing);
+      if (files.outgoing) return;
+      setSending(false);
+      const { ended } = files;
+      if (ended?.peer !== peer || ended.incoming) return;
+      setDropped(ended.error ? `The files were not sent: ${ended.error}.` : `${name} has ${count(ended.count)}.`);
+    };
+    void look();
+    const timer = setInterval(() => void look(), 400);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [sending, peer, name]);
+  useEffect(() => {
+    if (!dropped) return;
+    const timer = setTimeout(() => setDropped(undefined), 10_000);
+    return () => clearTimeout(timer);
+  }, [dropped]);
   const [quality, setQuality] = useState(() => readQuality(peer));
   // The same, for what runs outside of drawing.
   const wanted = useRef(quality);
@@ -86,6 +131,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       return tell(`It cannot record: ${String(why).replace(/\.$/, "")}.`);
     }
     recorder.current = mine;
+    // It has the sound even while it is muted here.
+    fit();
     setRecorded(0);
     // The screen may have ended while the file was made.
     if (ended.current) mine.stop();
@@ -97,12 +144,15 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     }
     recorder.current = undefined;
     setRecorded(undefined);
+    fit();
   }
   const ended = useRef(false);
   // The same number, for what runs outside of drawing.
   const display = useRef(0);
+  const quiet = () => sound.current?.needed === false;
   function fit() {
-    void api.screenRoom(roomIn(canvas.current!.parentElement!, display.current), wanted.current).catch(() => {});
+    if (!canvas.current) return;
+    void api.screenRoom(roomIn(canvas.current.parentElement!, display.current), wanted.current, quiet()).catch(() => {});
   }
   function choose(next: Quality) {
     wanted.current = next;
@@ -167,7 +217,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     const resized = new ResizeObserver(() => {
       if (canvas.current) place(canvas.current);
       clearTimeout(settling);
-      settling = setTimeout(() => started && canvas.current && fit(), 200);
+      settling = setTimeout(() => started && fit(), 200);
     });
     resized.observe(view);
     let release: (() => void) | undefined;
@@ -202,7 +252,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, roomIn(view, display.current), wanted.current, async (picture) => {
+      api.screenStart(peer, roomIn(view, display.current), wanted.current, quiet(), async (picture) => {
         if (current && picture[0] === SOUND) {
           speaker.add(picture.subarray(1));
           setHeard(true);
@@ -305,6 +355,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
             onClick={() => {
               sound.current?.mute(!muted);
               setMuted(!muted);
+              fit();
               canvas.current?.focus();
             }}
           >
@@ -372,7 +423,17 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />
-        {(state === "shown" || saved) && hint && (
+        {over && <p className="over">Drop to send to {name}</p>}
+        {sending && moving ? (
+          <p className="hint" role="status">
+            {moving.name === null
+              ? `Waiting for ${name} to accept the files`
+              : `${moving.paused ? "Paused:" : "Sending"} ${moving.name}, ${moving.percent}%`}
+            <button onClick={() => void api.filesStop(false).catch(() => {})}>Stop</button>
+          </p>
+        ) : dropped ? (
+          <p className="hint" role="status">{dropped}</p>
+        ) : (state === "shown" || saved) && hint && (
           <p className="hint" role="status">
             {hint}
             {saved && <button onClick={() => void api.recordShow().catch((why) => tell(String(why)))}>Show</button>}

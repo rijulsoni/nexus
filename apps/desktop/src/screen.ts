@@ -202,6 +202,11 @@ export class Sound {
     return this.context;
   }
 
+  /** Somebody hears it, or a recording has it. */
+  get needed() {
+    return !this.muted || this.tapped !== undefined;
+  }
+
   /** The sound for a recording, which has it even while it is muted here. */
   tap(): MediaStream {
     this.untap();
@@ -216,7 +221,7 @@ export class Sound {
 
   add(bytes: Uint8Array) {
     const length = Math.floor(bytes.length / 4);
-    if ((this.muted && !this.tapped) || !length) return;
+    if (!this.needed || !length) return;
     // Only now, because a computer that plays nothing needs none.
     const context = this.open();
     const now = context.currentTime;

@@ -24,13 +24,13 @@ use tokio::{
 
 /// 2 added the way back over an edge, 3 the screen, 4 the word that a picture was taken, and 5
 /// the room that the viewer has for it, 6 the choice of a display, 7 the top and bottom edges,
-/// 8 the quality of the screen.
-const VERSION: u32 = 8;
+/// 8 the quality of the screen, 9 that its sound is not wanted.
+const VERSION: u32 = 9;
 /// How many pictures may be on their way. More would pile up at a viewer that is too slow, and
 /// it would show what happened long ago. Fewer would wait for a distant one.
 const UNTAKEN: usize = 4;
 /// What the viewer writes: that it has taken a picture, or before its new width, height,
-/// display and quality.
+/// display, quality, and 1 if it wants no sound.
 const TAKEN: u8 = 1;
 const ROOM: u8 = 2;
 /// Instead of the 0 or 1 of a picture, in the other direction.
@@ -167,6 +167,8 @@ const SMALL: u32 = 1600;
 pub struct View {
     pub room: Room,
     pub quality: Quality,
+    /// Nobody hears the sound, so it need not be sent.
+    pub quiet: bool,
 }
 impl View {
     /// The room that the picture is made for.
@@ -351,10 +353,10 @@ async fn look(
         loop {
             tokio::select! {
                 Ok(()) = view.changed() => {
-                    let View { room, quality } = *view.borrow_and_update();
+                    let View { room, quality, quiet } = *view.borrow_and_update();
                     let (width, height, display) = room;
                     let ([a, b], [c, d]) = (width.to_be_bytes(), height.to_be_bytes());
-                    let message = [ROOM, a, b, c, d, display, quality as u8];
+                    let message = [ROOM, a, b, c, d, display, quality as u8, quiet.into()];
                     tx.write_all(&message).await?;
                 }
                 Some(()) = taken.recv() => {
@@ -428,13 +430,14 @@ fn understand(said: &mut Vec<u8>) -> Option<(usize, Option<View>)> {
                 taken += 1;
                 at += 1;
             }
-            [ROOM, a, b, c, d, display, quality, ..] => {
+            [ROOM, a, b, c, d, display, quality, quiet, ..] => {
                 let (width, height) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]));
                 view = Some(View {
                     room: (width, height, display),
                     quality: Quality::from_number(quality),
+                    quiet: quiet != 0,
                 });
-                at += 7;
+                at += 8;
             }
             [] | [ROOM, ..] => break,
             _ => return None,
@@ -462,6 +465,7 @@ async fn show(
     let mut pace = Pace::new(Instant::now());
     // What the network carries, and what the viewer wants of that.
     let (mut carried, mut quality) = (1., Quality::Auto);
+    let (mut quiet, mut room) = (false, None);
     let mut said = Vec::new();
     let mut more = [0; 64];
     loop {
@@ -473,8 +477,11 @@ async fn show(
                 let before = quality.share(carried);
                 carried = pace.shown(taken, Instant::now()).unwrap_or(carried);
                 if let Some(view) = view {
-                    quality = view.quality;
-                    (pictures.resize)(view.wanted());
+                    (quality, quiet) = (view.quality, view.quiet);
+                    let wanted = view.wanted();
+                    if room.replace(wanted) != Some(wanted) {
+                        (pictures.resize)(wanted);
+                    }
                 }
                 let share = quality.share(carried);
                 if share != before {
@@ -483,7 +490,10 @@ async fn show(
                 continue;
             }
             Some(sound) = pictures.sound.recv(), if sound => {
-                write_piece(&mut tx, SOUND, &sound).await?;
+                // Taken all the same, or it would be old once it is wanted again.
+                if !quiet {
+                    write_piece(&mut tx, SOUND, &sound).await?;
+                }
                 continue;
             }
             // Meanwhile the encoder waits, and leaves out what is no longer new.
@@ -895,6 +905,7 @@ mod tests {
         View {
             room,
             quality: Quality::Auto,
+            quiet: false,
         }
     }
 
@@ -954,6 +965,7 @@ mod tests {
             window.send(View {
                 room: (2560, 258, 1),
                 quality,
+                quiet: false,
             })?;
             assert_eq!(rooms.recv().await, Some(room));
             assert_eq!(shares.recv().await, Some(share));
@@ -993,6 +1005,19 @@ mod tests {
         // Sound does not wait for that.
         play.send(vec![1, 2, 3, 4]).await?;
         assert_eq!(shown.recv().await, Some(Turn::Sound(vec![1, 2, 3, 4])));
+        // Muted here, it stays there, and none of that comes later.
+        let mut view = auto((2560, 258, 1));
+        view.quiet = true;
+        window.send(view)?;
+        sleep(Duration::from_millis(100)).await;
+        play.send(vec![5; 4]).await?;
+        play.send(vec![6; 4]).await?;
+        sleep(Duration::from_millis(100)).await;
+        view.quiet = false;
+        window.send(view)?;
+        sleep(Duration::from_millis(100)).await;
+        play.send(vec![7; 4]).await?;
+        assert_eq!(shown.recv().await, Some(Turn::Sound(vec![7; 4])));
         late.unwrap().tell();
         assert!(matches!(shown.recv().await, Some(Turn::Picture(..))));
         for step in 1..=100 {
@@ -1055,9 +1080,18 @@ mod tests {
         // An upright phone or window keeps its shape.
         let quality = Quality::Saver;
         let room = (1000, 2000, 3);
-        assert_eq!(View { room, quality }.wanted(), (800, 1600, 3));
+        let small = |room| {
+            let quiet = false;
+            View {
+                room,
+                quality,
+                quiet,
+            }
+            .wanted()
+        };
+        assert_eq!(small(room), (800, 1600, 3));
         let room = (800, 600, 0);
-        assert_eq!(View { room, quality }.wanted(), room);
+        assert_eq!(small(room), room);
     }
 
     #[test]
@@ -1066,10 +1100,11 @@ mod tests {
         assert_eq!(understand(&mut said), Some((1, None)));
         said.extend([56, 1]);
         assert_eq!(understand(&mut said), Some((0, None)));
-        said.extend([2, TAKEN, TAKEN]);
+        said.extend([2, 1, TAKEN, TAKEN]);
         let view = View {
             room: (1920, 1080, 1),
             quality: Quality::Saver,
+            quiet: true,
         };
         assert_eq!(understand(&mut said), Some((2, Some(view))));
         assert!(said.is_empty());

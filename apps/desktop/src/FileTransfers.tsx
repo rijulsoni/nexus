@@ -11,7 +11,7 @@ function size(bytes: number) {
   }
   return `${unit && bytes < 10 ? bytes.toFixed(1) : Math.round(bytes)} ${units[unit]}`;
 }
-const count = (files: number) => (files === 1 ? "1 file" : `${files} files`);
+export const count = (files: number) => (files === 1 ? "1 file" : `${files} files`);
 
 /** Another computer wants to send files. Closing it in any way means no. */
 export function FilesQuestion(props: { asked: NonNullable<Files["asked"]>; name: string; onAnswered: () => void }) {

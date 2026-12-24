@@ -307,11 +307,12 @@ pub async fn screen_start(
     fingerprint: String,
     room: Room,
     quality: u8,
+    quiet: bool,
 ) -> Reply<()> {
     let connection = app
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
-    look(handle, fingerprint, view(room, quality), connection)
+    look(handle, fingerprint, view(room, quality, quiet), connection)
 }
 
 /// What the user does in the picture of the other screen.
@@ -461,17 +462,22 @@ pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
     Ok(Response::new(message))
 }
 
-fn view(room: Room, quality: u8) -> Look {
+fn view(room: Room, quality: u8, quiet: bool) -> Look {
     let quality = Quality::from_number(quality);
-    Look { room, quality }
+    Look {
+        room,
+        quality,
+        quiet,
+    }
 }
 
-/// The page has a different number of pixels for the picture now, or another quality is wanted.
+/// The page has a different number of pixels for the picture now, or another quality is wanted, or
+/// nobody hears the sound.
 #[tauri::command]
-pub fn screen_room(app: State<'_, App>, room: Room, quality: u8) {
+pub fn screen_room(app: State<'_, App>, room: Room, quality: u8, quiet: bool) {
     let state = app.control.lock().unwrap();
     if let Some(now) = state.outgoing.as_ref().and_then(|now| now.view.as_ref()) {
-        let _ = now.send(view(room, quality));
+        let _ = now.send(view(room, quality, quiet));
     }
 }
 

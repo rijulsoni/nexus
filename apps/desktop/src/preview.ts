@@ -60,8 +60,8 @@ let obs = false;
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
-export async function screen(peer: string, room: Room, quality: Quality, onPicture: (message: Uint8Array) => Promise<boolean>) {
-  ((window as unknown as { starts?: unknown[] }).starts ??= []).push([...room, quality]);
+export async function screen(peer: string, room: Room, quality: Quality, quiet: boolean, onPicture: (message: Uint8Array) => Promise<boolean>) {
+  ((window as unknown as { starts?: unknown[] }).starts ??= []).push([...room, quality, quiet]);
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
@@ -234,7 +234,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;
     case "screen_room":
-      ((window as unknown as { rooms?: unknown[] }).rooms ??= []).push([...(args.room as Room), args.quality]);
+      ((window as unknown as { rooms?: unknown[] }).rooms ??= []).push([...(args.room as Room), args.quality, args.quiet]);
       return;
     case "full_screen":
     case "open_screen_settings":
@@ -261,6 +261,15 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return null;
     case "files_status":
       return { ...files };
+    case "files_aim":
+      // window.dropFiles() stands for dropping files on the window.
+      Object.assign(window, {
+        dropFiles: () => {
+          if (args.fingerprint) moveFiles("outgoing", args.fingerprint);
+          window.dispatchEvent(new CustomEvent("dragged", { detail: { over: false, sent: true, error: null } }));
+        },
+      });
+      return;
     case "files_send":
       return moveFiles("outgoing", args.fingerprint);
     case "screenshot_save":
