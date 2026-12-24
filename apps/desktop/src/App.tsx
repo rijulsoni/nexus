@@ -217,6 +217,8 @@ export function App() {
           key={viewing}
           peer={viewing}
           name={nameOf(viewing)}
+          system={links[viewing]?.kind === "connected" ? links[viewing].system : undefined}
+          windows={status?.platform.startsWith("windows") ?? false}
           onClose={() => {
             setViewing(undefined);
             void refreshLinks();

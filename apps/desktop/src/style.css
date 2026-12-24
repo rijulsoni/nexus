@@ -399,8 +399,9 @@ html.overlay, html.overlay body { background: transparent; overflow: hidden; }
 .viewer .tools { position: relative; }
 .viewer .menu { position: absolute; z-index: 3; top: calc(100% + 8px); right: 0; display: grid; min-width: 246px; padding: 6px; border-radius: 12px; background: #1d2831; box-shadow: 0 10px 30px #0009; }
 .viewer .menu button { min-height: 34px; padding: 0 12px; background: none; text-align: left; justify-content: start; white-space: nowrap; }
-.viewer .quality { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid #ffffff1f; }
-.viewer .quality span { flex-basis: 100%; padding: 2px 12px; color: #9fb0bb; font-size: 12px; }
+.viewer .part { display: grid; margin-top: 6px; padding-top: 6px; border-top: 1px solid #ffffff1f; }
+.viewer .quality { display: flex; flex-wrap: wrap; gap: 4px; }
+.viewer .part span { flex-basis: 100%; padding: 2px 12px; color: #9fb0bb; font-size: 12px; }
 .viewer .quality button[aria-pressed="true"] { background: #3d505c; }
 .viewer .over { z-index: 2; place-self: stretch; display: grid; place-items: center; margin: 0; background: #0f1a22d9; border: 2px dashed #7fa3b5; font-size: 18px; font-weight: 600; pointer-events: none; }
 .viewer .hint button { min-height: 28px; margin-left: 10px; padding: 0 12px; background: #3d505c; color: #edf2f5; }

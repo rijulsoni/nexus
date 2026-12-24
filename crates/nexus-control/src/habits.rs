@@ -257,6 +257,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const A: u32 = 0x04;
+    const ESCAPE: u32 = 0x29;
 
     #[derive(Clone, Default)]
     struct Keys(Arc<Mutex<Vec<(u32, bool)>>>);
@@ -344,6 +345,13 @@ mod tests {
             (Mac, &[COMMAND, SHIFT, LEFT_ARROW], &[HOME, SHIFT]),
             (Mac, &[ALT, BACKSPACE], &[BACKSPACE, CONTROL]),
             (Mac, &[A], &[A]),
+            // What the viewer offers to press: Spotlight, Mission Control and Force Quit, and on a
+            // PC the switcher that stays open and the Task Manager.
+            (Windows, &[CONTROL, SPACE], &[SPACE, COMMAND]),
+            (Windows, &[COMMAND, UP_ARROW], &[UP_ARROW, CONTROL]),
+            (Windows, &[CONTROL, ALT, ESCAPE], &[ESCAPE, ALT, COMMAND]),
+            (Mac, &[CONTROL, ALT, TAB], &[TAB, CONTROL, ALT]),
+            (Mac, &[CONTROL, SHIFT, ESCAPE], &[ESCAPE, CONTROL, SHIFT]),
         ] {
             assert_eq!(arrives(from, chord), wanted, "{from:?} {chord:x?}");
         }

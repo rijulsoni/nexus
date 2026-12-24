@@ -1,4 +1,4 @@
-import { api, type Input, type Room } from "./api";
+import { api, type Input, type Room, type System } from "./api";
 
 /** Physical keys by their USB number, which means the same on every system. */
 const KEYS: Record<string, number> = {
@@ -254,6 +254,34 @@ export class Sound {
 
 export const FULL_SCREEN = "F11";
 const BUTTONS = ["left", "middle", "right"] as const;
+
+const [CONTROL, SHIFT, ALT, COMMAND] = [0xe0, 0xe1, 0xe2, 0xe3];
+const [ESCAPE, TAB, SPACE, UP] = [0x29, 0x2b, 0x2c, 0x52];
+/**
+ * What the computer here would take for itself, by the system there: a name, then the keys to press
+ * on a Mac here and on a PC here. Between a Mac and a PC the other side translates them, as it
+ * does with everything that is typed.
+ */
+export const SHORTCUTS: Record<System, { name: string; mac: number[]; pc: number[] }[]> = {
+  windows: [
+    { name: "Start menu", mac: [COMMAND, SPACE], pc: [COMMAND] },
+    { name: "Switch windows", mac: [CONTROL, ALT, TAB], pc: [CONTROL, ALT, TAB] },
+    { name: "Task Manager", mac: [CONTROL, SHIFT, ESCAPE], pc: [CONTROL, SHIFT, ESCAPE] },
+  ],
+  mac: [
+    { name: "Spotlight", mac: [COMMAND, SPACE], pc: [CONTROL, SPACE] },
+    { name: "Mission Control", mac: [CONTROL, UP], pc: [COMMAND, UP] },
+    { name: "Force Quit", mac: [COMMAND, ALT, ESCAPE], pc: [CONTROL, ALT, ESCAPE] },
+  ],
+};
+/** Presses them one after the other, and lets go in the opposite order. */
+export async function press(keys: number[]) {
+  const all = (down: boolean): Input[] => keys.map((usage) => ({ kind: "key", usage, down }));
+  await api.screenInput(all(true));
+  // Some shortcuts of a system are missed when they are too short.
+  await new Promise((done) => setTimeout(done, 60));
+  await api.screenInput(all(false).reverse());
+}
 
 /** Sends what is done on the canvas. Returns what ends it. */
 export function follow(canvas: HTMLCanvasElement): () => void {

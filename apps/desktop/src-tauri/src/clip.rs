@@ -166,6 +166,7 @@ mod live {
     pub fn welcome(handle: &AppHandle, peer: String, connection: Connection) {
         let sharing = handle.state::<App>().clip.sharing.clone();
         let handle = handle.clone();
+        crate::versions::met(&handle, &connection);
         spawn(async move {
             let allowed = || trust::get(&peer).is_ok() && !screen_locked();
             let write = |copied| match copied {
@@ -181,6 +182,9 @@ mod live {
                     // Fails only when the app ends.
                     let _ = pictures.send(stream);
                     return;
+                }
+                if kind == nexus_transport::about::KIND {
+                    return crate::versions::heard(&handle, &connection, stream);
                 }
                 if kind == nexus_transport::mic::KIND {
                     return crate::mic::arrived(&handle, peer.clone(), &connection, stream);

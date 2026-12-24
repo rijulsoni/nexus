@@ -25,7 +25,7 @@ use tokio::{
 /// 2 added the way back over an edge, 3 the screen, 4 the word that a picture was taken, and 5
 /// the room that the viewer has for it, 6 the choice of a display, 7 the top and bottom edges,
 /// 8 the quality of the screen, 9 that its sound is not wanted.
-const VERSION: u32 = 9;
+pub(crate) const VERSION: u32 = 9;
 /// How many pictures may be on their way. More would pile up at a viewer that is too slow, and
 /// it would show what happened long ago. Fewer would wait for a distant one.
 const UNTAKEN: usize = 4;

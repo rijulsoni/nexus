@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality } from "./api";
+import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality, type System } from "./api";
 import { NOT_ALLOWED } from "./Browse";
 import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
-import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
+import { follow, FULL_SCREEN, place, Player, press, roomIn, SHORTCUTS, Sound } from "./screen";
 
 /** How long a lost screen is waited for. */
 const PATIENCE = 10 * 60_000;
@@ -11,7 +11,7 @@ const PATIENCE = 10 * 60_000;
 const BUSY = 5;
 
 /** The screen of another computer, used as if one sat in front of it. */
-export function Viewer(props: { peer: string; name: string; onClose: () => void }) {
+export function Viewer(props: { peer: string; name: string; system?: System | null; windows: boolean; onClose: () => void }) {
   const { peer, name } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"asking" | "starting" | "shown" | "lost" | "over">("asking");
@@ -402,7 +402,20 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
                 >
                   {hidden ? "Show it there" : "Hide it there"}
                 </button>
-                <div className="quality" role="group" aria-label="Quality">
+                {props.system && (
+                  <div className="part" role="group" aria-label="Press there">
+                    <span>Press there</span>
+                    {SHORTCUTS[props.system].map((shortcut) => (
+                      <button
+                        key={shortcut.name}
+                        onClick={() => void press(props.windows ? shortcut.pc : shortcut.mac).catch(() => {})}
+                      >
+                        {shortcut.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="part quality" role="group" aria-label="Quality">
                   <span>Quality</span>
                   {QUALITIES.map(([label, about], number) => (
                     <button

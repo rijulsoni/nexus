@@ -16,6 +16,9 @@ let peers = empty ? [] : [hex(11)];
 let visible = false;
 let listening = false;
 let links: Record<string, unknown> = {};
+// ?version=older, newer or silent, and ?there=mac for a Mac at the other end.
+const there = new URLSearchParams(location.search);
+const about = { version: there.get("version"), system: there.get("version") === "silent" ? null : (there.get("there") ?? "windows") };
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; watching?: boolean; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 // Sample control: the other computer agrees after a moment. ?asked opens with its question.
@@ -78,7 +81,7 @@ export async function screen(peer: string, room: Room, quality: Quality, quiet: 
   (window as unknown as { drop: () => void }).drop = () => {
     control = { ...control, outgoing: null, note: { peer, text: "timed out", passing: "lost" } };
     links[peer] = { kind: "waiting", reason: "the other computer did not answer", retry: 1 };
-    setTimeout(() => (links[peer] = { kind: "connected", rtt: 1.234 }), 3000);
+    setTimeout(() => (links[peer] = { kind: "connected", rtt: 1.234, ...about }), 3000);
   };
   await draw(onPicture, 800, () => control.outgoing !== null);
   clearInterval(hum);
@@ -201,7 +204,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
           ? { kind: "waiting", reason: "the other computer did not answer", retry: 4 }
           : address.endsWith(".98")
             ? { kind: "ended", reason: "the other computer no longer trusts this one" }
-            : { kind: "connected", rtt: 1.234 };
+            : { kind: "connected", rtt: 1.234, ...about };
       }, 600);
       return;
     }

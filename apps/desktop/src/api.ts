@@ -12,9 +12,16 @@ export type Status = {
 export type Nearby = { name: string; address: string };
 export type Link =
   | { kind: "connecting" }
-  | { kind: "connected"; rtt: number | null }
+  | {
+      kind: "connected";
+      rtt: number | null;
+      /** Of NEXUS there. Control and the screen do not work if it is older or newer. If it is silent, it is older but they may. */
+      version?: "older" | "newer" | "silent" | null;
+      system?: System | null;
+    }
   | { kind: "waiting"; reason: string; retry: number }
   | { kind: "ended"; reason: string };
+export type System = "mac" | "windows";
 export type Power = "lock" | "sleep" | "restart";
 export type Phone =
   | { kind: "off" }

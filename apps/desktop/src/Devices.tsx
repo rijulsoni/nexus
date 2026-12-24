@@ -312,6 +312,17 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   }
 
   const other = label.name || "the other computer";
+  const version = link?.kind === "connected" ? link.version : undefined;
+  // Control and the screen would only be refused.
+  const apart = version === "older" || version === "newer";
+  const update =
+    version === "older"
+      ? `${sentence(other).slice(0, -1)} has an older NEXUS. Quit it there and install the new version to use Control and View screen.`
+      : version === "newer"
+        ? `This computer has an older NEXUS than ${other}. Quit it here and install the new version to use Control and View screen.`
+        : version === "silent"
+          ? `${sentence(other).slice(0, -1)} has an older NEXUS. Update it if something does not work.`
+          : undefined;
   const outgoing = control?.outgoing?.peer === focus ? control?.outgoing : undefined;
   const note = control?.note?.peer === focus ? control?.note : undefined;
   let title: string;
@@ -375,8 +386,12 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
         ? `${sentence(link.reason)} Trying again within ${Math.max(1, Math.ceil(link.retry))} s.`
         : link?.kind === "ended"
           ? sentence(link.reason)
+          : live && apart
+            ? update!
           : live && note
             ? sentence(note.text)
+          : update
+            ? update
           : incoming
             ? "The other computer opened this connection."
             : link?.kind === "connected" && link.rtt !== null
@@ -403,12 +418,16 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
                 Camera or mic
               </button>
             )}
-            <button className="quiet" onClick={() => props.onView(focus)}>
-              View screen
-            </button>
-            <button className="primary" onClick={() => void takeControl()}>
-              Control
-            </button>
+            {!apart && (
+              <>
+                <button className="quiet" onClick={() => props.onView(focus)}>
+                  View screen
+                </button>
+                <button className="primary" onClick={() => void takeControl()}>
+                  Control
+                </button>
+              </>
+            )}
           </>
         )}
       </>

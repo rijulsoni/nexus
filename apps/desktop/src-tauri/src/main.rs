@@ -8,6 +8,7 @@ mod mic;
 mod overlay;
 mod record;
 mod tray;
+mod versions;
 
 use nexus_core::config::{self, Config};
 use nexus_platform::startup;
@@ -56,6 +57,7 @@ struct App {
     mic: mic::Mic,
     clip: clip::Clip,
     files: files::Files,
+    versions: versions::Versions,
     record: record::Record,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
@@ -103,6 +105,9 @@ enum LinkView {
     /// `rtt` is in milliseconds, and absent when the other device opened the session.
     Connected {
         rtt: Option<f64>,
+        /// "older" or "newer" when control cannot work, "silent" when it is older but may.
+        version: Option<&'static str>,
+        system: Option<&'static str>,
     },
     Waiting {
         reason: String,
@@ -119,6 +124,8 @@ impl From<LinkState> for LinkView {
             LinkState::Connecting => Self::Connecting,
             LinkState::Connected(rtt) => Self::Connected {
                 rtt: Some(rtt.as_secs_f64() * 1000.),
+                version: None,
+                system: None,
             },
             LinkState::Waiting { reason, retry } => Self::Waiting {
                 reason,
@@ -320,9 +327,21 @@ fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
         .map(|(peer, link)| (peer.clone(), link.state.lock().unwrap().clone()))
         .collect();
     for peer in app.incoming.peers() {
-        views
-            .entry(peer)
-            .or_insert(LinkView::Connected { rtt: None });
+        views.entry(peer).or_insert(LinkView::Connected {
+            rtt: None,
+            version: None,
+            system: None,
+        });
+    }
+    for (peer, view) in &mut views {
+        if let LinkView::Connected {
+            version, system, ..
+        } = view
+        {
+            let connection = app.connection(peer);
+            (*version, *system) =
+                connection.map_or((None, None), |connection| app.versions.of(&connection));
+        }
     }
     views
 }

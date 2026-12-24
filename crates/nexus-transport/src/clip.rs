@@ -1,6 +1,6 @@
 //! Copied text and pictures between computers, over a session. Each message is a stream of its own, one at
 //! a time, so they arrive in order. A side sends them only after the other said that it shares.
-use super::{browse, camera, mic, transfer, Error, Result};
+use super::{about, browse, camera, mic, transfer, Error, Result};
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
@@ -94,7 +94,7 @@ async fn receive(connection: &Connection) -> Result<Got> {
     timeout(STEP, rx.read_exact(&mut first)).await??;
     // Messages here begin with the number of a field, which is none of these.
     let others = [transfer::KINDS, browse::KINDS, [camera::KIND, mic::KIND]];
-    if others.as_flattened().contains(&first[0]) {
+    if first[0] == about::KIND || others.as_flattened().contains(&first[0]) {
         return Ok(Got::Other(first[0], rx));
     }
     let rest = timeout(PICTURE_STEP, rx.read_to_end(LARGEST_PICTURE + EXTRA)).await??;
@@ -341,6 +341,41 @@ mod tests {
             }
             panic!("partners: {:?}", self.sharing.partners());
         }
+    }
+
+    #[tokio::test]
+    async fn computers_say_what_they_are_and_strange_streams_do_no_harm() -> Result<()> {
+        use about::About;
+        use nexus_control::habits::System;
+        let (near, far, _ends) = pair().await?;
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let sharing = Sharing::default();
+        sharing.set(true);
+        let work = tokio::spawn(async move {
+            let other = |kind, stream| tell.send((kind, stream)).unwrap();
+            sharing.run("peer", &far, || true, |_| {}, other).await;
+        });
+        // What a version that does not know a kind makes of it.
+        let mut strange = near.open_uni().await?;
+        strange.write_all(&[0x57, 0, 0, 0, 9, 1]).await?;
+        strange.finish()?;
+        let about = About {
+            version: 12,
+            system: Some(System::Windows),
+        };
+        about::tell(&near, about).await?;
+        let (kind, mut stream) = told.recv().await.unwrap();
+        assert_eq!(kind, about::KIND);
+        assert_eq!(about::read(&mut stream).await, Some(about));
+        assert!(about.compared().is_gt() && About::here().compared().is_eq());
+        let mut short = near.open_uni().await?;
+        short.write_all(&[about::KIND, 0]).await?;
+        short.finish()?;
+        let (_, mut stream) = told.recv().await.unwrap();
+        assert_eq!(about::read(&mut stream).await, None);
+        near.close(0u32.into(), b"");
+        work.await?;
+        Ok(())
     }
 
     #[tokio::test]

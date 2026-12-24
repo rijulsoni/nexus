@@ -1,0 +1,57 @@
+//! What each computer says about itself when a session opens, so that people hear of a version that
+//! does not fit before they use it. One short stream. Versions before this one ignore it.
+use super::{control, Result};
+use nexus_control::habits::System;
+use quinn::{Connection, RecvStream};
+use std::{cmp::Ordering, time::Duration};
+use tokio::time::timeout;
+
+/// How the stream begins.
+pub const KIND: u8 = b'V';
+const STEP: Duration = Duration::from_secs(10);
+/// Later versions may say more, but no more than this.
+const LONGEST: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct About {
+    /// Of the messages for control and the screen. Those must be equal.
+    pub version: u32,
+    pub system: Option<System>,
+}
+impl About {
+    pub fn here() -> Self {
+        Self {
+            version: control::VERSION,
+            system: System::here(),
+        }
+    }
+    /// How old the other one is, compared with this one.
+    pub fn compared(&self) -> Ordering {
+        self.version.cmp(&control::VERSION)
+    }
+}
+
+/// Tell the other computer about this one.
+pub async fn tell(connection: &Connection, about: About) -> Result<()> {
+    timeout(STEP, async {
+        let mut tx = connection.open_uni().await?;
+        let [a, b, c, d] = about.version.to_be_bytes();
+        let system = about.system.map_or(0, System::number) as u8;
+        tx.write_all(&[KIND, a, b, c, d, system]).await?;
+        tx.finish()?;
+        Ok(())
+    })
+    .await?
+}
+
+/// The rest of a stream that began with `KIND`. Absent when it makes no sense.
+pub async fn read(rx: &mut RecvStream) -> Option<About> {
+    let said = timeout(STEP, rx.read_to_end(LONGEST)).await.ok()?.ok()?;
+    let [a, b, c, d, system, ..] = said[..] else {
+        return None;
+    };
+    Some(About {
+        version: u32::from_be_bytes([a, b, c, d]),
+        system: System::from_number(system.into()),
+    })
+}

@@ -41,6 +41,10 @@ ALPN `nexus-session/1` uses the same framing, Envelope and ordering rules on one
 
 The listener checks trust before accepting and on every message. It keeps one session per certificate. Application close codes are 0 for a normal end, 1 when trust was removed and 2 when a newer session from the same device took over. The client does not retry after codes 1 and 2 or after a TLS rejection. Any other failure is retried after 1, 2, 4, 8, 16 and then 30 seconds, plus up to 25 percent. The delay resets once a session has lasted ten seconds.
 
+## Versions
+
+Once a session is open, each side sends one one-way stream: the byte `V`, the message version of `nexus-control/3` in four bytes, big-endian, and its system in one (1 Mac, 2 Windows, 0 unknown). More may follow in later versions. Versions before this one drop the stream and send none. The app then says which computer has to be updated before anyone presses **Control**.
+
 ## Copied text and pictures
 
 What is copied on one computer goes to the other on one-way QUIC streams of an authenticated session, one message per stream, in either direction. A message is `Sharing` (on or off), `Text` (UTF-8, at most 1 MiB) or `Picture` (PNG, at most 32 MiB). A version that does not know pictures drops them.
