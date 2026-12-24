@@ -39,6 +39,9 @@ const LARGEST_FRAME: usize = 8 * 1024 * 1024;
 const BEAT: Duration = Duration::from_millis(250);
 /// How long keys can stay pressed after the controlling computer vanishes.
 const SILENCE: Duration = Duration::from_millis(1500);
+/// Reasons that pass: the network was gone for a moment, or control only just ended.
+pub const WENT_SILENT: &str = "the controlling computer stopped answering";
+pub const BUSY: &str = "someone else controls that computer";
 /// How long a person has to answer.
 const DECISION: Duration = Duration::from_secs(60);
 
@@ -478,7 +481,7 @@ pub async fn host<I: Injector>(
         if !allowed() {
             return Err("the other computer does not allow control now".to_owned());
         }
-        let turn = owner.claim().ok_or("someone else controls that computer")?;
+        let turn = owner.claim().ok_or(BUSY)?;
         let agreed = tokio::select! {
             agreed = timeout(DECISION, approve(Wish { screen: request.screen })) => agreed.unwrap_or(false),
             _ = connection.closed() => false,
@@ -542,7 +545,7 @@ pub async fn host<I: Injector>(
     let actions = async {
         loop {
             match timeout(SILENCE, read::<Action>(&mut rx)).await {
-                Err(_) => return Err("the controlling computer stopped answering".to_owned()),
+                Err(_) => return Err(WENT_SILENT.to_owned()),
                 Ok(Ok(action)) => {
                     let mut lease = lock();
                     lease.apply(action)?;

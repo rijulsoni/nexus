@@ -116,6 +116,27 @@ struct Outgoing {
 struct Note {
     peer: String,
     text: String,
+    /// Set if asking again may help.
+    passing: Option<Passing>,
+}
+/// Why control ended, if nobody wanted that.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Passing {
+    /// The connection broke, or was gone for a moment.
+    Lost,
+    /// The other computer may still be letting go of what was before.
+    Busy,
+}
+impl Passing {
+    fn of(text: &str, closed: bool) -> Option<Self> {
+        use nexus_transport::control::{BUSY, WENT_SILENT};
+        match text {
+            BUSY => Some(Self::Busy),
+            WENT_SILENT => Some(Self::Lost),
+            _ => closed.then_some(Self::Lost),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -343,6 +364,7 @@ pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
             state.note = Some(Note {
                 peer: outgoing.peer,
                 text,
+                passing: None,
             });
             let _ = outgoing.stop.send(());
         }
@@ -608,6 +630,7 @@ mod live {
                     &handle,
                     id,
                     peer,
+                    &connection,
                     stopped,
                     drive(&handle, id, side, &connection),
                 )
@@ -652,7 +675,7 @@ mod live {
                     Err(error) => Err(text(error)),
                 }
             };
-            finish(&handle, id, peer, stopped, work).await;
+            finish(&handle, id, peer, &connection, stopped, work).await;
         });
         Ok(())
     }
@@ -704,6 +727,7 @@ mod live {
         handle: &AppHandle,
         id: u64,
         peer: String,
+        connection: &Connection,
         stopped: oneshot::Receiver<()>,
         work: impl std::future::Future<Output = Reply<String>>,
     ) {
@@ -716,7 +740,12 @@ mod live {
         state.outgoing.take_if(|outgoing| outgoing.id == id);
         if let Some(result) = result {
             let text = result.unwrap_or_else(|reason| reason);
-            state.note = Some(Note { peer, text });
+            let passing = Passing::of(&text, connection.close_reason().is_some());
+            state.note = Some(Note {
+                peer,
+                text,
+                passing,
+            });
         }
     }
 
@@ -983,6 +1012,16 @@ mod tests {
             .checked_sub(RESPITE)
             .map(|when| ("B".into(), when));
         assert!(!state.was_stopped("B"));
+    }
+
+    #[test]
+    fn only_what_nobody_wanted_passes() {
+        use nexus_transport::control::{BUSY, WENT_SILENT};
+        assert_eq!(Passing::of(BUSY, false), Some(Passing::Busy));
+        assert_eq!(Passing::of(WENT_SILENT, false), Some(Passing::Lost));
+        assert_eq!(Passing::of("timed out", true), Some(Passing::Lost));
+        let stopped = "control was stopped on the other computer";
+        assert_eq!(Passing::of(stopped, false), None);
     }
 
     #[test]

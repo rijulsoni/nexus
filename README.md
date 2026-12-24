@@ -100,7 +100,7 @@ On the receiving Mac, run `nexus session listen 49048`. On the other Mac, run `n
 
 To skip the file transfer, run `nexus pair listen 49049 <their-fingerprint>` on one Mac and `nexus pair connect <host:49049> <their-fingerprint>` on the other, then type `APPROVE` on both. Unanswered prompts expire after 110 seconds. Pairing runs over mutual TLS, and each Mac accepts only the device whose fingerprint was entered, so nobody else on the network can approve in its place.
 
-`nexus session watch <host:49048> <fingerprint>` opens a session and keeps it open. It sends a heartbeat every second. After a lost connection it retries with growing delays, from 1 to about 30 seconds, and looks the address up again each time. It stops for good when either side removes trust. Sessions carry heartbeats only, and reconnecting never restores remote control. Automated tests cover this on one machine; no two-Mac test has run yet.
+`nexus session watch <host:49048> <fingerprint>` opens a session and keeps it open. It sends a heartbeat every second. After a lost connection it retries with growing delays, from 1 to about 10 seconds, and looks the address up again each time. It stops for good when either side removes trust. Sessions carry heartbeats only, and reconnecting never restores remote control. Automated tests cover this on one machine; no two-Mac test has run yet.
 
 ## Try HyperShare Input Lab on macOS
 

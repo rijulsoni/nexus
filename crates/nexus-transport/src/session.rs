@@ -37,7 +37,7 @@ const PACE: Pace = Pace {
     heartbeat: Duration::from_secs(1),
     silence: Duration::from_secs(5),
     first_retry: Duration::from_secs(1),
-    longest_retry: Duration::from_secs(30),
+    longest_retry: Duration::from_secs(10),
     stable: Duration::from_secs(10),
 };
 
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn retries_slow_down_to_the_limit() {
-        for (failures, seconds) in [(0, 1), (1, 2), (4, 16), (5, 30), (u32::MAX, 30)] {
+        for (failures, seconds) in [(0, 1), (1, 2), (3, 8), (4, 10), (u32::MAX, 10)] {
             let delay = backoff(PACE, failures).as_secs_f64();
             let base = f64::from(seconds);
             assert!((base..=base * 1.25).contains(&delay), "{failures}: {delay}");

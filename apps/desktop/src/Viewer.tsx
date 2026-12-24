@@ -1,14 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, SOUND } from "./api";
+import { api, EXTRA, SOUND, type Passing } from "./api";
 import { NOT_ALLOWED } from "./Browse";
 import { Recorder, screenshot } from "./recorder";
 import { follow, FULL_SCREEN, place, Player, roomIn, Sound } from "./screen";
+
+/** How long a lost screen is waited for. */
+const PATIENCE = 10 * 60_000;
+/** How often a computer may say that it is still busy with what was before. */
+const BUSY = 5;
 
 /** The screen of another computer, used as if one sat in front of it. */
 export function Viewer(props: { peer: string; name: string; onClose: () => void }) {
   const { peer, name } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [state, setState] = useState<"asking" | "starting" | "shown" | "over">("asking");
+  const [state, setState] = useState<"asking" | "starting" | "shown" | "lost" | "over">("asking");
+  /** Counts how often it was asked for. */
+  const [attempt, setAttempt] = useState(0);
+  /** It was allowed once, so a lost connection is no reason to end. */
+  const granted = useRef(false);
+  /** Since when it is gone. Absent while it is shown. */
+  const lost = useRef<number>(undefined);
+  const busy = useRef(0);
   const [reason, setReason] = useState<string>();
   const [full, setFull] = useState(false);
   const [flow, setFlow] = useState("");
@@ -28,6 +40,8 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
   const recorder = useRef<Recorder>(undefined);
   const [hidden, setHidden] = useState(false);
   const [hiding, setHiding] = useState(false);
+  /** Hidden, or to be hidden again once the screen is back. */
+  const dark = useRef(false);
   useEffect(() => {
     if (!hint) return;
     const timer = setTimeout(() => setHint(undefined), 10_000);
@@ -98,9 +112,11 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     try {
       await api.screenHide(peer, on);
       setHidden(on);
+      dark.current = on;
       tell(on ? `The screen of ${name} is black there, and its keyboard and mouse do nothing. It shows again when you end this.` : undefined);
     } catch (why) {
       const text = String(why);
+      if (on) dark.current = false;
       tell(
         text === NOT_ALLOWED
           ? `First turn on “It may use this computer without asking” for this computer, in NEXUS on ${name}.`
@@ -130,9 +146,7 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
 
   useEffect(() => {
     if (!canvas.current) return;
-    display.current = 0;
     ended.current = false;
-    setShown(0);
     const view = canvas.current.parentElement!;
     let current = true;
     let started = false;
@@ -145,14 +159,17 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     });
     resized.observe(view);
     let release: (() => void) | undefined;
-    const over = (why?: string) => {
+    const over = (why?: string, passing?: Passing | null) => {
       if (!current) return;
       current = false;
       ended.current = true;
       recorder.current?.stop();
       release?.();
       setReason(why);
-      setState("over");
+      setHidden(false);
+      const again = granted.current && passing && (passing === "lost" || busy.current++ < BUSY);
+      if (again) lost.current ??= Date.now();
+      setState(again ? "lost" : "over");
     };
     const player = new Player(
       canvas.current,
@@ -160,7 +177,10 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         recorder.current?.shown();
         if (!current || release || !canvas.current) return;
         setState("shown");
+        lost.current = undefined;
+        busy.current = 0;
         release = follow(canvas.current);
+        if (dark.current) void hide(true);
       },
       (why) => {
         void api.controlLeave();
@@ -170,15 +190,16 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, roomIn(view), async (picture) => {
+      api.screenStart(peer, roomIn(view, display.current), async (picture) => {
         if (current && picture[0] === SOUND) {
           speaker.add(picture.subarray(1));
           setHeard(true);
         } else if (current) await player.add(picture);
         return current;
-      }).catch((why) => over(String(why)));
+      }).catch((why) => over(String(why), "lost"));
     });
     const speaker = new Sound();
+    speaker.mute(sound.current?.muted ?? false);
     sound.current = speaker;
     let before = { at: performance.now(), shown: 0 };
     const timer = setInterval(() => {
@@ -193,13 +214,16 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
         if (outgoing?.peer === peer && outgoing.screen) {
           setDisplays(outgoing.displays ?? 1);
           setExtra(outgoing.extra ?? false);
+          if (outgoing.granted) granted.current = true;
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
         } else {
-          over(note?.peer === peer ? note.text : undefined);
+          if (note?.peer === peer) over(note.text, note.passing);
+          else over();
         }
       }, () => {});
     }, 700);
     return () => {
+      const going = started && current;
       current = false;
       ended.current = true;
       recorder.current?.stop();
@@ -210,20 +234,48 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
       release?.();
       player.close();
       speaker.close();
-      if (started) void api.controlLeave();
+      if (going) void api.controlLeave();
     };
-  }, [peer]);
+  }, [peer, attempt]);
+
+  /** Asks again. The other computer decides anew, so without its standing yes someone answers there. */
+  function ask() {
+    setState("asking");
+    setAttempt((now) => now + 1);
+  }
+  useEffect(() => {
+    if (state !== "lost") return;
+    let waiting = true;
+    const end = (why: string) => {
+      setReason(why);
+      setState("over");
+    };
+    const timer = setInterval(async () => {
+      const links = await api.links().catch(() => undefined);
+      if (!waiting) return;
+      const link = links?.[peer];
+      if (link?.kind === "connected") ask();
+      else if (link?.kind === "ended") end(link.reason);
+      else if (Date.now() - lost.current! > PATIENCE) end("the connection did not come back");
+    }, 500);
+    return () => {
+      waiting = false;
+      clearInterval(timer);
+    };
+  }, [state, peer]);
 
   const title = {
-    asking: `Asking ${name}`,
+    asking: lost.current ? "Opening the screen again" : `Asking ${name}`,
     starting: "Waiting for the picture",
     shown: name,
+    lost: "Connection lost",
     over: "Not connected to the screen",
   }[state];
   const detail = {
-    asking: "Press Allow there. The question stays open for a minute.",
+    asking: lost.current ? "If it asks there, someone has to press Allow." : "Press Allow there. The question stays open for a minute.",
     starting: "This takes a moment.",
     shown: "",
+    lost: "The screen comes back by itself once the computers are connected again.",
     over: reason ? reason[0].toUpperCase() + reason.slice(1).replace(/\.$/, "") + "." : "It has ended.",
   }[state];
 
@@ -305,6 +357,20 @@ export function Viewer(props: { peer: string; name: string; onClose: () => void 
           <div className="wait" role="status">
             <h2>{title}</h2>
             <p>{detail}</p>
+            {state === "over" && (
+              <button
+                onClick={() => {
+                  // From the beginning.
+                  granted.current = dark.current = false;
+                  lost.current = undefined;
+                  busy.current = display.current = 0;
+                  setShown(0);
+                  ask();
+                }}
+              >
+                Try again
+              </button>
+            )}
           </div>
         )}
       </div>

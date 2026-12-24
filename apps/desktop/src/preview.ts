@@ -60,7 +60,8 @@ let obs = false;
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
 
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
-export async function screen(peer: string, _: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
+export async function screen(peer: string, room: Room, onPicture: (message: Uint8Array) => Promise<boolean>) {
+  ((window as unknown as { starts?: Room[] }).starts ??= []).push(room);
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
@@ -73,6 +74,12 @@ export async function screen(peer: string, _: Room, onPicture: (message: Uint8Ar
     for (let at = 0; at < 960; at++) values.setInt16(at * 2, Math.sin((Math.floor(at / 2) / 480) * 2 * Math.PI * 2) * 300, true);
     void onPicture(message);
   }, 10);
+  // Loses the connection for three seconds, when called from the console.
+  (window as unknown as { drop: () => void }).drop = () => {
+    control = { ...control, outgoing: null, note: { peer, text: "timed out", passing: "lost" } };
+    links[peer] = { kind: "waiting", reason: "the other computer did not answer", retry: 1 };
+    setTimeout(() => (links[peer] = { kind: "connected", rtt: 1.234 }), 3000);
+  };
   await draw(onPicture, 800, () => control.outgoing !== null);
   clearInterval(hum);
 }

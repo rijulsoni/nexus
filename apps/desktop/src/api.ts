@@ -40,8 +40,10 @@ export type Control = {
   watched: boolean;
   /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
   outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean } | null;
-  note: { peer: string; text: string } | null;
+  /** `passing` is set if nobody wanted the end, so that asking again may help. */
+  note: { peer: string; text: string; passing?: Passing | null } | null;
 };
+export type Passing = "lost" | "busy";
 export type Clip = {
   supported: boolean;
   on: boolean;
