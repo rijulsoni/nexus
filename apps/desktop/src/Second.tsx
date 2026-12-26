@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, EXTRA, readLabels, readQuality, readSecond } from "./api";
-import { follow, FULL_SCREEN, place, Player, roomIn } from "./screen";
+import { enlarge, follow, FULL_SCREEN, place, Player, roomIn, ZOOMS, type Zoom } from "./screen";
 
 /** Another display of the computer whose screen the main window shows. It closes with that. */
 export function Second() {
@@ -9,6 +9,7 @@ export function Second() {
   const [displays, setDisplays] = useState(1);
   const [shown, setShown] = useState(false);
   const [full, setFull] = useState(false);
+  const [zoom, setZoom] = useState<Zoom>(1);
   const [error, setError] = useState<string>();
   const [number, setNumber] = useState(readSecond);
   // The same, for what runs outside of drawing.
@@ -23,7 +24,7 @@ export function Second() {
     let settling: ReturnType<typeof setTimeout> | undefined;
     let quality: ReturnType<typeof readQuality> = 0;
     fit.current = () => {
-      if (started && current) void api.screenRoom(roomIn(view, display.current), quality, true).catch(() => {});
+      if (started && current) void api.screenRoom(roomIn(canvas.current!, display.current), quality, true).catch(() => {});
     };
     const resized = new ResizeObserver(() => {
       if (canvas.current) place(canvas.current);
@@ -56,7 +57,7 @@ export function Second() {
         setDisplays(outgoing.displays ?? 1);
         quality = readQuality(outgoing.peer);
         started = true;
-        await api.screenMore(roomIn(view, display.current), quality, async (picture) => {
+        await api.screenMore(roomIn(canvas.current!, display.current), quality, async (picture) => {
           if (current) await player.add(picture);
           return current;
         });
@@ -96,6 +97,13 @@ export function Second() {
     fit.current();
     canvas.current?.focus();
   }
+  function magnify() {
+    const larger = ZOOMS[(ZOOMS.indexOf(zoom) + 1) % ZOOMS.length];
+    enlarge(canvas.current!, larger);
+    setZoom(larger);
+    fit.current();
+    canvas.current?.focus();
+  }
   const which = number === EXTRA ? "Extra display" : `Display ${number + 1}`;
 
   return (
@@ -103,6 +111,9 @@ export function Second() {
       <header>
         <strong className="grow">{which} of {name}</strong>
         {shown && !error && displays > 1 && number !== EXTRA && <button onClick={next}>Next display</button>}
+        {shown && !error && (
+          <button title="Move the pointer to an edge to see the rest" onClick={magnify}>Zoom {zoom * 100}%</button>
+        )}
         {shown && !error && (
           <button
             title="F11"

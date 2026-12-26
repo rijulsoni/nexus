@@ -84,7 +84,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 ### History
 
-- The app notes on this computer when another one connects, sees or controls it, looks through its folders, asks for files, or locks, sleeps, restarts or hides it, and which files were sent either way. The names of up to five files are kept with each entry. What is typed or copied is never noted, nor what a phone does.
+- The app notes on this computer when another one connects, sees or controls it, looks through its folders, asks for files, or locks, sleeps, restarts or hides it, and which files were sent either way. The names of up to five files are kept with each entry. A phone is noted in the same way, under the name it gives itself, but not each click or app it opens. What is typed or copied is never noted.
 - It is a plain file next to the settings, `history.jsonl`, that on macOS only this user can read. It is not sent anywhere, and older entries are dropped once it is larger than 512 KB.
 - It helps to notice something, but it proves nothing. A computer that may control this one can clear it, and so can any program of the same user.
 

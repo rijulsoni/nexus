@@ -1,4 +1,4 @@
-import { api, type Input, type Room, type System } from "./api";
+import { api, EXTRA, type Input, type Room, type System } from "./api";
 
 /** Physical keys by their USB number, which means the same on every system. */
 const KEYS: Record<string, number> = {
@@ -23,29 +23,88 @@ export function usageOf(code: string): number | undefined {
   return KEYS[code];
 }
 
-/** How many pixels of the display the picture can have. */
-export function roomIn(box: Element, display = 0): Room {
-  const { width, height } = box.getBoundingClientRect();
-  return [Math.floor(width * devicePixelRatio), Math.floor(height * devicePixelRatio), display];
+/** How much larger than the window the picture can be. */
+export const ZOOMS = [1, 1.5, 2, 3] as const;
+export type Zoom = (typeof ZOOMS)[number];
+/** What is seen of a larger picture: which part of it is in the middle, from 0 to 1. */
+type Part = { zoom: Zoom; x: number; y: number };
+const parts = new WeakMap<HTMLCanvasElement, Part>();
+const WHOLE: Part = { zoom: 1, x: 0.5, y: 0.5 };
+
+/**
+ * How many pixels of the display the picture can have. An enlarged one gets more, so that its text
+ * is sharp. A display that is only for this window is as large as the window, and stays so.
+ */
+export function roomIn(canvas: HTMLCanvasElement, display: number): Room {
+  const zoom = display === EXTRA ? 1 : (parts.get(canvas) ?? WHOLE).zoom;
+  const [width, height] = pixels(canvas);
+  return [Math.floor(width * zoom), Math.floor(height * zoom), display];
+}
+/** Of the place for the picture. */
+function pixels(canvas: HTMLCanvasElement): [number, number] {
+  const { width, height } = canvas.parentElement!.getBoundingClientRect();
+  return [Math.floor(width * devicePixelRatio), Math.floor(height * devicePixelRatio)];
+}
+
+/** Makes the picture larger or smaller, around what is in the middle now. */
+export function enlarge(canvas: HTMLCanvasElement, zoom: Zoom) {
+  parts.set(canvas, zoom === 1 ? WHOLE : { ...(parts.get(canvas) ?? WHOLE), zoom });
+  place(canvas);
 }
 
 /**
- * Centres the picture in its parent, as large as it can be. One that nearly fits already is not
+ * Centres the picture in its parent, as large as it can be, or the chosen part of a larger one. One that nearly fits already is not
  * scaled at all, and begins on a whole pixel: anything else blurs text.
  */
 export function place(canvas: HTMLCanvasElement) {
-  const [width, height] = roomIn(canvas.parentElement!);
+  const [width, height] = pixels(canvas);
+  const part = parts.get(canvas) ?? WHOLE;
   let scale = Math.min(width / canvas.width, height / canvas.height);
   if (scale >= 1 && scale < 1.02) scale = 1;
-  const middle = (free: number) => css(Math.max(0, Math.floor(free / 2)));
+  scale *= part.zoom;
+  // No further than its edges.
+  const from = (free: number, size: number, at: number) =>
+    css(Math.floor(free >= 0 ? free / 2 : Math.min(0, Math.max(free, (free + size) / 2 - at * size))));
   const css = (pixels: number) => `${pixels / devicePixelRatio}px`;
   const [w, h] = [canvas.width * scale, canvas.height * scale];
   Object.assign(canvas.style, {
     width: css(w),
     height: css(h),
-    left: middle(width - w),
-    top: middle(height - h),
+    left: from(width - w, w, part.x),
+    top: from(height - h, h, part.y),
   });
+}
+
+/** How near to an edge the pointer moves an enlarged picture, as a part of the window. */
+const BAND = 0.1;
+/** How fast it moves at the very edge, in windows a second. */
+const SPEED = 1.1;
+
+/** Moves the picture by so many windows. False if it does not go further there. */
+function shift(canvas: HTMLCanvasElement, x: number, y: number): boolean {
+  const part = parts.get(canvas);
+  if (!part) return false;
+  const view = canvas.parentElement!.getBoundingClientRect();
+  const area = canvas.getBoundingClientRect();
+  const along = (at: number, by: number, room: number, size: number) => {
+    const half = room / size / 2;
+    return half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, Math.min(1 - half, Math.max(half, at)) + (by * room) / size));
+  };
+  const next = {
+    ...part,
+    x: along(part.x, x, view.width, area.width),
+    y: along(part.y, y, view.height, area.height),
+  };
+  if (next.x === part.x && next.y === part.y) return false;
+  parts.set(canvas, next);
+  place(canvas);
+  return true;
+}
+/** Which way the pointer pushes the picture there, from -1 to 1. */
+function push(at: number, from: number, size: number): number {
+  const share = (at - from) / size;
+  if (share < BAND) return Math.max(-1, share / BAND - 1);
+  return share > 1 - BAND ? Math.min(1, (share - 1) / BAND + 1) : 0;
 }
 
 /** After so many pictures the decoder is known to work. */
@@ -318,6 +377,28 @@ export function follow(canvas: HTMLCanvasElement, display: () => number): () => 
       y: share(event.clientY - area.top, area.height),
     });
   }
+  // While the pointer is near an edge, an enlarged picture moves under it.
+  let near: PointerEvent | undefined;
+  let frame = 0;
+  let then = 0;
+  function glide(now: number) {
+    frame = 0;
+    if (!near) return;
+    const view = canvas.parentElement!.getBoundingClientRect();
+    const [x, y] = [push(near.clientX, view.left, view.width), push(near.clientY, view.top, view.height)];
+    const step = (SPEED * Math.min(50, then ? now - then : 0)) / 1000;
+    if (!x && !y) return void (then = 0);
+    // The first time only says when it began.
+    if (then && !shift(canvas, x * step, y * step)) return void (then = 0);
+    if (then) point(near);
+    then = now;
+    frame = requestAnimationFrame(glide);
+  }
+  function watch(event?: PointerEvent) {
+    near = event;
+    if (!event) then = 0;
+    else if (!frame && parts.get(canvas)?.zoom) frame = requestAnimationFrame(glide);
+  }
   function key(usage: number, down: boolean) {
     if (down) keys.add(usage);
     else if (!keys.delete(usage)) return;
@@ -339,7 +420,8 @@ export function follow(canvas: HTMLCanvasElement, display: () => number): () => 
   }
 
   const on = { signal: end.signal };
-  canvas.addEventListener("pointermove", point, on);
+  canvas.addEventListener("pointermove", (event) => (point(event), watch(event)), on);
+  canvas.addEventListener("pointerleave", () => watch(), on);
   canvas.addEventListener(
     "pointerdown",
     (event) => {
@@ -350,7 +432,7 @@ export function follow(canvas: HTMLCanvasElement, display: () => number): () => 
     on,
   );
   canvas.addEventListener("pointerup", (event) => press(event, false), on);
-  canvas.addEventListener("pointercancel", letGo, on);
+  canvas.addEventListener("pointercancel", () => (watch(), letGo()), on);
   // A second button during a press is reported as a movement.
   canvas.addEventListener(
     "pointermove",
@@ -395,6 +477,7 @@ export function follow(canvas: HTMLCanvasElement, display: () => number): () => 
   window.addEventListener("blur", letGo, on);
   canvas.focus();
   return () => {
+    watch();
     letGo();
     end.abort();
   };

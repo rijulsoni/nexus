@@ -12,7 +12,7 @@ mod view;
 pub use input::{system_control, Control, ControlError};
 pub use nexus_core::Power;
 pub use outbox::{Sending, Sent};
-pub use server::{start, Computer, Remote};
+pub use server::{start, Computer, Did, Remote};
 pub use view::{Picture, View};
 
 use serde::{Deserialize, Serialize};

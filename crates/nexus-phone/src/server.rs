@@ -12,7 +12,10 @@ use std::{
     io::{Error, ErrorKind},
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     time::Duration,
 };
 use tokio::{
@@ -129,6 +132,35 @@ struct Context {
     changed: Arc<Notify>,
     folder: Arc<Path>,
     computer: Arc<Computer>,
+    /// The phone at the other end, once it said its name.
+    phone: String,
+    /// Whether it was told that this phone looks at the screen.
+    watching: Arc<AtomicBool>,
+}
+impl Context {
+    fn tell(&self, did: Did) {
+        (self.computer.tell)(&self.phone, did);
+    }
+    fn watch(&self, on: bool) {
+        if self.watching.swap(on, Ordering::SeqCst) != on {
+            self.tell(if on { Did::Look } else { Did::LookAway });
+        }
+    }
+}
+
+/// Something that a phone did here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Did {
+    /// It can use the pointer and the keyboard from now on.
+    Connect,
+    Disconnect,
+    Look,
+    LookAway,
+    /// A file from it arrived, under this name.
+    Send(String),
+    /// It has a file from here.
+    Get(String),
+    Power(Power),
 }
 
 /// What the system does for a phone, apart from input.
@@ -138,7 +170,10 @@ pub struct Computer {
     pub show: Box<Show>,
     /// Does this soon after it returned, so that an answer still gets away. May take a while.
     pub power: fn(Power) -> std::result::Result<(), String>,
+    /// Hears what the phone of this name does. Must not take long.
+    pub tell: Box<Tell>,
 }
+type Tell = dyn Fn(&str, Did) + Send + Sync;
 type Show = dyn Fn() -> std::result::Result<View, String> + Send + Sync;
 
 /// Start accepting one phone at a time. `address` goes into the link for the phone to dial,
@@ -180,6 +215,8 @@ pub async fn start(
         changed: changed.clone(),
         folder: folder.into(),
         computer: Arc::new(computer),
+        phone: String::new(),
+        watching: Arc::default(),
     };
     let task = tokio::spawn(async move {
         // Aborting this task drops the set, which ends every connection.
@@ -274,7 +311,7 @@ async fn greet(stream: TcpStream, context: &Context) -> Result<(Socket, Transpor
     ))
 }
 
-async fn serve(stream: TcpStream, context: Context) {
+async fn serve(stream: TcpStream, mut context: Context) {
     let Ok(Ok((mut socket, mut noise, name))) = timeout(HANDSHAKE, greet(stream, &context)).await
     else {
         return;
@@ -285,6 +322,8 @@ async fn serve(stream: TcpStream, context: Context) {
         let _ = timeout(HANDSHAKE, socket.close(None)).await;
         return;
     }
+    context.phone = name.clone();
+    context.watching = Arc::default();
     let (end, ended) = oneshot::channel();
     let id = {
         let mut shared = lock(&context.shared);
@@ -303,6 +342,7 @@ async fn serve(stream: TcpStream, context: Context) {
         id,
         context: context.clone(),
     };
+    context.tell(Did::Connect);
     tokio::select! {
         biased;
         _ = ended => {}
@@ -373,6 +413,7 @@ impl Step {
                 let name = path.file_name().unwrap_or_default();
                 let name = name.to_string_lossy().into_owned();
                 lock(&context.shared).received = Some(path);
+                context.tell(Did::Send(name.clone()));
                 Some(ToPhone::Saved { name })
             }
             Self::Failed(s) => Some(ToPhone::FileError { s }),
@@ -452,7 +493,9 @@ impl Outbox {
         let Some(current) = self.current.as_mut().filter(|file| file.id == id) else {
             return Ok(());
         };
-        let queue = &mut lock(&context.shared).queue;
+        let mut shared = lock(&context.shared);
+        let queue = &mut shared.queue;
+        let mut arrived = None;
         match news {
             News::Took(n) if current.took(n) => {
                 if let Some(sending) = &mut queue.sending {
@@ -460,7 +503,10 @@ impl Outbox {
                 }
                 return Ok(());
             }
-            News::Saved if current.took(current.size) && current.is_taken() => queue.end(None),
+            News::Saved if current.took(current.size) && current.is_taken() => {
+                arrived = queue.sending.as_ref().map(|file| file.name.clone());
+                queue.end(None);
+            }
             News::Failed(reason) => {
                 let reason = reason.chars().filter(|c| !c.is_control()).take(200);
                 queue.end(Some(reason.collect()));
@@ -468,6 +514,10 @@ impl Outbox {
             _ => return Err(Error::new(ErrorKind::InvalidData, "impossible progress").into()),
         }
         self.current = None;
+        drop(shared);
+        if let Some(name) = arrived {
+            context.tell(Did::Get(name));
+        }
         Ok(())
     }
 }
@@ -484,11 +534,15 @@ struct Leave {
 }
 impl Drop for Leave {
     fn drop(&mut self) {
-        let mut shared = lock(&self.context.shared);
-        if shared.active.as_ref().is_some_and(|a| a.id == self.id) {
-            shared.active = None;
-            shared.queue.clear("the phone disconnected");
+        {
+            let mut shared = lock(&self.context.shared);
+            if shared.active.as_ref().is_some_and(|a| a.id == self.id) {
+                shared.active = None;
+                shared.queue.clear("the phone disconnected");
+            }
         }
+        self.context.watch(false);
+        self.context.tell(Did::Disconnect);
         // When this fails the queue is full or closed, and the input thread also lets go
         // of everything once the feature stops.
         let _ = self.context.jobs.try_send(Job::Release);
@@ -512,6 +566,8 @@ async fn converse(
         if let Some(active) = shared.active.as_mut().filter(|active| active.id == id) {
             active.watching = on;
         }
+        drop(shared);
+        context.watch(on);
     };
     let mut showing: Option<Showing> = None;
     let mut check = interval(Duration::from_millis(500));
@@ -599,6 +655,9 @@ async fn converse(
             FromPhone::Power { w } => {
                 let power = context.computer.power;
                 let done = tokio::task::spawn_blocking(move || power(w)).await?;
+                if done.is_ok() {
+                    context.tell(Did::Power(w));
+                }
                 done.err().map(|s| ToPhone::Error { s })
             }
             FromPhone::Room { w, h } => {
@@ -631,10 +690,15 @@ async fn converse(
                 Some(ToPhone::Apps { names })
             }
             input => {
+                let locks = input == FromPhone::Lock;
                 let (done, result) = oneshot::channel();
                 let job = Job::Apply(input, done);
                 context.jobs.send(job).await.map_err(|_| gone())?;
-                result.await?.err().map(|s| ToPhone::Error { s })
+                let done = result.await?;
+                if locks && done.is_ok() {
+                    context.tell(Did::Power(Power::Lock));
+                }
+                done.err().map(|s| ToPhone::Error { s })
             }
         };
         if let Some(reply) = reply {
@@ -646,7 +710,6 @@ async fn converse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_tungstenite::{connect_async, MaybeTlsStream};
 
     type Log = Arc<Mutex<Vec<String>>>;
@@ -680,6 +743,7 @@ mod tests {
                 Power::Restart => Err("it cannot restart".into()),
                 _ => Ok(()),
             },
+            tell: Box::new(|_, _| {}),
         }
     }
     async fn host(locked: fn() -> bool) -> Result<(Remote, Log)> {
@@ -881,6 +945,71 @@ mod tests {
         assert_eq!(names().len(), 4);
         drop(phone);
         eventually(|| names().len() == 3).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tells_what_the_phone_did() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (list, gives) = (told.clone(), Arc::new(Mutex::new(Vec::new())));
+        let show = move || {
+            let (give, pictures) = mpsc::channel(1);
+            gives.lock().unwrap().push(give);
+            Ok(View {
+                pictures,
+                resize: Box::new(|_, _| {}),
+                quality: Box::new(|_| {}),
+            })
+        };
+        let tell = move |name: &str, did| list.lock().unwrap().push((name.to_owned(), did));
+        let computer = Computer {
+            tell: Box::new(tell),
+            ..computer(|| false, show)
+        };
+        let recorder = Recorder(Log::default());
+        let local = [127, 0, 0, 1].into();
+        let remote = start("Mac", local, 0, recorder, folder.path(), computer).await?;
+        let (url, secret) = parts(remote.link());
+        // Whoever has no secret is nobody.
+        let _ = Phone::dial(&url, &[7; 32]).await;
+        let mut phone = Phone::dial(&url, &secret).await?;
+        phone.hear().await?;
+        phone.say(r#"{"t":"file","name":"a.txt","size":2}"#).await?;
+        phone.hear().await?;
+        phone.pass(&[0, 1, 2]).await?;
+        assert!(phone.hear().await?.contains("saved"));
+        remote.send_files(vec![folder.path().join("a.txt")]);
+        phone.hear().await?;
+        phone.hear_bytes().await?;
+        phone.say(r#"{"t":"saved","id":1}"#).await?;
+        // Asking again while it looks is nothing new, and a refusal is nothing done.
+        for _ in 0..2 {
+            phone.say(r#"{"t":"screen","w":800,"h":600}"#).await?;
+            phone.hear().await?;
+        }
+        phone.say(r#"{"t":"power","w":"restart"}"#).await?;
+        phone.hear().await?;
+        phone.say(r#"{"t":"power","w":"sleep"}"#).await?;
+        phone.say(r#"{"t":"lock"}"#).await?;
+        phone.say(r#"{"t":"ping"}"#).await?;
+        phone.hear().await?;
+        drop(phone);
+        eventually(|| told.lock().unwrap().last().unwrap().1 == Did::Disconnect).await;
+        let told = told.lock().unwrap();
+        assert!(told.iter().all(|(name, _)| name == "Pixel"));
+        let did: Vec<_> = told.iter().map(|(_, did)| did.clone()).collect();
+        let wanted = [
+            Did::Connect,
+            Did::Send("a.txt".into()),
+            Did::Get("a.txt".into()),
+            Did::Look,
+            Did::Power(Power::Sleep),
+            Did::Power(Power::Lock),
+            Did::LookAway,
+            Did::Disconnect,
+        ];
+        assert_eq!(did, wanted);
         Ok(())
     }
 

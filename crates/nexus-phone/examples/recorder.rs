@@ -82,6 +82,7 @@ async fn main() {
             println!("{what:?}");
             Ok(())
         },
+        tell: Box::new(|_, _| {}),
     };
     let remote = start("Test computer", local, 0, control, &folder, computer)
         .await

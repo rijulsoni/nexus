@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Label, type Past } from "./api";
-import { ErrorNote, Thumb } from "./ui";
+import { ErrorNote, Icon, Thumb } from "./ui";
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -18,18 +18,23 @@ function files({ names = [], count = 0 }: Past): string {
   return names.join(", ") + (more > 0 ? ` and ${more} more` : "");
 }
 
+/** It has the pointer and the keyboard as long as it is connected. */
+const isPhone = (past: Past) => past.peer.startsWith("phone:");
+
 function told(past: Past): string {
   switch (past.kind) {
     case "connected":
-      return "Connected";
+      return isPhone(past) ? "Connected, and can control this computer" : "Connected";
     case "disconnected":
       return "Disconnected";
     case "watching":
-      return "Started to see and control this computer";
+      return isPhone(past) ? "Started to see the screen" : "Started to see and control this computer";
     case "controlling":
       return "Started to control this computer";
     case "ended":
       return "Stopped controlling this computer";
+    case "unwatched":
+      return "Stopped seeing the screen";
     case "looked":
       return "Looked through folders here";
     case "took":
@@ -49,7 +54,7 @@ function told(past: Past): string {
   }
 }
 
-/** What other computers did with this one. */
+/** What other computers and phones did with this one. */
 export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
   const [all, setAll] = useState<Past[]>();
   const [sure, setSure] = useState(false);
@@ -94,7 +99,7 @@ export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
       <ErrorNote>{error}</ErrorNote>
       {all && days.length === 0 && (
         <section className="card">
-          <p className="muted pad">Nothing yet. When another computer connects, uses this one or moves files, it shows here.</p>
+          <p className="muted pad">Nothing yet. When another computer or a phone connects, uses this one or moves files, it shows here.</p>
         </section>
       )}
       {days.map(([day, list]) => (
@@ -103,7 +108,7 @@ export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
           {list.map((past, index) => (
             // Entries have no number of their own, and new ones come first.
             <div className="line past" key={list.length - index}>
-              <Thumb fingerprint={past.peer} />
+              {isPhone(past) ? <span className="small-phone"><Icon name="phone" /></span> : <Thumb fingerprint={past.peer} />}
               <span className="stack grow">
                 <strong>{labels[past.peer]?.name || past.name || "Unnamed computer"}</strong>
                 <small>{told(past)}</small>
@@ -113,7 +118,7 @@ export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
           ))}
         </section>
       ))}
-      {days.length > 0 && <p className="muted note">Kept only on this computer. Typed and copied things are never in it, and what a phone does is not listed.</p>}
+      {days.length > 0 && <p className="muted note">Kept only on this computer. Typed and copied things are never in it.</p>}
     </>
   );
 }

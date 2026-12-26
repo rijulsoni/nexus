@@ -31,10 +31,11 @@ export type Battery = { percent: number; plugged: boolean };
 /** Something another computer did with this one. `at` is in seconds since 1970. */
 export type Past = {
   at: number;
+  /** A fingerprint, or `phone:` and a name. */
   peer: string;
   /** What it was called then. */
   name: string;
-  kind: "connected" | "disconnected" | "watching" | "controlling" | "ended" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
+  kind: "connected" | "disconnected" | "watching" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
   /** Of files, and there may be more than are named. */
   names?: string[];
   count?: number;

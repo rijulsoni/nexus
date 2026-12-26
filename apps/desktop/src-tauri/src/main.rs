@@ -762,6 +762,10 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
         locked: nexus_platform::screen_locked,
         show: Box::new(phone_sees),
         power,
+        tell: {
+            let handle = handle.clone();
+            Box::new(move |name, did| history::phone(&handle, name, did))
+        },
     };
     let port = nexus_phone::PORT;
     let folder = handle.path().download_dir().map_err(text)?;

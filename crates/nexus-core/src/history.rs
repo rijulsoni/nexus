@@ -27,6 +27,8 @@ pub enum What {
     Controlling,
     /// The end of either.
     Ended,
+    /// A phone no longer sees the screen, but may still control this computer.
+    Unwatched,
     /// It looked into folders.
     Looked,
     /// It asked for files, and they were offered to it.
@@ -65,7 +67,7 @@ impl Names {
 pub struct Entry {
     /// Seconds since 1970.
     pub at: u64,
-    /// The fingerprint of the other computer, and what it was called then.
+    /// The fingerprint of the other computer, or `phone:` and a name. And what it was called then.
     pub peer: String,
     pub name: String,
     #[serde(flatten)]

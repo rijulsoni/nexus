@@ -226,6 +226,7 @@ main > .stage + .card, main > .card + .card { margin-top: 16px; }
 .line > span { min-width: 0; overflow-wrap: anywhere; }
 .line > button { flex-shrink: 0; }
 .past small { overflow-wrap: anywhere; }
+.small-phone { display: grid; place-items: center; width: 42px; flex-shrink: 0; color: var(--soft); }
 .past > small { flex-shrink: 0; }
 .note { margin-top: 14px; font-size: 12px; }
 .power { gap: 8px; }
@@ -410,5 +411,6 @@ html.overlay, html.overlay body { background: transparent; overflow: hidden; }
 .viewer .quality { display: flex; flex-wrap: wrap; gap: 4px; }
 .viewer .part span { flex-basis: 100%; padding: 2px 12px; color: #9fb0bb; font-size: 12px; }
 .viewer .quality button[aria-pressed="true"] { background: #3d505c; }
+.viewer .zooms button { flex: 1; justify-content: center; padding: 0 4px; }
 .viewer .over { z-index: 2; place-self: stretch; display: grid; place-items: center; margin: 0; background: #0f1a22d9; border: 2px dashed #7fa3b5; font-size: 18px; font-weight: 600; pointer-events: none; }
 .viewer .hint button { min-height: 28px; margin-left: 10px; padding: 0 12px; background: #3d505c; color: #edf2f5; }

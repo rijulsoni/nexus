@@ -26,6 +26,7 @@ Press **View screen**, and **Allow** on the other computer. A Mac asks once for 
 - **Full screen** or F11 fills your screen. At the top edge a small bar leads back.
 - **Next display** shows the next display of that computer.
 - **More** has the rest: a screenshot, a recording, a second window for another display, an extra display, **Hide it there**, shortcuts such as the Start menu, and the quality. **Data saver** is for slow or paid connections.
+- **Zoom** in **More** enlarges the picture up to three times. Move the pointer to an edge to see the rest. **Zoom … ×** at the top shows the whole screen again. The other computer then sends more pixels, so it uses more data.
 - Drop files on the picture to send them.
 
 ## One keyboard and mouse for both
@@ -61,7 +62,7 @@ From another network, such as from the office, install a private network like [T
 
 The list of computers shows the battery of a connected laptop. While you look at its screen, a warning appears at 20% and below if it is not plugged in.
 
-**History** on a computer lists what the others did with it: when they connected, saw or controlled it, looked through its folders, moved files, or locked and restarted it. It stays on that computer. Whoever can use the computer can also clear it.
+**History** on a computer lists what the others did with it: when they connected, saw or controlled it, looked through its folders, moved files, or locked and restarted it. A connected phone is listed too. It stays on that computer. Whoever can use the computer can also clear it.
 
 ## Phone
 

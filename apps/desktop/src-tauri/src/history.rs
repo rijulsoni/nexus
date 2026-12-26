@@ -1,9 +1,10 @@
-//! Notes what other computers do with this one, for the page that shows it.
+//! Notes what other computers and phones do with this one, for the page that shows it.
 use crate::{text, App, Reply};
 use nexus_core::{
     config,
-    history::{Entry, History, What},
+    history::{Entry, History, Names, What},
 };
+use nexus_phone::{Did, Power};
 use nexus_transport::control::Connection;
 use std::{
     collections::HashMap,
@@ -16,6 +17,9 @@ use tauri::{async_runtime::spawn, AppHandle, Manager, State};
 const BLINK: Duration = Duration::from_secs(60);
 /// Looking from folder to folder is one visit.
 const VISIT: Duration = Duration::from_secs(600);
+
+/// Phones have no fingerprint, only the name they give themselves.
+const PHONE: &str = "phone:";
 
 #[derive(Default)]
 pub struct Notes {
@@ -70,7 +74,10 @@ pub fn note(handle: &AppHandle, peer: &str, what: What) {
 }
 fn note_at(handle: &AppHandle, peer: &str, what: What, at: u64) {
     let app = handle.state::<App>();
-    let name = app.names.lock().unwrap().get(peer).cloned();
+    let name = match peer.strip_prefix(PHONE) {
+        Some(phone) => Some(phone.to_owned()),
+        None => app.names.lock().unwrap().get(peer).cloned(),
+    };
     let entry = Entry {
         at,
         peer: peer.to_owned(),
@@ -84,6 +91,33 @@ fn note_at(handle: &AppHandle, peer: &str, what: What, at: u64) {
 
 /// A connection opened, whichever side did it.
 pub fn met(handle: &AppHandle, peer: &str, connection: &Connection) {
+    came(handle, peer);
+    let (handle, peer, connection) = (handle.clone(), peer.to_owned(), connection.clone());
+    spawn(async move {
+        connection.closed().await;
+        left(&handle, &peer);
+    });
+}
+
+/// A phone did something here.
+pub fn phone(handle: &AppHandle, name: &str, did: Did) {
+    let peer = format!("{PHONE}{name}");
+    let one = |file| Names::new(vec![file]);
+    let what = match did {
+        Did::Connect => return came(handle, &peer),
+        Did::Disconnect => return left(handle, &peer),
+        Did::Look => What::Watching,
+        Did::LookAway => What::Unwatched,
+        Did::Send(file) => What::Got(one(file)),
+        Did::Get(file) => What::Sent(one(file)),
+        Did::Power(Power::Lock) => What::Locked,
+        Did::Power(Power::Sleep) => What::Slept,
+        Did::Power(Power::Restart) => What::Restarted,
+    };
+    note(handle, &peer, what);
+}
+
+fn came(handle: &AppHandle, peer: &str) {
     let app = handle.state::<App>();
     let news = {
         let mut all = app.history.met.lock().unwrap();
@@ -92,22 +126,25 @@ pub fn met(handle: &AppHandle, peer: &str, connection: &Connection) {
     if news {
         note(handle, peer, What::Connected);
     }
-    let (handle, peer, connection) = (handle.clone(), peer.to_owned(), connection.clone());
-    spawn(async move {
-        connection.closed().await;
-        let at = now();
+}
+
+/// It is noted only once it stays away, with the time at which it left.
+fn left(handle: &AppHandle, peer: &str) {
+    let at = now();
+    let turn = {
         let app = handle.state::<App>();
-        let with = |act: &mut dyn FnMut(&mut Met)| {
-            if let Some(met) = app.history.met.lock().unwrap().get_mut(&peer) {
-                act(met);
-            }
-        };
-        let mut turn = None;
-        with(&mut |met| turn = met.closed());
-        let Some(turn) = turn else { return };
+        let mut all = app.history.met.lock().unwrap();
+        all.get_mut(peer).and_then(Met::closed)
+    };
+    let Some(turn) = turn else { return };
+    let (handle, peer) = (handle.clone(), peer.to_owned());
+    spawn(async move {
         tokio::time::sleep(BLINK).await;
-        let mut gone = false;
-        with(&mut |met| gone = met.gone(turn));
+        let gone = {
+            let app = handle.state::<App>();
+            let mut all = app.history.met.lock().unwrap();
+            all.get_mut(&peer).is_some_and(|met| met.gone(turn))
+        };
         if gone {
             note_at(&handle, &peer, What::Disconnected, at);
         }

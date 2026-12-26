@@ -3,7 +3,7 @@ import { api, isLow, type Battery, EXTRA, QUALITIES, readQuality, SOUND, writeQu
 import { NOT_ALLOWED } from "./Browse";
 import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
-import { follow, FULL_SCREEN, place, Player, press, roomIn, SHORTCUTS, Sound } from "./screen";
+import { enlarge, ZOOMS, type Zoom, follow, FULL_SCREEN, place, Player, press, roomIn, SHORTCUTS, Sound } from "./screen";
 
 /** How long a lost screen is waited for. */
 const PATIENCE = 10 * 60_000;
@@ -80,6 +80,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const [quality, setQuality] = useState(() => readQuality(peer));
   // The same, for what runs outside of drawing.
   const wanted = useRef(quality);
+  const [zoom, setZoom] = useState<Zoom>(1);
   const [hint, setHint] = useState<string>();
   /** The hint is about a file that can be shown. */
   const [saved, setSaved] = useState(false);
@@ -154,13 +155,20 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const quiet = () => sound.current?.needed === false;
   function fit() {
     if (!canvas.current) return;
-    void api.screenRoom(roomIn(canvas.current.parentElement!, display.current), wanted.current, quiet()).catch(() => {});
+    void api.screenRoom(roomIn(canvas.current, display.current), wanted.current, quiet()).catch(() => {});
   }
   function choose(next: Quality) {
     wanted.current = next;
     setQuality(next);
     writeQuality(peer, next);
     fit();
+  }
+  function magnify(next: Zoom) {
+    if (!canvas.current) return;
+    enlarge(canvas.current, next);
+    setZoom(next);
+    fit();
+    canvas.current.focus();
   }
   function show(number: number) {
     display.current = number;
@@ -266,7 +274,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
     // Later, because development mounts everything twice and only the second time counts.
     const start = setTimeout(() => {
       started = true;
-      api.screenStart(peer, roomIn(view, display.current), wanted.current, quiet(), async (picture) => {
+      api.screenStart(peer, roomIn(canvas.current!, display.current), wanted.current, quiet(), async (picture) => {
         if (current && picture[0] === SOUND) {
           speaker.add(picture.subarray(1));
           setHeard(true);
@@ -365,6 +373,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         {props.battery && isLow(props.battery) && (
           <span className="low" role="status">Battery {props.battery.percent}%</span>
         )}
+        {state === "shown" && zoom !== 1 && (
+          <button title="Show the whole screen again" onClick={() => magnify(1)}>Zoom {zoom * 100}% ×</button>
+        )}
         {state === "shown" && displays > 1 && shown !== EXTRA && (
           <button onClick={() => show((shown + 1) % displays)}>Next display</button>
         )}
@@ -433,6 +444,14 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
                     ))}
                   </div>
                 )}
+                <div className="part quality zooms" role="group" aria-label="Zoom">
+                  <span title="Move the pointer to an edge to see the rest">Zoom</span>
+                  {ZOOMS.map((size) => (
+                    <button key={size} aria-pressed={zoom === size} onClick={() => magnify(size)}>
+                      {size * 100}%
+                    </button>
+                  ))}
+                </div>
                 <div className="part quality" role="group" aria-label="Quality">
                   <span>Quality</span>
                   {QUALITIES.map(([label, about], number) => (
