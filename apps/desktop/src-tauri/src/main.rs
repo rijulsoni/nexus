@@ -4,6 +4,7 @@ mod camera;
 mod clip;
 mod control;
 mod files;
+mod history;
 mod mic;
 mod overlay;
 mod record;
@@ -58,6 +59,7 @@ struct App {
     clip: clip::Clip,
     files: files::Files,
     versions: versions::Versions,
+    history: history::Notes,
     record: record::Record,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
@@ -86,6 +88,7 @@ impl App {
 
 /// What a new connection can be used for, whichever side opened it.
 fn opened(handle: &AppHandle, peer: String, connection: Connection) {
+    history::met(handle, &peer, &connection);
     clip::welcome(handle, peer.clone(), connection.clone());
     control::welcome(handle, peer, connection);
 }
@@ -113,6 +116,8 @@ enum LinkView {
         moved: Option<Moved>,
         /// Its network cards, with which it can be woken later.
         cards: Vec<String>,
+        /// Absent if it has none, or has not said.
+        battery: Option<versions::Charge>,
     },
     Waiting {
         reason: String,
@@ -154,6 +159,7 @@ impl From<LinkState> for LinkView {
                 system: None,
                 moved: None,
                 cards: Vec::new(),
+                battery: None,
             },
             LinkState::Waiting { reason, retry } => Self::Waiting {
                 reason,
@@ -377,6 +383,7 @@ fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
             system: None,
             moved: None,
             cards: Vec::new(),
+            battery: None,
         });
     }
     for (peer, view) in &mut views {
@@ -384,12 +391,14 @@ fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
             version,
             system,
             cards,
+            battery,
             ..
         } = view
         {
             if let Some(connection) = app.connection(peer) {
                 (*version, *system) = app.versions.of(&connection);
                 *cards = app.versions.cards(&connection);
+                *battery = app.versions.battery(&connection);
             }
         }
     }
@@ -828,6 +837,7 @@ fn let_go(handle: &AppHandle) {
         // Both are ended by other threads, which stop with the program.
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    history::end(handle);
     #[cfg(windows)]
     nexus_platform::remove_display();
 }
@@ -1048,6 +1058,8 @@ fn main() {
             mic::mic_list,
             mic::mic_start,
             versions::wake,
+            history::history,
+            history::history_clear,
             mic::mic_stop,
             mic::mic_use,
             mic::mic_decline,

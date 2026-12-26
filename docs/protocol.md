@@ -45,6 +45,10 @@ The listener checks trust before accepting and on every message. It keeps one se
 
 Once a session is open, each side sends one one-way stream: the byte `V`, the message version of `nexus-control/3` in four bytes, big-endian, and its system in one (1 Mac, 2 Windows, 0 unknown). More may follow in later versions. Versions before this one drop the stream and send none. The app then says which computer has to be updated before anyone presses **Control**.
 
+## Battery
+
+A computer with a battery sends one one-way stream when a session opens, and again within a minute whenever this has changed: the byte `B`, how full it is in percent (0 to 100), and 1 if it is plugged in or 0. More may follow in later versions. A version that does not know it drops the stream.
+
 ## Copied text and pictures
 
 What is copied on one computer goes to the other on one-way QUIC streams of an authenticated session, one message per stream, in either direction. A message is `Sharing` (on or off), `Text` (UTF-8, at most 1 MiB) or `Picture` (PNG, at most 32 MiB). A version that does not know pictures drops them.

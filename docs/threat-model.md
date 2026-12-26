@@ -82,6 +82,12 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - Copied files up to 100 MiB in all follow the same rules, and they are read from the disk and sent without a question. At the other computer they wait in the cache folder of NEXUS and never open or replace anything by themselves. Only the latest ones are kept, until the next start. So a trusted computer that shares can put files on this disk, one lot at a time.
 - On macOS, NEXUS reads the clipboard only after the user has always allowed it, apart from one read when sharing is turned on, which lets macOS ask. That text is dropped.
 
+### History
+
+- The app notes on this computer when another one connects, sees or controls it, looks through its folders, asks for files, or locks, sleeps, restarts or hides it, and which files were sent either way. The names of up to five files are kept with each entry. What is typed or copied is never noted, nor what a phone does.
+- It is a plain file next to the settings, `history.jsonl`, that on macOS only this user can read. It is not sent anywhere, and older entries are dropped once it is larger than 512 KB.
+- It helps to notice something, but it proves nothing. A computer that may control this one can clear it, and so can any program of the same user.
+
 ### Phone control
 
 `nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text and look at the main display. That is full control of the signed-in user's session, so these rules apply.

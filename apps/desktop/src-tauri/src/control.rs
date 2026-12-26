@@ -700,7 +700,9 @@ use live::{look, start};
 #[cfg(any(target_os = "macos", windows))]
 mod live {
     use super::*;
+    use crate::history;
     use nexus_control::Side;
+    use nexus_core::history::What;
     use nexus_platform::{come_back, screen_locked, Capture, EdgeWatch, SystemInjector};
     use nexus_transport::control::{self, Pictures, Turn, Way};
     use tauri::{async_runtime::spawn, Manager};
@@ -983,13 +985,24 @@ mod live {
     }
 
     /// Clears what one request left behind, however it ended.
-    struct Tidy<'a>(&'a AppHandle, u64);
+    struct Tidy<'a> {
+        handle: &'a AppHandle,
+        id: u64,
+        peer: &'a str,
+        /// The other computer was let in.
+        began: AtomicBool,
+    }
     impl Drop for Tidy<'_> {
         fn drop(&mut self) {
-            let app = self.0.state::<App>();
-            let mut state = app.control.lock().unwrap();
-            state.asked.take_if(|asked| asked.id == self.1);
-            state.hosted.take_if(|hosted| hosted.id == self.1);
+            let app = self.handle.state::<App>();
+            {
+                let mut state = app.control.lock().unwrap();
+                state.asked.take_if(|asked| asked.id == self.id);
+                state.hosted.take_if(|hosted| hosted.id == self.id);
+            }
+            if self.began.load(Ordering::SeqCst) {
+                history::note(self.handle, self.peer, What::Ended);
+            }
         }
     }
 
@@ -1034,7 +1047,12 @@ mod live {
             state.last += 1;
             state.last
         };
-        let _tidy = Tidy(handle, id);
+        let tidy = Tidy {
+            handle,
+            id,
+            peer,
+            began: AtomicBool::new(false),
+        };
         let (stop, stopped) = oneshot::channel::<()>();
         // Runs only once the other computer has asked.
         let watched = AtomicBool::new(false);
@@ -1066,6 +1084,14 @@ mod live {
             let _ = stopped.await;
         };
         let injector = || {
+            let screen = watched.load(Ordering::SeqCst);
+            tidy.began.store(true, Ordering::SeqCst);
+            let what = if screen {
+                What::Watching
+            } else {
+                What::Controlling
+            };
+            history::note(handle, peer, what);
             let peer = peer.to_owned();
             let presence = Arc::new(Presence::default());
             // The pointer is here from the start.
@@ -1073,7 +1099,7 @@ mod live {
             app.control.lock().unwrap().hosted = Some(Hosted {
                 id,
                 peer,
-                screen: watched.load(Ordering::SeqCst),
+                screen,
                 presence: presence.clone(),
                 hidden: None,
                 stop,

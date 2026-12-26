@@ -93,8 +93,13 @@ async fn receive(connection: &Connection) -> Result<Got> {
     let mut first = [0];
     timeout(STEP, rx.read_exact(&mut first)).await??;
     // Messages here begin with the number of a field, which is none of these.
-    let others = [transfer::KINDS, browse::KINDS, [camera::KIND, mic::KIND]];
-    if first[0] == about::KIND || others.as_flattened().contains(&first[0]) {
+    let others = [
+        transfer::KINDS,
+        browse::KINDS,
+        [camera::KIND, mic::KIND],
+        [about::KIND, about::BATTERY],
+    ];
+    if others.as_flattened().contains(&first[0]) {
         return Ok(Got::Other(first[0], rx));
     }
     let rest = timeout(PICTURE_STEP, rx.read_to_end(LARGEST_PICTURE + EXTRA)).await??;
@@ -374,6 +379,20 @@ mod tests {
         short.finish()?;
         let (_, mut stream) = told.recv().await.unwrap();
         assert_eq!(about::read(&mut stream).await, None);
+
+        let half = about::Battery {
+            percent: 50,
+            plugged: true,
+        };
+        about::tell_battery(&near, half).await?;
+        let mut wrong = near.open_uni().await?;
+        wrong.write_all(&[about::BATTERY, 101, 0]).await?;
+        wrong.finish()?;
+        for wanted in [Some(half), None] {
+            let (kind, mut stream) = told.recv().await.unwrap();
+            assert_eq!(kind, about::BATTERY);
+            assert_eq!(about::read_battery(&mut stream).await, wanted);
+        }
         near.close(0u32.into(), b"");
         work.await?;
         Ok(())

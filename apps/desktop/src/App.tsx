@@ -4,13 +4,14 @@ import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
 import { Devices, type IdentityState } from "./Devices";
+import { HistoryPage } from "./History";
 import { MicBar } from "./Mic";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
 import { Viewer } from "./Viewer";
 import { ErrorNote, Icon, Switch, type IconName } from "./ui";
 
-const PAGES = { Devices: "devices", Phone: "phone", Diagnostics: "pulse", Settings: "settings" } as const;
+const PAGES = { Devices: "devices", Phone: "phone", History: "history", Diagnostics: "pulse", Settings: "settings" } as const;
 type Page = keyof typeof PAGES;
 
 export function App() {
@@ -224,6 +225,7 @@ export function App() {
           />
         )}
         {status && page === "Phone" && <PhonePage phone={phone} setPhone={setPhone} />}
+        {page === "History" && <HistoryPage labels={labels} />}
         {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
         {status && page === "Settings" && <Settings status={status} refresh={refresh} />}
       </main>
@@ -259,6 +261,7 @@ export function App() {
           peer={viewing}
           name={nameOf(viewing)}
           system={links[viewing]?.kind === "connected" ? links[viewing].system : undefined}
+          battery={links[viewing]?.kind === "connected" ? links[viewing].battery : undefined}
           windows={status?.platform.startsWith("windows") ?? false}
           onClose={() => {
             setViewing(undefined);

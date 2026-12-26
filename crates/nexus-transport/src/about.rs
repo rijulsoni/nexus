@@ -12,6 +12,8 @@ use tokio::time::timeout;
 
 /// How the stream begins.
 pub const KIND: u8 = b'V';
+/// How the stream begins that says how full the battery is.
+pub const BATTERY: u8 = b'B';
 const STEP: Duration = Duration::from_secs(10);
 /// Later versions may say more, but no more than this.
 const LONGEST: usize = 256;
@@ -47,6 +49,35 @@ pub async fn tell(connection: &Connection, about: About, cards: &[Card]) -> Resu
         Ok(())
     })
     .await?
+}
+
+/// Of the other computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub plugged: bool,
+}
+
+/// Tell the other computer how full the battery here is. A version that does not know this drops it.
+pub async fn tell_battery(connection: &Connection, now: Battery) -> Result<()> {
+    timeout(STEP, async {
+        let mut tx = connection.open_uni().await?;
+        tx.write_all(&[BATTERY, now.percent, now.plugged.into()])
+            .await?;
+        tx.finish()?;
+        Ok(())
+    })
+    .await?
+}
+
+/// The rest of a stream that began with `BATTERY`. Absent when it makes no sense.
+pub async fn read_battery(rx: &mut RecvStream) -> Option<Battery> {
+    let said = timeout(STEP, rx.read_to_end(LONGEST)).await.ok()?.ok()?;
+    let [percent @ 0..=100, plugged @ 0..=1, ..] = said[..] else {
+        return None;
+    };
+    let plugged = plugged == 1;
+    Some(Battery { percent, plugged })
 }
 
 /// The rest of a stream that began with `KIND`. Absent when it makes no sense.

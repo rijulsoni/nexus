@@ -59,6 +59,10 @@ From another network, such as from the office, install a private network like [T
 
 **Lock**, **Sleep** and **Restart** are in its details. After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
 
+The list of computers shows the battery of a connected laptop. While you look at its screen, a warning appears at 20% and below if it is not plugged in.
+
+**History** on a computer lists what the others did with it: when they connected, saw or controlled it, looked through its folders, moved files, or locked and restarted it. It stays on that computer. Whoever can use the computer can also clear it.
+
 ## Phone
 
 Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.

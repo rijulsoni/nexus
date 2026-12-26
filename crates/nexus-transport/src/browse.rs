@@ -139,9 +139,11 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, S, G, P> {
+pub struct Answers<A, L, S, G, P> {
     /// Says why the other computer may not ask.
     pub allowed: A,
+    /// It looks into a folder now.
+    pub looked: L,
     /// Where it can begin to look.
     pub start: S,
     /// Offers it the files that it wants.
@@ -277,6 +279,7 @@ impl Browsing {
         mut rx: RecvStream,
         answers: Answers<
             impl Fn() -> Said<()>,
+            impl FnOnce(),
             impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
             impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
             impl FnOnce(Order) -> Said<()>,
@@ -284,6 +287,7 @@ impl Browsing {
     ) -> Result<()> {
         let Answers {
             allowed,
+            looked,
             start,
             give,
             obey,
@@ -307,6 +311,7 @@ impl Browsing {
             };
             match ask.question {
                 Some(Question::Folder(folder)) => {
+                    looked();
                     // Disks make it wait.
                     let looking = tokio::task::spawn_blocking(move || {
                         // Kept until the disk answers, however long that takes.
@@ -576,6 +581,7 @@ mod tests {
                     };
                     let answers = Answers {
                         allowed,
+                        looked: || {},
                         start,
                         give,
                         obey,

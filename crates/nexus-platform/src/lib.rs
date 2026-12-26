@@ -5,6 +5,8 @@ use std::fmt;
 #[cfg(any(target_os = "macos", windows))]
 mod awake;
 #[cfg(any(target_os = "macos", windows))]
+mod battery;
+#[cfg(any(target_os = "macos", windows))]
 mod cards;
 #[cfg(any(target_os = "macos", windows))]
 pub mod clip;
@@ -89,6 +91,8 @@ pub use {
 
 #[cfg(any(target_os = "macos", windows))]
 pub use awake::Awake;
+#[cfg(any(target_os = "macos", windows))]
+pub use battery::battery;
 #[cfg(any(target_os = "macos", windows))]
 pub use cards::cards;
 

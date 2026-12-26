@@ -19,6 +19,7 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | As a webcam in other programs | Needs OBS. Not tried | Windows 11 only. Its parts are tested |
 | As a microphone in other programs | Needs a virtual cable. Not tried | Needs a virtual cable. Not tried |
 | Connecting again at the start, finding a new address, Wake | Tested | Compiled |
+| History and the battery of the other computer | Tested | Compiled |
 | Lock, sleep, restart | Not tried | Not tried |
 | Between two networks, with Tailscale or similar | Not tried | Not tried |
 

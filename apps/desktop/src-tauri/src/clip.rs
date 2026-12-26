@@ -103,7 +103,7 @@ mod live {
         clip::{self as board, ClipAccess},
         screen_locked,
     };
-    use nexus_transport::{clip::Copied, trust};
+    use nexus_transport::{about, clip::Copied, trust};
     use std::time::Duration;
     use tauri::{async_runtime::spawn, Manager};
 
@@ -183,8 +183,8 @@ mod live {
                     let _ = pictures.send(stream);
                     return;
                 }
-                if kind == nexus_transport::about::KIND {
-                    return crate::versions::heard(&handle, &connection, stream);
+                if [about::KIND, about::BATTERY].contains(&kind) {
+                    return crate::versions::heard(&handle, &connection, kind, stream);
                 }
                 if kind == nexus_transport::mic::KIND {
                     return crate::mic::arrived(&handle, peer.clone(), &connection, stream);

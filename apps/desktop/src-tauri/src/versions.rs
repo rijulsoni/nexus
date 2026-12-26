@@ -1,8 +1,9 @@
 //! Which version of NEXUS the connected computers run, and on what system. Control and the screen
-//! need the same one on both sides. Also their network cards, with which they can be woken.
+//! need the same one on both sides. Also their network cards, with which they can be woken, and how
+//! full their batteries are.
 use crate::App;
 use nexus_transport::{
-    about::{self, About},
+    about::{self, About, Battery},
     control::Connection,
     wake::{self, Card},
 };
@@ -23,6 +24,17 @@ struct Met {
     since: Instant,
     about: Option<About>,
     cards: Vec<Card>,
+    battery: Option<Battery>,
+}
+/// How often to look at the battery here.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+const LOOK: Duration = Duration::from_secs(60);
+
+/// A battery, for the page.
+#[derive(Clone, serde::Serialize)]
+pub struct Charge {
+    percent: u8,
+    plugged: bool,
 }
 
 impl Versions {
@@ -30,6 +42,15 @@ impl Versions {
         let all = self.0.lock().unwrap();
         let met = all.get(&connection.stable_id());
         met.map_or(Vec::new(), |met| met.cards.iter().map(written).collect())
+    }
+
+    pub fn battery(&self, connection: &Connection) -> Option<Charge> {
+        let all = self.0.lock().unwrap();
+        let battery = all.get(&connection.stable_id())?.battery?;
+        Some(Charge {
+            percent: battery.percent,
+            plugged: battery.plugged,
+        })
     }
 
     /// How the version at the other end compares, unless it is the same or not known yet, and the
@@ -93,6 +114,30 @@ fn own_cards() -> Vec<Card> {
     Vec::new()
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn own_battery() -> Option<Battery> {
+    #[cfg(any(target_os = "macos", windows))]
+    return nexus_platform::battery().map(|(percent, plugged)| Battery { percent, plugged });
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
+/// Tells how full the battery here is, and again whenever that has changed.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+async fn keep_telling(connection: &Connection) {
+    let mut told = None;
+    loop {
+        let now = tokio::task::spawn_blocking(own_battery).await;
+        let now = now.ok().flatten();
+        if let Some(battery) = now.filter(|_| now != told) {
+            if about::tell_battery(connection, battery).await.is_ok() {
+                told = now;
+            }
+        }
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
 /// A connection opened: tells the other computer about this one, and waits to hear from it.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn met(handle: &AppHandle, connection: &Connection) {
@@ -102,6 +147,7 @@ pub fn met(handle: &AppHandle, connection: &Connection) {
         since: Instant::now(),
         about: None,
         cards: Vec::new(),
+        battery: None,
     };
     let app = handle.state::<App>();
     app.versions.0.lock().unwrap().insert(id, met);
@@ -109,7 +155,10 @@ pub fn met(handle: &AppHandle, connection: &Connection) {
         // If it cannot be told, the connection is about to end.
         let cards = tokio::task::spawn_blocking(own_cards).await;
         let _ = about::tell(&connection, About::here(), &cards.unwrap_or_default()).await;
-        connection.closed().await;
+        tokio::select! {
+            _ = keep_telling(&connection) => {}
+            _ = connection.closed() => {}
+        }
         let app = handle.state::<App>();
         app.versions.0.lock().unwrap().remove(&id);
     });
@@ -119,12 +168,20 @@ pub fn met(handle: &AppHandle, connection: &Connection) {
 pub fn heard(
     handle: &AppHandle,
     connection: &Connection,
+    kind: u8,
     mut stream: nexus_transport::mic::Stream,
 ) {
     let (handle, id) = (handle.clone(), connection.stable_id());
     spawn(async move {
-        let about = about::read(&mut stream).await;
         let app = handle.state::<App>();
+        if kind == about::BATTERY {
+            let battery = about::read_battery(&mut stream).await;
+            if let Some(met) = app.versions.0.lock().unwrap().get_mut(&id) {
+                met.battery = battery.or(met.battery);
+            }
+            return;
+        }
+        let about = about::read(&mut stream).await;
         let mut all = app.versions.0.lock().unwrap();
         if let (Some(met), Some((about, cards))) = (all.get_mut(&id), about) {
             met.about = Some(about);

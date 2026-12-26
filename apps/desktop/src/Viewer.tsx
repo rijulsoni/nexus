@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality, type System } from "./api";
+import { api, isLow, type Battery, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality, type System } from "./api";
 import { NOT_ALLOWED } from "./Browse";
 import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
@@ -11,7 +11,7 @@ const PATIENCE = 10 * 60_000;
 const BUSY = 5;
 
 /** The screen of another computer, used as if one sat in front of it. */
-export function Viewer(props: { peer: string; name: string; system?: System | null; windows: boolean; onClose: () => void }) {
+export function Viewer(props: { peer: string; name: string; system?: System | null; battery?: Battery | null; windows: boolean; onClose: () => void }) {
   const { peer, name } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"asking" | "starting" | "shown" | "lost" | "over">("asking");
@@ -362,6 +362,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
         </strong>
+        {props.battery && isLow(props.battery) && (
+          <span className="low" role="status">Battery {props.battery.percent}%</span>
+        )}
         {state === "shown" && displays > 1 && shown !== EXTRA && (
           <button onClick={() => show((shown + 1) % displays)}>Next display</button>
         )}

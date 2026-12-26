@@ -89,6 +89,7 @@ mod tests {
 
 pub mod config;
 pub mod files;
+pub mod history;
 pub mod pace;
 pub mod quiet;
 

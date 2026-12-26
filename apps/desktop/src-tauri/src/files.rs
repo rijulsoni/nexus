@@ -1,7 +1,8 @@
 //! Files between this computer and another one. Someone here says yes to each offer, except from a
 //! computer that may use this one without asking. Files that were copied while both share the
 //! clipboard come without a question too, but only to be pasted. The WebView never learns paths.
-use crate::{show, text, App, Reply};
+use crate::{history, show, text, App, Reply};
+use nexus_core::history::{Names, What};
 use nexus_transport::{
     browse::{Answers, Browsing, Order, Wanted},
     control::Connection,
@@ -269,21 +270,40 @@ pub fn asked(
             let handle = handle.clone();
             move || beginning(&handle)
         };
-        let give = async |paths, key| {
+        let give = async |paths: Vec<PathBuf>, key| {
+            let wanted = names_of(&paths);
             let mut parcel = Parcel::wanted(paths, key);
             // Before the answer, which can then say what is wrong.
             parcel.find().await?;
-            send_parcel(&handle, peer.clone(), parcel)
-                .map_err(|_| "that computer is still sending other files".to_owned())
+            send_parcel(&handle, peer.clone(), parcel, None)
+                .map_err(|_| "that computer is still sending other files".to_owned())?;
+            // Now, because some of them may arrive even if it breaks off.
+            history::note(&handle, &peer, What::Took(wanted));
+            Ok(())
         };
         let browsing = &app.files.browsing;
         let answers = Answers {
             allowed,
+            looked: || history::looked(&handle, &peer),
             start,
             give,
-            obey: |order| match order {
-                Order::Power(what) => crate::power(what),
-                Order::Hide(on) => crate::control::hide(&handle, &peer, on),
+            obey: |order| {
+                use nexus_phone::Power;
+                let (done, what) = match order {
+                    Order::Power(power) => (
+                        crate::power(power),
+                        match power {
+                            Power::Lock => What::Locked,
+                            Power::Sleep => What::Slept,
+                            Power::Restart => What::Restarted,
+                        },
+                    ),
+                    Order::Hide(on) => (crate::control::hide(&handle, &peer, on), What::Hid),
+                };
+                if done.is_ok() && order != Order::Hide(false) {
+                    history::note(&handle, &peer, what);
+                }
+                done
             },
         };
         let _ = browsing.arrived(&connection, kind, stream, answers).await;
@@ -303,6 +323,15 @@ impl From<&Moving> for Bar {
             paused: moving.paused,
         }
     }
+}
+
+/// What the files and folders are called, without where they are.
+fn names_of(paths: &[PathBuf]) -> Names {
+    let name = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        name.to_string_lossy().into_owned()
+    };
+    Names::new(paths.iter().map(name).collect())
 }
 
 /// What was chosen over there: files, and folders once each.
@@ -402,9 +431,11 @@ pub fn dropped(handle: &AppHandle, paths: &[PathBuf]) -> bool {
 
 /// Send files to a connected computer, unless others are on their way.
 pub fn send(handle: &AppHandle, peer: String, paths: Vec<PathBuf>) -> Reply<()> {
-    send_parcel(handle, peer, Parcel::new(paths, false))
+    let sent = names_of(&paths);
+    send_parcel(handle, peer, Parcel::new(paths, false), Some(sent))
 }
-fn send_parcel(handle: &AppHandle, peer: String, parcel: Parcel) -> Reply<()> {
+/// `sent` is noted once they have arrived.
+fn send_parcel(handle: &AppHandle, peer: String, parcel: Parcel, sent: Option<Names>) -> Reply<()> {
     let app = handle.state::<App>();
     let connection = app
         .connection(&peer)
@@ -419,11 +450,17 @@ fn send_parcel(handle: &AppHandle, peer: String, parcel: Parcel) -> Reply<()> {
         now.outgoing = Some(Moving::new(&peer, false, Some(stop)));
     }
     let handle = handle.clone();
-    spawn(async move { move_out(&handle, peer, connection, parcel, false, stopped).await });
+    spawn(async move {
+        let to = peer.clone();
+        let arrived = move_out(&handle, peer, connection, parcel, false, stopped).await;
+        if let Some(sent) = sent.filter(|_| arrived) {
+            history::note(&handle, &to, What::Sent(sent));
+        }
+    });
     Ok(())
 }
 
-/// Sends what `outgoing` was set for.
+/// Sends what `outgoing` was set for. Returns whether it all arrived.
 async fn move_out(
     handle: &AppHandle,
     peer: String,
@@ -431,7 +468,7 @@ async fn move_out(
     mut parcel: Parcel,
     copied: bool,
     stopped: oneshot::Receiver<()>,
-) {
+) -> bool {
     let app = handle.state::<App>();
     let busy = || {
         let (hosted, outgoing) = app.control.lock().unwrap().in_use();
@@ -468,11 +505,12 @@ async fn move_out(
         };
         pause(false);
     };
+    let arrived = result.is_ok();
     let mut now = app.files.now();
     now.outgoing = None;
     // A copy that went well is of no interest here, and neither is one that another replaced.
     if copied && result.as_ref().err().is_none_or(|error| error == STOPPED) {
-        return;
+        return arrived;
     }
     now.ended = Some(Ended {
         peer,
@@ -481,6 +519,7 @@ async fn move_out(
         count: result.as_ref().map_or(0, |count| *count),
         error: result.err(),
     });
+    arrived
 }
 
 /// Waits for the computers to be connected again, however that happens.
@@ -693,6 +732,8 @@ pub fn arrived(
         if began {
             if let Ok(paths) = &result {
                 now.saved = paths.last().cloned();
+                let got = Names::new(names(&files));
+                history::note(&handle, &peer, What::Got(got));
             }
             now.ended = Some(Ended {
                 peer,

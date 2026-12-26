@@ -4,6 +4,7 @@ import { compact } from "./api";
 const ICONS = {
   devices: "M3 5h12v8H3zM1 16h12M17 9h5v10h-5z",
   phone: "M7 2h10v20H7zM11 18.5h2",
+  history: "M12 3a9 9 0 1 1-8.5 6M3 4v5h5M12 7.5V12l3.5 2",
   pulse: "M2 12h4l3-8 5 16 3-8h5",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   plus: "M12 5v14M5 12h14",

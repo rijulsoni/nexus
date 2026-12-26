@@ -39,6 +39,7 @@ strong { font-weight: 600; }
 small { font-size: 12px; color: var(--soft); }
 .muted { color: var(--soft); }
 .good, small.good { color: var(--accent); }
+.bad { color: var(--bad); }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .center { text-align: center; }
 .grow { flex: 1; min-width: 0; }
@@ -224,6 +225,9 @@ main > .stage + .card, main > .card + .card { margin-top: 16px; }
 .line strong { font-weight: 550; }
 .line > span { min-width: 0; overflow-wrap: anywhere; }
 .line > button { flex-shrink: 0; }
+.past small { overflow-wrap: anywhere; }
+.past > small { flex-shrink: 0; }
+.note { margin-top: 14px; font-size: 12px; }
 .power { gap: 8px; }
 .power > span { flex: 1; }
 .going { flex: 1; }
@@ -310,6 +314,7 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer header { display: flex; align-items: center; gap: 12px; padding: 0 8px 0 88px; background: #151d24; }
 .viewer header button, .viewer .wait button { min-height: 28px; padding: 0 14px; background: #2b3a44; color: #edf2f5; }
 .viewer header button:hover, .viewer .wait button:hover { background: #3d505c; }
+.viewer .low { color: #ff9a86; font-weight: 600; }
 .viewer .view { display: grid; place-items: center; min-height: 0; position: relative; overflow: hidden; }
 .viewer canvas { position: absolute; outline: none; touch-action: none; }
 /* Above the canvas, which is there but cannot be seen. */

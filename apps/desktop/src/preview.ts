@@ -18,7 +18,12 @@ let listening = false;
 let links: Record<string, unknown> = {};
 // ?version=older, newer or silent, and ?there=mac for a Mac at the other end.
 const there = new URLSearchParams(location.search);
-const about = { version: there.get("version"), system: there.get("version") === "silent" ? null : (there.get("there") ?? "windows") };
+// ?battery=15 is nearly empty.
+const battery = { percent: Number(there.get("battery") ?? 82), plugged: !there.has("battery") };
+// Sample history, from now back to two days ago.
+const ago = (minutes: number, kind: string, names?: string[], count = names?.length) => ({ at: Math.floor(Date.now() / 1000) - minutes * 60, peer: hex(11), name: "Old name", kind, names, count });
+let past = empty ? [] : [ago(1, "ended"), ago(9, "took", ["Invoices 2026", "A very long name of a presentation that does not fit into one line of this window at all, really.pptx"], 7), ago(12, "looked"), ago(20, "watching"), ago(21, "connected"), ago(1500, "disconnected"), ago(1510, "got", ["Plan.pdf"]), ago(2900, "restarted")];
+const about = { battery, version: there.get("version"), system: there.get("version") === "silent" ? null : (there.get("there") ?? "windows") };
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; watching?: boolean; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 // Sample control: the other computer agrees after a moment. ?asked opens with its question.
@@ -129,6 +134,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return { ...mic };
     case "mic_list":
       return mics;
+    case "history":
+      return [...past];
+    case "history_clear":
+      past = [];
+      return;
     case "wake":
       (window as unknown as { wakes: unknown[] }).wakes = [args.cards];
       return;

@@ -22,9 +22,23 @@ export type Link =
       moved?: { from: string; to: string } | null;
       /** Its network cards, with which it can be woken later. */
       cards?: string[];
+      /** Null if it has none, or has not said. */
+      battery?: Battery | null;
     }
   | { kind: "waiting"; reason: string; retry: number }
   | { kind: "ended"; reason: string };
+export type Battery = { percent: number; plugged: boolean };
+/** Something another computer did with this one. `at` is in seconds since 1970. */
+export type Past = {
+  at: number;
+  peer: string;
+  /** What it was called then. */
+  name: string;
+  kind: "connected" | "disconnected" | "watching" | "controlling" | "ended" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
+  /** Of files, and there may be more than are named. */
+  names?: string[];
+  count?: number;
+};
 export type System = "mac" | "windows";
 export type Power = "lock" | "sleep" | "restart";
 export type Phone =
@@ -106,6 +120,9 @@ export type Folder = {
 };
 export type Timing = { samples: number; p50: number; p95: number };
 
+/** It may soon switch itself off. */
+export const isLow = (battery: Battery) => battery.percent <= 20 && !battery.plugged;
+
 /** True in a plain browser during development, where sample data stands in for Rust. */
 export const isPreview = import.meta.env.DEV && !isTauri();
 
@@ -137,6 +154,9 @@ export const api = {
     call<void>("connect", { address, fingerprint }),
   disconnect: (fingerprint: string) => call<void>("disconnect", { fingerprint }),
   links: () => call<Record<string, Link>>("links"),
+  /** Newest first. */
+  history: () => call<Past[]>("history"),
+  historyClear: () => call<void>("history_clear"),
   /** For the menu bar, which cannot read the labels kept here. */
   setNames: (names: Record<string, string>) => call<void>("set_names", { names }),
   controlStatus: () => call<Control>("control_status"),

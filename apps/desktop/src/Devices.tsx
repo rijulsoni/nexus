@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, keepConnected, keepListening, readClean } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, isLow, keepConnected, keepListening, readClean } from "./api";
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
@@ -45,6 +45,17 @@ function linkName(link?: Link) {
     default:
       return "Not connected";
   }
+}
+
+function Charge({ link }: { link?: Link }) {
+  const battery = link?.kind === "connected" && link.battery;
+  if (!battery) return null;
+  return (
+    <span className={isLow(battery) ? "bad" : "muted"}>
+      {` · Battery ${battery.percent}%`}
+      {battery.plugged && ", plugged in"}
+    </span>
+  );
 }
 
 export function Devices(props: Props) {
@@ -111,6 +122,7 @@ export function Devices(props: Props) {
                   <strong>{labels[peer]?.name || "Unnamed computer"}</strong>
                   <small className={links[peer]?.kind === "connected" ? "good" : undefined}>
                     {linkName(links[peer])}
+                    <Charge link={links[peer]} />
                   </small>
                 </span>
               </button>
