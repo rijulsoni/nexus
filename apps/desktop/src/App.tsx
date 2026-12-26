@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, isPreview, readLabels, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Mic, type Phone, type Status, type Timing } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, isPreview, readLabels, readStart, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Mic, type Phone, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
@@ -93,6 +93,31 @@ export function App() {
     const names = Object.entries(labels).map(([peer, label]) => [peer, label.name]);
     void api.setNames(Object.fromEntries(names)).catch(() => {});
   }, [labels]);
+
+  // Goes on where it was before NEXUS was closed. Whoever pressed Disconnect stays disconnected.
+  const begun = useRef(false);
+  useEffect(() => {
+    if (begun.current || !status || identity.kind !== "ready") return;
+    begun.current = true;
+    void (async () => {
+      const { listening, connect } = readStart();
+      try {
+        if (listening && peers.length > 0 && !status.sessionPort) {
+          await api.setListening(true);
+          await refresh();
+        }
+        // Those that are there already belong to a page that was loaded again.
+        const open = await api.links();
+        for (const peer of connect) {
+          const address = labels[peer]?.address.trim();
+          if (peers.includes(peer) && address && !open[peer]) await api.connect(address, peer);
+        }
+      } catch (reason) {
+        setError(`Couldn’t connect as before: ${reason}`);
+      }
+      await refreshLinks();
+    })();
+  }, [status, identity, peers, labels, refresh, refreshLinks]);
 
   function saveLabel(fingerprint: string, label: Label) {
     const next = { ...labels, [fingerprint]: label };

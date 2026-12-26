@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, keepConnected, keepListening } from "./api";
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
@@ -140,7 +140,12 @@ export function Devices(props: Props) {
             hint={peers.length === 0 ? "Pair a computer first" : "From paired computers only"}
             on={status.sessionPort !== null}
             disabled={busy || (peers.length === 0 && status.sessionPort === null)}
-            onChange={(on) => void change(() => api.setListening(on))}
+            onChange={(on) =>
+              void change(async () => {
+                await api.setListening(on);
+                keepListening(on);
+              })
+            }
           />
           {clip?.supported && (
             <Switch
@@ -190,6 +195,7 @@ export function Devices(props: Props) {
           onClose={() => setOpen(undefined)}
           onRevoke={async () => {
             await api.revoke(open);
+            keepConnected(open, false);
             setOpen(undefined);
             await props.refresh();
           }}
@@ -252,6 +258,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     setError(undefined);
     try {
       await (active ? api.disconnect(focus) : api.connect(label.address, focus));
+      keepConnected(focus, !active);
     } catch (reason) {
       setError(String(reason));
     }

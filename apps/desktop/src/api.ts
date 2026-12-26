@@ -312,6 +312,23 @@ export type Label = {
   onLeft?: boolean;
 };
 export const placeOf = (label?: Label): Place => label?.place ?? (label?.onLeft ? "left" : "right");
+/** What was on when NEXUS was last used, and is turned on again when it starts. */
+type Start = { listening: boolean; connect: string[] };
+const START = "nexus.start";
+export function readStart(): Start {
+  const nothing = { listening: false, connect: [] };
+  try {
+    return { ...nothing, ...JSON.parse(localStorage.getItem(START) ?? "{}") };
+  } catch {
+    return nothing;
+  }
+}
+const writeStart = (start: Partial<Start>) =>
+  localStorage.setItem(START, JSON.stringify({ ...readStart(), ...start }));
+export const keepListening = (listening: boolean) => writeStart({ listening });
+export const keepConnected = (peer: string, on: boolean) =>
+  writeStart({ connect: [...readStart().connect.filter((other) => other !== peer), ...(on ? [peer] : [])] });
+
 const LABELS = "nexus.labels";
 export function readLabels(): Record<string, Label> {
   try {

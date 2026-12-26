@@ -17,7 +17,7 @@ npm run tauri build -- --bundles app     # build NEXUS.app
 # APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build -- --bundles app
 ```
 
-`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and also runs on Windows.
+`npm run dev` alone opens the interface in a browser at `http://localhost:5173` with sample data. Production builds leave that data out. When NEXUS starts, it accepts connections and connects again if it did so when it was last used. **Disconnect** ends that. Pairing uses UDP port 49049 and connections use UDP port 49048. The app needs macOS 13 or later and also runs on Windows.
 
 ### Windows
 

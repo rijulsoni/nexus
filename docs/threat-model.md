@@ -26,7 +26,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - A computer cannot control another while it is being controlled, or the other way round.
 - On Windows, input is refused while the session is locked, or when NEXUS cannot tell. Capture ends when Windows shows a screen of its own, such as an administrator prompt. NEXUS does not ask to run as administrator.
 - Closing the window leaves NEXUS running in the menu bar, with everything that was turned on. **Quit NEXUS** ends all of it, and releases held keys and buttons first.
-- A reconnected session never resumes control. It has to be asked for again.
+- A reconnected session never resumes control. It has to be asked for again. That also goes for connections that NEXUS opens by itself when it starts, because they were open when it was last used.
 
 ### Showing the screen
 
