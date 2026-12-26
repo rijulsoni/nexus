@@ -125,6 +125,22 @@ export function App() {
     writeLabels(next);
   }
 
+  // What a connection teaches about the other computer: a new address, and how to wake it.
+  useEffect(() => {
+    const next = { ...labels };
+    for (const [peer, link] of Object.entries(links)) {
+      if (link.kind !== "connected") continue;
+      const label = next[peer] ?? { name: "", address: "" };
+      const { moved, cards } = link;
+      if (moved && label.address === moved.from) next[peer] = { ...label, address: moved.to };
+      if (cards?.length && String(cards) !== String(label.cards)) next[peer] = { ...(next[peer] ?? label), cards };
+    }
+    if (Object.keys(next).some((peer) => next[peer] !== labels[peer])) {
+      setLabels(next);
+      writeLabels(next);
+    }
+  }, [links, labels]);
+
   async function paired(fingerprint: string, name: string, address: string) {
     const known = labels[fingerprint];
     saveLabel(fingerprint, {

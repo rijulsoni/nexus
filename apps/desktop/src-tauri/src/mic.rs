@@ -178,7 +178,7 @@ pub async fn mic_list() -> Reply<Vec<Named>> {
 
 #[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
-pub async fn mic_start(_: AppHandle, _: String, _: Option<String>) -> Reply<()> {
+pub async fn mic_start(_: AppHandle, _: String, _: Option<String>, _: bool) -> Reply<()> {
     Err("Sharing the microphone works only on a Mac or a PC.".into())
 }
 
@@ -200,9 +200,15 @@ async fn allowed() -> Reply<()> {
 }
 
 /// Turn a microphone of this computer on for a connected one. Without `mic` it is the usual one.
+/// `clean` takes steady noise out before anything is sent.
 #[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
-pub async fn mic_start(app: AppHandle, fingerprint: String, mic: Option<String>) -> Reply<()> {
+pub async fn mic_start(
+    app: AppHandle,
+    fingerprint: String,
+    mic: Option<String>,
+    clean: bool,
+) -> Reply<()> {
     use std::time::Duration;
     use tokio::sync::mpsc;
     #[cfg(target_os = "macos")]
@@ -230,8 +236,17 @@ pub async fn mic_start(app: AppHandle, fingerprint: String, mic: Option<String>)
     spawn(async move {
         let (give, sounds) = mpsc::channel(ROOM);
         let (fail, failed) = mpsc::channel(1);
-        let hear = move |sound| match sound {
-            Ok(sound) => drop(give.try_send(Ok(sound))),
+        let quiet = clean.then(|| Mutex::new(nexus_core::quiet::Quiet::default()));
+        let hear = move |sound: Result<Vec<u8>, String>| match sound {
+            Ok(sound) => {
+                let sound = match &quiet {
+                    Some(quiet) => quiet.lock().unwrap().add(&sound),
+                    None => sound,
+                };
+                if !sound.is_empty() {
+                    let _ = give.try_send(Ok(sound));
+                }
+            }
             Err(reason) => drop(fail.try_send(reason)),
         };
         // Turning it on takes a moment.

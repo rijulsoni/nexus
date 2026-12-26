@@ -14,14 +14,14 @@ use nexus_core::config::{self, Config};
 use nexus_platform::startup;
 use nexus_transport::{
     control::{Connection, Owner},
-    discovery, pairing,
+    discovery, pairing, seek,
     session::{stay_connected, LinkState, Sessions},
     trust,
 };
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap},
-    net::{IpAddr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     sync::{Arc, Mutex},
 };
 use tauri::{async_runtime::JoinHandle, AppHandle, Emitter, Manager, State};
@@ -91,6 +91,8 @@ fn opened(handle: &AppHandle, peer: String, connection: Connection) {
 }
 
 struct Link {
+    /// The address from the user.
+    entered: String,
     state: Arc<Mutex<LinkView>>,
     /// The latest one that worked. It may have closed since.
     connection: Arc<Mutex<Option<Connection>>>,
@@ -108,6 +110,9 @@ enum LinkView {
         /// "older" or "newer" when control cannot work, "silent" when it is older but may.
         version: Option<&'static str>,
         system: Option<&'static str>,
+        moved: Option<Moved>,
+        /// Its network cards, with which it can be woken later.
+        cards: Vec<String>,
     },
     Waiting {
         reason: String,
@@ -118,6 +123,27 @@ enum LinkView {
     },
 }
 
+/// The router gave the other computer a new address, and it was found there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Moved {
+    from: String,
+    to: IpAddr,
+}
+
+/// Only a plain address of a home or office network goes stale. A name, or the address in a
+/// private network such as Tailscale, stays as the user entered it.
+fn moved(entered: &str, reached: SocketAddr) -> Option<Moved> {
+    let old: Ipv4Addr = entered.trim().parse().ok()?;
+    let new = match reached.ip() {
+        IpAddr::V4(new) if new.is_private() => new,
+        _ => return None,
+    };
+    (old.is_private() && old != new && reached.port() == SESSION_PORT).then(|| Moved {
+        from: entered.to_owned(),
+        to: new.into(),
+    })
+}
+
 impl From<LinkState> for LinkView {
     fn from(state: LinkState) -> Self {
         match state {
@@ -126,6 +152,8 @@ impl From<LinkState> for LinkView {
                 rtt: Some(rtt.as_secs_f64() * 1000.),
                 version: None,
                 system: None,
+                moved: None,
+                cards: Vec::new(),
             },
             LinkState::Waiting { reason, retry } => Self::Waiting {
                 reason,
@@ -285,6 +313,7 @@ fn connect(handle: AppHandle, app: State<'_, App>, address: String, fingerprint:
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let state = Arc::new(Mutex::new(LinkView::Connecting));
     let link = Link {
+        entered: address.clone(),
         state: state.clone(),
         connection: Arc::default(),
         _stop: stop_tx,
@@ -292,14 +321,20 @@ fn connect(handle: AppHandle, app: State<'_, App>, address: String, fingerprint:
     let current = link.connection.clone();
     app.links.lock().unwrap().insert(fingerprint.clone(), link);
     let peer = fingerprint.clone();
+    let seeker = seek::Seeker::default();
+    let seen = seeker.clone();
     let live = move |connection: &Connection| {
+        seen.reached(connection.remote_address());
         *current.lock().unwrap() = Some(connection.clone());
         opened(&handle, peer.clone(), connection.clone());
     };
     tauri::async_runtime::spawn(async move {
         let find = || {
-            let address = address.clone();
-            async move { resolve(address, SESSION_PORT).await.map_err(Into::into) }
+            let (address, seeker) = (address.clone(), seeker.clone());
+            async move {
+                let entered = async { resolve(address, SESSION_PORT).await.map_err(Into::into) };
+                seeker.next(entered, seek::search()).await
+            }
         };
         let stopped = async {
             let _ = stop_rx.await;
@@ -324,23 +359,38 @@ fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
         .lock()
         .unwrap()
         .iter()
-        .map(|(peer, link)| (peer.clone(), link.state.lock().unwrap().clone()))
+        .map(|(peer, link)| {
+            let mut view = link.state.lock().unwrap().clone();
+            if let LinkView::Connected { moved: new, .. } = &mut view {
+                let connection = link.connection.lock().unwrap();
+                *new = connection
+                    .as_ref()
+                    .and_then(|connection| moved(&link.entered, connection.remote_address()));
+            }
+            (peer.clone(), view)
+        })
         .collect();
     for peer in app.incoming.peers() {
         views.entry(peer).or_insert(LinkView::Connected {
             rtt: None,
             version: None,
             system: None,
+            moved: None,
+            cards: Vec::new(),
         });
     }
     for (peer, view) in &mut views {
         if let LinkView::Connected {
-            version, system, ..
+            version,
+            system,
+            cards,
+            ..
         } = view
         {
-            let connection = app.connection(peer);
-            (*version, *system) =
-                connection.map_or((None, None), |connection| app.versions.of(&connection));
+            if let Some(connection) = app.connection(peer) {
+                (*version, *system) = app.versions.of(&connection);
+                *cards = app.versions.cards(&connection);
+            }
         }
     }
     views
@@ -382,7 +432,10 @@ async fn set_listening(handle: AppHandle, app: State<'_, App>, on: bool) -> Repl
             let stopped = async {
                 let _ = stop_rx.await;
             };
+            // Without it everything still works, as long as the address stays the same.
+            let mut beacon = None;
             nexus_transport::listen_trusted(SESSION_PORT, incoming, stopped, |port| {
+                beacon = seek::Beacon::start(port).ok();
                 let _ = ready_tx.send(port);
             })
             .await
@@ -987,6 +1040,7 @@ fn main() {
             mic::mic_status,
             mic::mic_list,
             mic::mic_start,
+            versions::wake,
             mic::mic_stop,
             mic::mic_use,
             mic::mic_decline,
@@ -1082,6 +1136,25 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].name, "Studio[31m");
         assert_eq!(devices[0].address.to_string(), "192.168.1.9");
+    }
+
+    #[test]
+    fn only_a_plain_local_address_is_replaced() {
+        let reached = |ip: &str| SocketAddr::new(ip.parse().unwrap(), SESSION_PORT);
+        let new = moved(" 192.168.1.5", reached("192.168.1.9")).unwrap();
+        assert_eq!(
+            (new.from.as_str(), new.to.to_string()),
+            (" 192.168.1.5", "192.168.1.9".into())
+        );
+        for (entered, ip) in [
+            ("192.168.1.5", "192.168.1.5"),
+            ("100.80.1.1", "192.168.1.9"),
+            ("home-laptop", "192.168.1.9"),
+            ("192.168.1.5:5000", "192.168.1.9"),
+            ("192.168.1.5", "100.80.1.1"),
+        ] {
+            assert_eq!(moved(entered, reached(ip)), None, "{entered} {ip}");
+        }
     }
 
     #[test]

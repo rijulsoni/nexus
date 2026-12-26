@@ -174,6 +174,30 @@ fn explain(error: &ConnectionError) -> End {
     }
 }
 
+/// Where to try to reach a computer.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub address: SocketAddr,
+    /// Found on the network, where anyone can answer. Nobody there can end the search for good.
+    guess: bool,
+}
+impl Place {
+    pub fn guess(address: SocketAddr) -> Self {
+        Self {
+            address,
+            guess: true,
+        }
+    }
+}
+impl From<SocketAddr> for Place {
+    fn from(address: SocketAddr) -> Self {
+        Self {
+            address,
+            guess: false,
+        }
+    }
+}
+
 fn lost(error: impl std::fmt::Display) -> End {
     End::Lost(error.to_string())
 }
@@ -191,12 +215,12 @@ impl<T: Fn() -> bool> Peer<T> {
     /// One connection, from dialing until it ends.
     async fn attempt(
         &self,
-        address: Result<SocketAddr>,
+        place: Result<Place>,
         slot: &mut Option<Endpoint>,
         since: &mut Option<Instant>,
         report: &mut impl FnMut(LinkState),
     ) -> End {
-        let connection = match self.dial(address, slot).await {
+        let connection = match self.dial(place, slot).await {
             Ok(connection) => connection,
             Err(end) => return end,
         };
@@ -219,10 +243,10 @@ impl<T: Fn() -> bool> Peer<T> {
 
     async fn dial(
         &self,
-        address: Result<SocketAddr>,
+        place: Result<Place>,
         slot: &mut Option<Endpoint>,
     ) -> std::result::Result<Connection, End> {
-        let address = address.map_err(lost)?;
+        let Place { address, guess } = place.map_err(lost)?;
         // A fresh socket per attempt also picks up changed network interfaces.
         let identity = Identity {
             cert: self.identity.cert.clone(),
@@ -233,7 +257,10 @@ impl<T: Fn() -> bool> Peer<T> {
         );
         let connecting = endpoint.connect(address, "localhost").map_err(lost)?;
         match timeout(self.pace.silence, connecting).await {
-            Ok(result) => result.map_err(|error| explain(&error)),
+            Ok(result) => result.map_err(|error| match explain(&error) {
+                End::Refused(reason) if guess => End::Lost(reason),
+                end => end,
+            }),
             Err(_) => Err(explain(&ConnectionError::TimedOut)),
         }
     }
@@ -265,7 +292,7 @@ impl<T: Fn() -> bool> Peer<T> {
         }
     }
 
-    async fn supervise<R: Future<Output = Result<SocketAddr>>>(
+    async fn supervise<R: Future<Output = Result<Place>>>(
         &self,
         mut resolve: impl FnMut() -> R,
         stop: impl Future<Output = ()>,
@@ -283,8 +310,8 @@ impl<T: Fn() -> bool> Peer<T> {
             let end = tokio::select! {
                 _ = &mut stop => None,
                 end = async {
-                    let address = resolve().await;
-                    self.attempt(address, &mut endpoint, &mut since, &mut report).await
+                    let place = resolve().await;
+                    self.attempt(place, &mut endpoint, &mut since, &mut report).await
                 } => Some(end),
             };
             if let Some(endpoint) = endpoint {
@@ -326,7 +353,7 @@ fn backoff(pace: Pace, failures: u32) -> Duration {
 /// Stay connected to a trusted device until `stop` completes. `resolve` runs before every
 /// attempt so a changed address is picked up. `live` gets each connection that works. Returns
 /// an error only when retrying is pointless, such as after trust was removed on either side.
-pub async fn stay_connected<R: Future<Output = Result<SocketAddr>>>(
+pub async fn stay_connected<R: Future<Output = Result<Place>>>(
     fingerprint: &str,
     resolve: impl FnMut() -> R,
     stop: impl Future<Output = ()>,
@@ -436,7 +463,7 @@ mod tests {
             let report = |state| {
                 let _ = send.send(state);
             };
-            peer.supervise(|| async move { Ok(address) }, stopped, report)
+            peer.supervise(|| async move { Ok(address.into()) }, stopped, report)
                 .await
         });
         Ok(Guest {

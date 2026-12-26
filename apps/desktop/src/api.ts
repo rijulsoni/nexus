@@ -18,6 +18,10 @@ export type Link =
       /** Of NEXUS there. Control and the screen do not work if it is older or newer. If it is silent, it is older but they may. */
       version?: "older" | "newer" | "silent" | null;
       system?: System | null;
+      /** The router gave it a new address, and it was found there. */
+      moved?: { from: string; to: string } | null;
+      /** Its network cards, with which it can be woken later. */
+      cards?: string[];
     }
   | { kind: "waiting"; reason: string; retry: number }
   | { kind: "ended"; reason: string };
@@ -127,6 +131,8 @@ export const api = {
   discover: () => call<Nearby[]>("discover"),
   ping: (address: string, fingerprint: string) => call<Timing>("ping", { address, fingerprint }),
   loopback: () => call<Timing>("loopback"),
+  /** Asks a sleeping computer in this network to wake up. Nothing says whether it did. */
+  wake: (cards: string[]) => call<void>("wake", { cards }),
   connect: (address: string, fingerprint: string) =>
     call<void>("connect", { address, fingerprint }),
   disconnect: (fingerprint: string) => call<void>("disconnect", { fingerprint }),
@@ -224,7 +230,7 @@ export const api = {
   micStatus: () => call<Mic>("mic_status"),
   /** The microphones of this computer, the usual one first. */
   micList: () => call<Named[]>("mic_list"),
-  micStart: (fingerprint: string, mic?: string) => call<void>("mic_start", { fingerprint, mic }),
+  micStart: (fingerprint: string, mic: string | undefined, clean: boolean) => call<void>("mic_start", { fingerprint, mic, clean }),
   micStop: () => call<void>("mic_stop"),
   /** For the cable, resolves to the microphone to choose in other programs, or null without one. */
   micUse: (way: Mic["way"]) => call<string | null>("mic_use", { way }),
@@ -306,6 +312,8 @@ export type Place = "left" | "right" | "above" | "below";
 export type Label = {
   name: string;
   address: string;
+  /** Its network cards, with which it can be woken. */
+  cards?: string[];
   /** Without it, on the right. */
   place?: Place;
   /** From versions that knew only left and right. */
@@ -328,6 +336,11 @@ const writeStart = (start: Partial<Start>) =>
 export const keepListening = (listening: boolean) => writeStart({ listening });
 export const keepConnected = (peer: string, on: boolean) =>
   writeStart({ connect: [...readStart().connect.filter((other) => other !== peer), ...(on ? [peer] : [])] });
+
+/** Whether steady noise is taken out of the microphone. */
+const CLEAN = "nexus.clean";
+export const readClean = () => localStorage.getItem(CLEAN) === "on";
+export const writeClean = (on: boolean) => localStorage.setItem(CLEAN, on ? "on" : "off");
 
 const LABELS = "nexus.labels";
 export function readLabels(): Record<string, Label> {

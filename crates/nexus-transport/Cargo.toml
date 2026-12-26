@@ -14,6 +14,7 @@ quinn = { version = "0.11", default-features=false, features=["runtime-tokio","r
 rcgen = "0.13"
 rustls = {version="0.23",default-features=false,features=["std","aws_lc_rs"]}
 getrandom = {version="0.3",features=["std"]}
+if-addrs = "0.13"
 sha2 = "0.10"
 mdns-sd = "0.13"
 

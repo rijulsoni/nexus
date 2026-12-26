@@ -4,6 +4,10 @@ The diagnostic reads local permission flags and prints to stdout. It must avoid 
 
 The discovery responder answers a random challenge over UDP and advertises through mDNS. Its name, address and response are untrusted. The response never grants a session. Pairing authenticates the peer independently.
 
+While a computer accepts connections, it also advertises that through mDNS, so that a paired computer finds it after its address changed. Others on the network see that some computer there runs NEXUS, its address and a random name that changes with every start, but not whose it is. What a search finds is only a guess: a session opens with the paired certificate alone, only addresses of private networks are tried, at most eight per search, and a stranger who answers cannot end the attempts.
+
+Paired computers tell each other the hardware addresses of their network cards, at most four, over the session. With one of them anybody in the same network can ask a sleeping computer to wake up, if its settings allow that. Waking it unlocks nothing.
+
 The `identity init` command creates a certificate and private key in the macOS Keychain or Windows Credential Manager. On Windows, any program running as the same user can read it without a prompt. The CLI prints only the SHA-256 certificate fingerprint. Authenticated diagnostic sessions use that identity. Certificate files contain public data and must be checked against the full fingerprint through an independent channel before importing. Credential replacement, recovery and cross-platform storage still need a security review.
 
 The loopback command creates a separate temporary trust store per endpoint in memory. Each store contains only the expected peer certificate. Both endpoints bind to IPv4 loopback. A ten-second deadline bounds the entire exchange. This preconfigured trust does not address discovery or consent on a LAN.

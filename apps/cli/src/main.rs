@@ -259,7 +259,7 @@ async fn main() -> ExitCode {
                 let address = address.clone();
                 async move {
                     let lookup = move || nexus_transport::discovery::resolve(&address);
-                    Ok(tokio::task::spawn_blocking(lookup).await??)
+                    Ok(tokio::task::spawn_blocking(lookup).await??.into())
                 }
             };
             let mut live = false;

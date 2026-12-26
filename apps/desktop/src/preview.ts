@@ -122,7 +122,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return { ...mic };
     case "mic_list":
       return mics;
+    case "wake":
+      (window as unknown as { wakes: unknown[] }).wakes = [args.cards];
+      return;
     case "mic_start":
+      (window as unknown as { clean: unknown }).clean = args.clean;
       mic = { ...mic, outgoing: args.fingerprint, note: null };
       return;
     case "mic_stop":
@@ -204,7 +208,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
           ? { kind: "waiting", reason: "the other computer did not answer", retry: 4 }
           : address.endsWith(".98")
             ? { kind: "ended", reason: "the other computer no longer trusts this one" }
-            : { kind: "connected", rtt: 1.234, ...about };
+            : { kind: "connected", rtt: 1.234, ...about, cards: ["a8:01:02:03:04:05"], ...(address.endsWith(".97") && { moved: { from: address, to: "192.168.1.42" } }) };
       }, 600);
       return;
     }

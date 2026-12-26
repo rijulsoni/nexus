@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Camera, type Named } from "./api";
+import { api, readClean, writeClean, type Camera, type Named } from "./api";
 import { place, Player } from "./screen";
-import { Modal } from "./ui";
+import { Modal, Switch } from "./ui";
 
 /** Which camera is on, for as long as one is. */
 export function CameraBar(props: { camera?: Camera; nameOf: (peer: string) => string; onWatch: () => void; refresh: () => Promise<void> }) {
@@ -76,6 +76,7 @@ export type Shareable = { cameras: Named[]; mics: Named[] };
 /** Which camera or microphone of this computer the other one gets. */
 export function ShareChoice(props: { all: Shareable; name: string; onChoose: (kind: "camera" | "mic", id: string) => void; onClose: () => void }) {
   const { cameras, mics } = props.all;
+  const [clean, setClean] = useState(readClean);
   return (
     <Modal title={`What should ${props.name} get?`} onClose={props.onClose}>
       <div className="choices">
@@ -91,6 +92,17 @@ export function ShareChoice(props: { all: Shareable; name: string; onChoose: (ki
         ))}
         {!cameras.length && !mics.length && <p>This computer has no camera or microphone that is free.</p>}
       </div>
+      {mics.length > 0 && (
+        <Switch
+          label="Reduce noise"
+          hint="Takes a fan or hiss out of the microphone"
+          on={clean}
+          onChange={(on) => {
+            setClean(on);
+            writeClean(on);
+          }}
+        />
+      )}
     </Modal>
   );
 }

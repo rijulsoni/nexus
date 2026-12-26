@@ -90,6 +90,7 @@ mod tests {
 pub mod config;
 pub mod files;
 pub mod pace;
+pub mod quiet;
 
 /// What one device can ask a computer to do with itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

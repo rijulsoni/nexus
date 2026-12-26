@@ -1,9 +1,10 @@
 //! Which version of NEXUS the connected computers run, and on what system. Control and the screen
-//! need the same one on both sides.
+//! need the same one on both sides. Also their network cards, with which they can be woken.
 use crate::App;
 use nexus_transport::{
     about::{self, About},
     control::Connection,
+    wake::{self, Card},
 };
 use std::{
     collections::HashMap,
@@ -21,9 +22,16 @@ pub struct Versions(Mutex<HashMap<usize, Met>>);
 struct Met {
     since: Instant,
     about: Option<About>,
+    cards: Vec<Card>,
 }
 
 impl Versions {
+    pub fn cards(&self, connection: &Connection) -> Vec<String> {
+        let all = self.0.lock().unwrap();
+        let met = all.get(&connection.stable_id());
+        met.map_or(Vec::new(), |met| met.cards.iter().map(written).collect())
+    }
+
     /// How the version at the other end compares, unless it is the same or not known yet, and the
     /// system there.
     pub fn of(&self, connection: &Connection) -> (Option<&'static str>, Option<&'static str>) {
@@ -56,6 +64,35 @@ fn view(about: Option<About>, late: bool) -> (Option<&'static str>, Option<&'sta
     (version, system)
 }
 
+fn written(card: &Card) -> String {
+    card.map(|byte| format!("{byte:02x}")).join(":")
+}
+fn parsed(text: &str) -> Option<Card> {
+    let mut parts = text.split(':').map(|part| u8::from_str_radix(part, 16));
+    let mut card = [0; 6];
+    for byte in &mut card {
+        *byte = parts.next()?.ok()?;
+    }
+    (parts.next().is_none() && wake::real(&card)).then_some(card)
+}
+
+/// Ask a computer in this network that sleeps to wake up. It does not answer that.
+#[tauri::command]
+pub async fn wake(cards: Vec<String>) -> crate::Reply<()> {
+    let cards: Vec<Card> = cards.iter().filter_map(|card| parsed(card)).collect();
+    if cards.is_empty() {
+        return Err("Connect to it once first, so that NEXUS knows how to wake it.".into());
+    }
+    wake::wake(&cards).await.map_err(crate::text)
+}
+
+fn own_cards() -> Vec<Card> {
+    #[cfg(any(target_os = "macos", windows))]
+    return nexus_platform::cards();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    Vec::new()
+}
+
 /// A connection opened: tells the other computer about this one, and waits to hear from it.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub fn met(handle: &AppHandle, connection: &Connection) {
@@ -64,12 +101,14 @@ pub fn met(handle: &AppHandle, connection: &Connection) {
     let met = Met {
         since: Instant::now(),
         about: None,
+        cards: Vec::new(),
     };
     let app = handle.state::<App>();
     app.versions.0.lock().unwrap().insert(id, met);
     spawn(async move {
         // If it cannot be told, the connection is about to end.
-        let _ = about::tell(&connection, About::here()).await;
+        let cards = tokio::task::spawn_blocking(own_cards).await;
+        let _ = about::tell(&connection, About::here(), &cards.unwrap_or_default()).await;
         connection.closed().await;
         let app = handle.state::<App>();
         app.versions.0.lock().unwrap().remove(&id);
@@ -86,15 +125,33 @@ pub fn heard(
     spawn(async move {
         let about = about::read(&mut stream).await;
         let app = handle.state::<App>();
-        if let Some(met) = app.versions.0.lock().unwrap().get_mut(&id) {
-            met.about = about.or(met.about);
-        };
+        let mut all = app.versions.0.lock().unwrap();
+        if let (Some(met), Some((about, cards))) = (all.get_mut(&id), about) {
+            met.about = Some(about);
+            met.cards = cards;
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cards_are_written_and_read() {
+        let card = [0xa8, 0, 2, 3, 4, 0x5f];
+        assert_eq!(written(&card), "a8:00:02:03:04:5f");
+        assert_eq!(parsed(&written(&card)), Some(card));
+        for wrong in [
+            "",
+            "a8:00",
+            "ff:ff:ff:ff:ff:ff",
+            "a8:00:02:03:04:5f:01",
+            "a8:0:x:3:4:5",
+        ] {
+            assert_eq!(parsed(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn only_a_version_that_differs_is_named() {

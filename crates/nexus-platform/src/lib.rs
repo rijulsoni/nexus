@@ -5,6 +5,8 @@ use std::fmt;
 #[cfg(any(target_os = "macos", windows))]
 mod awake;
 #[cfg(any(target_os = "macos", windows))]
+mod cards;
+#[cfg(any(target_os = "macos", windows))]
 pub mod clip;
 #[cfg(any(target_os = "macos", windows))]
 mod edge;
@@ -87,6 +89,8 @@ pub use {
 
 #[cfg(any(target_os = "macos", windows))]
 pub use awake::Awake;
+#[cfg(any(target_os = "macos", windows))]
+pub use cards::cards;
 
 /// How many displays are on, without one that is only for a viewer.
 #[cfg(target_os = "macos")]

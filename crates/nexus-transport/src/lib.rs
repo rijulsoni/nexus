@@ -293,7 +293,9 @@ pub mod mic;
 pub mod transfer;
 pub mod trust;
 
+pub mod seek;
 pub mod session;
+pub mod wake;
 
 /// Listen for diagnostic runs and long-lived sessions from certificates already imported by the user.
 /// Calls `ready` with the bound port and runs until `stop` completes.

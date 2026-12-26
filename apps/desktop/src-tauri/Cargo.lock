@@ -2436,6 +2436,7 @@ dependencies = [
  "block2",
  "dispatch2",
  "image",
+ "libc",
  "nexus-control",
  "nexus-webcam",
  "objc2",
@@ -2465,6 +2466,7 @@ name = "nexus-transport"
 version = "0.1.0-dev"
 dependencies = [
  "getrandom 0.3.4",
+ "if-addrs",
  "keyring",
  "mdns-sd",
  "nexus-control",

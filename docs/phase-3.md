@@ -26,6 +26,10 @@ For a computer nobody sits at, turn on **It may use this computer without asking
 
 **Open when you log in** in Settings starts NEXUS out of sight after a restart, once someone has logged in.
 
+When the router gives the other computer a new address, NEXUS searches the network for it and remembers the new one. That needs **Accept connections** there. The search was tried on one Mac only, not between two computers.
+
+**Wake** asks a sleeping computer to wake up. It appears after the two were connected once, and works only in the same network, not from the office. The computer must allow it: “Wake for network access” on a Mac, and the setting of the network card, often also of the BIOS, on a PC. Over Wi-Fi many computers do not listen. Not tried with a sleeping computer yet.
+
 Still missing: a locked screen cannot be unlocked from elsewhere, and a closed lid puts most laptops to sleep.
 
 ## To check on two computers

@@ -1,6 +1,10 @@
 //! What each computer says about itself when a session opens, so that people hear of a version that
 //! does not fit before they use it. One short stream. Versions before this one ignore it.
-use super::{control, Result};
+use super::{
+    control,
+    wake::{self, Card},
+    Result,
+};
 use nexus_control::habits::System;
 use quinn::{Connection, RecvStream};
 use std::{cmp::Ordering, time::Duration};
@@ -31,13 +35,14 @@ impl About {
     }
 }
 
-/// Tell the other computer about this one.
-pub async fn tell(connection: &Connection, about: About) -> Result<()> {
+/// Tell the other computer about this one. With its network cards the other one can wake it.
+pub async fn tell(connection: &Connection, about: About, cards: &[Card]) -> Result<()> {
     timeout(STEP, async {
         let mut tx = connection.open_uni().await?;
         let [a, b, c, d] = about.version.to_be_bytes();
         let system = about.system.map_or(0, System::number) as u8;
         tx.write_all(&[KIND, a, b, c, d, system]).await?;
+        tx.write_all(cards.as_flattened()).await?;
         tx.finish()?;
         Ok(())
     })
@@ -45,13 +50,16 @@ pub async fn tell(connection: &Connection, about: About) -> Result<()> {
 }
 
 /// The rest of a stream that began with `KIND`. Absent when it makes no sense.
-pub async fn read(rx: &mut RecvStream) -> Option<About> {
+pub async fn read(rx: &mut RecvStream) -> Option<(About, Vec<Card>)> {
     let said = timeout(STEP, rx.read_to_end(LONGEST)).await.ok()?.ok()?;
-    let [a, b, c, d, system, ..] = said[..] else {
+    let [a, b, c, d, system, ref rest @ ..] = said[..] else {
         return None;
     };
-    Some(About {
+    let about = About {
         version: u32::from_be_bytes([a, b, c, d]),
         system: System::from_number(system.into()),
-    })
+    };
+    let (cards, _) = rest.as_chunks();
+    let cards = cards.iter().copied().filter(wake::real);
+    Some((about, cards.take(wake::MOST).collect()))
 }

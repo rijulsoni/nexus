@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, keepConnected, keepListening } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, keepConnected, keepListening, readClean } from "./api";
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
@@ -265,6 +265,24 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await props.refreshLinks();
   }
 
+  const [woken, setWoken] = useState<string>();
+  async function wake() {
+    if (!focus || !label.cards) return;
+    setError(undefined);
+    try {
+      await api.wake(label.cards);
+      setWoken(focus);
+      setTimeout(() => setWoken(undefined), 60_000);
+      if (!active && label.address.trim()) {
+        await api.connect(label.address, focus);
+        keepConnected(focus, true);
+      }
+    } catch (reason) {
+      setError(String(reason));
+    }
+    await props.refreshLinks();
+  }
+
   const target = permission?.peer ?? focus ?? "";
   const ask = useCallback(
     async (prompt: boolean) => {
@@ -311,7 +329,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     setError(undefined);
     setSharing(undefined);
     try {
-      await (kind === "mic" ? api.micStart(target, id) : api.cameraStart(target, id));
+      await (kind === "mic" ? api.micStart(target, id, readClean()) : api.cameraStart(target, id));
     } catch (reason) {
       setError(String(reason));
     }
@@ -389,6 +407,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     title = linkName(link);
     detail = error
       ? sentence(error)
+      : woken === focus && !live && link?.kind !== "ended"
+        ? "Asked it to wake up. This can take a minute."
       : link?.kind === "waiting"
         ? `${sentence(link.reason)} Trying again within ${Math.max(1, Math.ceil(link.retry))} s.`
         : link?.kind === "ended"
@@ -410,6 +430,11 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
                   : "Add its address to connect from here.";
     action = (
       <>
+        {!live && focus && Boolean(label.cards?.length) && (
+          <button className="quiet" disabled={woken === focus} title="Works in the same network, if that computer may be woken by the network" onClick={() => void wake()}>
+            Wake
+          </button>
+        )}
         {!incoming && (
           <button className={active ? "quiet" : "primary"} onClick={() => void toggle()}>
             {active ? "Disconnect" : label.address.trim() ? "Connect" : "Add address"}

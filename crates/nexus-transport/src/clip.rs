@@ -363,10 +363,11 @@ mod tests {
             version: 12,
             system: Some(System::Windows),
         };
-        about::tell(&near, about).await?;
+        let card = [0xa8, 1, 2, 3, 4, 5];
+        about::tell(&near, about, &[card, [0xff; 6]]).await?;
         let (kind, mut stream) = told.recv().await.unwrap();
         assert_eq!(kind, about::KIND);
-        assert_eq!(about::read(&mut stream).await, Some(about));
+        assert_eq!(about::read(&mut stream).await, Some((about, vec![card])));
         assert!(about.compared().is_gt() && About::here().compared().is_eq());
         let mut short = near.open_uni().await?;
         short.write_all(&[about::KIND, 0]).await?;

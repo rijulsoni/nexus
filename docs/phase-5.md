@@ -38,6 +38,7 @@ Only a driver can add a microphone, and NEXUS has none. A virtual cable is one: 
 
 - Windows: [VB-CABLE](https://vb-audio.com/Cable/), donationware. Other programs then choose **CABLE Output**.
 - Mac: [BlackHole](https://existential.audio/blackhole/), free. Other programs choose **BlackHole 2ch**. No Apple developer account is needed for that, because its authors have signed it.
+- **Reduce noise** takes steady noise, such as a fan, out of the microphone before it is sent. With a drawn voice and hiss it took away about 20 dB of the noise and left the voice as loud as before. It adds about 21 ms, leaves typing in, and has not been tried with a real microphone.
 - The Virtual Audio Driver of the project whose display driver NEXUS can use is not supported: its description asks people to let Windows load test drivers, which weakens its security.
 
 Sound waits 60 milliseconds, so that late pieces leave no gap. After a break of the network only the newest is played. It takes about 0.8 megabits a second.
