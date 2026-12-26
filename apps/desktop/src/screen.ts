@@ -283,8 +283,8 @@ export async function press(keys: number[]) {
   await api.screenInput(all(false).reverse());
 }
 
-/** Sends what is done on the canvas. Returns what ends it. */
-export function follow(canvas: HTMLCanvasElement): () => void {
+/** Sends what is done on the canvas, which shows that display. Returns what ends it. */
+export function follow(canvas: HTMLCanvasElement, display: () => number): () => void {
   let waiting: Input[] = [];
   let busy = false;
   const keys = new Set<number>();
@@ -313,6 +313,7 @@ export function follow(canvas: HTMLCanvasElement): () => void {
     const share = (at: number, size: number) => Math.min(1, Math.max(0, at / size));
     send({
       kind: "point",
+      display: display(),
       x: share(event.clientX - area.left, area.width),
       y: share(event.clientY - area.top, area.height),
     });

@@ -24,8 +24,9 @@ use tokio::{
 
 /// 2 added the way back over an edge, 3 the screen, 4 the word that a picture was taken, and 5
 /// the room that the viewer has for it, 6 the choice of a display, 7 the top and bottom edges,
-/// 8 the quality of the screen, 9 that its sound is not wanted.
-pub(crate) const VERSION: u32 = 9;
+/// 8 the quality of the screen, 9 that its sound is not wanted,
+/// 10 a second display at the same time.
+pub(crate) const VERSION: u32 = 10;
 /// How many pictures may be on their way. More would pile up at a viewer that is too slow, and
 /// it would show what happened long ago. Fewer would wait for a distant one.
 const UNTAKEN: usize = 4;
@@ -290,10 +291,10 @@ pub async fn drive(
                     resting = false;
                 }
                 // Of several places only the last one matters.
-                while let Event::Point { x, y } = event {
+                while let Event::Point { display, x, y } = event {
                     let Ok(next) = events.try_recv() else { break };
                     if !matches!(next, Event::Point { .. }) {
-                        write(&mut tx, &sender.place(x, y)).await?;
+                        write(&mut tx, &sender.place(display, x, y)).await?;
                     }
                     event = next;
                 }
@@ -334,6 +335,28 @@ async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result
             return Ok(answer.reason);
         }
         let _ = left.send(answer.height.clamp(0., 1.));
+    }
+}
+
+/// Gets one more display of the computer whose screen `drive` shows, until dropped. Only one at a
+/// time. It has no sound, and `drive` carries what is done there.
+pub async fn look_too(
+    connection: &Connection,
+    view: watch::Receiver<View>,
+    mut give: impl FnMut(Frame, Taken),
+) -> Result<()> {
+    let (show, mut pictures) = mpsc::channel(1);
+    let (tell, taken) = mpsc::unbounded_channel();
+    let tell = Taken(tell);
+    let watch = look(connection, show, taken, view);
+    tokio::pin!(watch);
+    loop {
+        tokio::select! {
+            result = &mut watch => return result,
+            Some(piece) = pictures.recv() => if let Piece::Picture(frame) = piece {
+                give(frame, tell.clone());
+            },
+        }
     }
 }
 
@@ -451,16 +474,38 @@ fn gone() -> String {
     "the screen could not be sent".into()
 }
 
-/// Sends the screen of this computer. Returns only when that is not possible any more.
+/// Sends the screen of this computer, and another display while the viewer wants one. Returns only
+/// when the first is not possible any more.
 async fn show(
     connection: &Connection,
+    pictures: Pictures,
+    sound: bool,
+    screen: &impl Fn() -> std::result::Result<Pictures, String>,
+) -> std::result::Result<(), String> {
+    let opened = timeout(SILENCE, connection.accept_bi()).await;
+    let stream = opened
+        .map_err(|_| "nobody looked at the screen".to_owned())?
+        .map_err(|_| "the screen could not be sent".to_owned())?;
+    let more = async {
+        while let Ok(stream) = connection.accept_bi().await {
+            // Without it the first one goes on. The viewer sees that the stream ends.
+            if let Ok(pictures) = screen() {
+                let _ = send(stream, pictures, false).await;
+            }
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        result = send(stream, pictures, sound) => result,
+        result = more => result,
+    }
+}
+
+async fn send(
+    (mut tx, mut rx): (SendStream, RecvStream),
     mut pictures: Pictures,
     sound: bool,
 ) -> std::result::Result<(), String> {
-    let opened = timeout(SILENCE, connection.accept_bi()).await;
-    let (mut tx, mut rx) = opened
-        .map_err(|_| "nobody looked at the screen".to_owned())?
-        .map_err(|_| "the screen could not be sent".to_owned())?;
     let mut untaken: usize = 0;
     let mut pace = Pace::new(Instant::now());
     // What the network carries, and what the viewer wants of that.
@@ -535,7 +580,7 @@ pub async fn host<I: Injector>(
     allowed: impl Fn() -> bool,
     stop: impl Future<Output = ()>,
     injector: impl FnOnce() -> std::result::Result<I, String>,
-    screen: impl FnOnce() -> std::result::Result<Pictures, String>,
+    screen: impl Fn() -> std::result::Result<Pictures, String>,
 ) -> Result<()> {
     let (mut tx, mut rx) = connection.accept_bi().await?;
     let request: Request = timeout(SILENCE, read(&mut rx)).await??;
@@ -564,7 +609,7 @@ pub async fn host<I: Injector>(
             return Err("the other computer declined".to_owned());
         }
         // First, because it is the one that can fail.
-        let pictures = request.screen.then(screen).transpose()?;
+        let pictures = request.screen.then(&screen).transpose()?;
         Ok((turn, injector()?, pictures))
     };
     let (_turn, injector, pictures) = match ready.await {
@@ -649,7 +694,7 @@ pub async fn host<I: Injector>(
     };
     let showing = async {
         match pictures {
-            Some(pictures) => show(connection, pictures, request.sound).await,
+            Some(pictures) => show(connection, pictures, request.sound, &screen).await,
             None => std::future::pending().await,
         }
     };
@@ -718,8 +763,8 @@ mod tests {
         fn enter(&mut self, side: Side, height: f64) -> std::result::Result<(), String> {
             self.add(format!("enter {side:?} {height}"))
         }
-        fn point(&mut self, x: f64, y: f64) -> std::result::Result<(), String> {
-            self.add(format!("point {x} {y}"))
+        fn point(&mut self, display: u8, x: f64, y: f64) -> std::result::Result<(), String> {
+            self.add(format!("point {display}: {x} {y}"))
         }
     }
 
@@ -751,13 +796,23 @@ mod tests {
         answer: Option<oneshot::Sender<bool>>,
         task: JoinHandle<Result<()>>,
     }
+    /// For a test that shows one display.
+    fn once(
+        screen: impl FnOnce() -> std::result::Result<Pictures, String> + Send,
+    ) -> impl Fn() -> std::result::Result<Pictures, String> + Send + Sync {
+        let screen = Mutex::new(Some(screen));
+        move || {
+            let screen = screen.lock().unwrap().take();
+            screen.map_or(Err("shown already".into()), |screen| screen())
+        }
+    }
     fn serve(far: &Connection, owner: &Owner) -> Host {
         serve_screen(far, owner, || Err("no screen".into()))
     }
     fn serve_screen(
         far: &Connection,
         owner: &Owner,
-        screen: impl FnOnce() -> std::result::Result<Pictures, String> + Send + 'static,
+        screen: impl Fn() -> std::result::Result<Pictures, String> + Send + Sync + 'static,
     ) -> Host {
         let (seen, allowed) = (Recorder::default(), Arc::new(AtomicBool::new(true)));
         let (stop, stopped) = oneshot::channel::<()>();
@@ -920,21 +975,25 @@ mod tests {
     async fn the_screen_is_seen_and_used_after_approval_and_ends_with_control() -> Result<()> {
         let pair = pair().await?;
         let (tell, asked_for) = oneshot::channel();
-        let mut host = serve_screen(&pair.far, &Owner::default(), move || {
-            let (give, frames) = mpsc::channel(1);
-            let (resize, rooms) = mpsc::unbounded_channel();
-            let (play, sound) = mpsc::channel(1);
-            let (better, shares) = mpsc::unbounded_channel();
-            let _ = tell.send((give, rooms, play, shares));
-            Ok(Pictures {
-                frames,
-                resize: Box::new(move |room| resize.send(room).unwrap()),
-                displays: 2,
-                extra: true,
-                quality: Box::new(move |share| better.send(share).unwrap()),
-                sound,
-            })
-        });
+        let mut host = serve_screen(
+            &pair.far,
+            &Owner::default(),
+            once(move || {
+                let (give, frames) = mpsc::channel(1);
+                let (resize, rooms) = mpsc::unbounded_channel();
+                let (play, sound) = mpsc::channel(1);
+                let (better, shares) = mpsc::unbounded_channel();
+                let _ = tell.send((give, rooms, play, shares));
+                Ok(Pictures {
+                    frames,
+                    resize: Box::new(move |room| resize.send(room).unwrap()),
+                    displays: 2,
+                    extra: true,
+                    quality: Box::new(move |share| better.send(share).unwrap()),
+                    sound,
+                })
+            }),
+        );
         let (events, inbox) = mpsc::channel(1000);
         let (seen, mut shown) = mpsc::unbounded_channel();
         let (window, room) = watch::channel(auto((1920, 1080, 0)));
@@ -1022,18 +1081,103 @@ mod tests {
         assert!(matches!(shown.recv().await, Some(Turn::Picture(..))));
         for step in 1..=100 {
             let x = f64::from(step) / 100.;
-            events.send(Event::Point { x, y: 0.5 }).await?;
+            let display = 1;
+            events.send(Event::Point { display, x, y: 0.5 }).await?;
         }
         let button = Button::Left;
         events.send(Event::Button { button, down: true }).await?;
         host.seen.until("Left true").await;
         let log = host.seen.log();
-        assert_eq!(log[log.len() - 2..], ["point 1 0.5", "Left true"]);
+        assert_eq!(log[log.len() - 2..], ["point 1: 1 0.5", "Left true"]);
         drop(events);
         timeout(Duration::from_secs(5), guest).await???;
         timeout(Duration::from_secs(5), host.task).await???;
         assert_eq!(host.seen.log().last().unwrap(), "Left false");
         assert!(rooms.recv().await.is_none() && give.is_closed());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_second_display_comes_and_goes_while_the_first_goes_on() -> Result<()> {
+        let pair = pair().await?;
+        let (tell, mut opened) = mpsc::unbounded_channel();
+        let mut host = serve_screen(&pair.far, &Owner::default(), move || {
+            let (give, frames) = mpsc::channel(1);
+            let (resize, rooms) = mpsc::unbounded_channel();
+            let (play, sound) = mpsc::channel(1);
+            tell.send((give, rooms, play)).unwrap();
+            Ok(Pictures {
+                frames,
+                resize: Box::new(move |room| {
+                    let _ = resize.send(room);
+                }),
+                displays: 2,
+                extra: false,
+                quality: Box::new(|_| {}),
+                sound,
+            })
+        });
+        host.answer.take().unwrap().send(true).unwrap();
+        let (events, inbox) = mpsc::channel(10);
+        let (seen, mut shown) = mpsc::unbounded_channel();
+        let (_window, room) = watch::channel(auto((1920, 1080, 0)));
+        let near = pair.near.clone();
+        let guest = tokio::spawn(async move {
+            drive(&near, Way::Screen(room), inbox, |turn| {
+                let _ = seen.send(turn);
+            })
+            .await
+        });
+        let (first, mut rooms, _play) = opened.recv().await.unwrap();
+        assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
+        // The word that it was allowed, and the displays.
+        shown.recv().await.unwrap();
+        shown.recv().await.unwrap();
+
+        for turn in 0..2 {
+            let (_window, room) = watch::channel(auto((800, 600, 1)));
+            let (more, mut seen_too) = mpsc::unbounded_channel();
+            let near = pair.near.clone();
+            let look = tokio::spawn(async move {
+                look_too(&near, room, |frame, taken| {
+                    taken.tell();
+                    let _ = more.send(frame);
+                })
+                .await
+            });
+            let (second, mut rooms, play) = opened.recv().await.unwrap();
+            assert_eq!(rooms.recv().await, Some((800, 600, 1)));
+            // Its sound would be heard twice.
+            play.send(vec![1; 4]).await?;
+            // More than may be on its way when none is taken.
+            for size in 1..10 {
+                second.send(Ok(picture(size, size == 1))).await?;
+                assert_eq!(seen_too.recv().await, Some(picture(size, size == 1)));
+            }
+            // Each display has its own pictures.
+            first.send(Ok(picture(100, true))).await?;
+            let Some(Turn::Picture(got, taken)) = shown.recv().await else {
+                panic!("no picture");
+            };
+            assert_eq!(got, picture(100, true));
+            taken.tell();
+            if turn == 0 {
+                look.abort();
+            } else {
+                // What ends one display there leaves the other alone.
+                second.send(Err("it was unplugged".into())).await?;
+                assert!(timeout(Duration::from_secs(5), look).await??.is_err());
+            }
+            timeout(Duration::from_secs(5), second.closed()).await?;
+            for (display, x) in [(1, 0.25), (0, 0.75)] {
+                events.send(Event::Point { display, x, y: 0.5 }).await?;
+                host.seen.until(&format!("point {display}: {x} 0.5")).await;
+            }
+        }
+        drop(events);
+        timeout(Duration::from_secs(5), guest).await???;
+        timeout(Duration::from_secs(5), host.task).await???;
+        assert!(first.is_closed());
         Ok(())
     }
 
@@ -1092,6 +1236,25 @@ mod tests {
         assert_eq!(small(room), (800, 1600, 3));
         let room = (800, 600, 0);
         assert_eq!(small(room), room);
+    }
+
+    #[test]
+    fn nonsense_from_a_viewer_is_refused_or_waits() {
+        let mut state = 1u32;
+        for _ in 0..20_000 {
+            let mut said = Vec::new();
+            for _ in 0..state >> 8 & 31 {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                // Mostly small values, among which the known ones are.
+                said.push((state >> 16) as u8 >> (state >> 28 & 7));
+            }
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let size = said.len();
+            if let Some((taken, _)) = understand(&mut said) {
+                // What is left is the beginning of one message, so that it cannot pile up.
+                assert!(taken <= size && said.len() < 8);
+            }
+        }
     }
 
     #[test]

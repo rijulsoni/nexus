@@ -60,13 +60,16 @@ pub struct Enter {
     pub height: f64,
 }
 
-/// A place on the shared display, from 0 to 1 in each direction.
+/// A place on a shared display, from 0 to 1 in each direction.
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Point {
     #[prost(double, tag = "1")]
     pub x: f64,
     #[prost(double, tag = "2")]
     pub y: f64,
+    /// The number of the display, beginning with 0 for the main one.
+    #[prost(uint32, tag = "3")]
+    pub display: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Message)]

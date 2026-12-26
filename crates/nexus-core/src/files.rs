@@ -58,6 +58,8 @@ impl Incoming {
     pub fn finish(mut self) -> io::Result<PathBuf> {
         // Windows cannot rename a file that is still open.
         drop(self.file.take());
+        // Not every disk can keep it, and the file is of use without it.
+        let _ = mark(&self.partial);
         // Claim the name first, so that nothing else can take it in between.
         let (claimed, target) = fresh_file(&self.folder, &self.name)?;
         drop(claimed);
@@ -67,6 +69,37 @@ impl Incoming {
         }
         Ok(target)
     }
+}
+
+/// Notes on the file that it came from elsewhere, as browsers do. The system then warns before it
+/// runs a program among them.
+fn mark(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, time::UNIX_EPOCH};
+        let path = CString::new(path.as_os_str().as_bytes())?;
+        let now = UNIX_EPOCH.elapsed().map_or(0, |time| time.as_secs());
+        let value = format!("0081;{now:08x};NEXUS;");
+        let name = c"com.apple.quarantine";
+        // SAFETY: both texts end with a zero, and the size is that of the value.
+        let result = unsafe {
+            let data = value.as_ptr().cast();
+            libc::setxattr(path.as_ptr(), name.as_ptr(), data, value.len(), 0, 0)
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        // 3 is the internet, which is what programs know to be careful with.
+        std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n")?;
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = path;
+    Ok(())
 }
 
 impl Drop for Incoming {
@@ -156,6 +189,64 @@ pub fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where the system keeps the mark.
+    #[cfg(any(target_os = "macos", windows))]
+    fn marked(path: &Path) -> bool {
+        #[cfg(target_os = "macos")]
+        let shown = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(path)
+            .output()
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(";NEXUS;"));
+        #[cfg(windows)]
+        let shown = {
+            let mut stream = path.as_os_str().to_owned();
+            stream.push(":Zone.Identifier");
+            std::fs::read_to_string(stream).is_ok_and(|text| text.contains("ZoneId=3"))
+        };
+        shown
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn what_arrives_is_marked_as_from_elsewhere() {
+        let folder = std::env::temp_dir().join(format!("nexus-mark-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut file = Incoming::create(&folder, "tool.exe", 3).unwrap();
+        file.write(b"abc").unwrap();
+        let path = file.finish().unwrap();
+        assert!(marked(&path));
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn no_name_leads_out_of_the_folder() {
+        let parts = [
+            "..", "/", "\\", ":", "a", ".", " ", "\0", "\n", "\u{202e}", "CON", "~", "é",
+        ];
+        for seed in 0..5000usize {
+            let mut rest = seed.wrapping_mul(2_654_435_761);
+            let mut name = String::new();
+            for _ in 0..seed % 9 {
+                name += parts[rest % parts.len()];
+                rest /= parts.len();
+            }
+            let safe = safe_name(&name);
+            let path = Path::new(&safe);
+            assert_eq!(
+                path.file_name(),
+                Some(path.as_os_str()),
+                "{name:?} became {safe:?}"
+            );
+            assert!(
+                !safe.starts_with('.')
+                    && !safe.chars().any(|c| c.is_control() || "/\\:".contains(c)),
+                "{name:?} became {safe:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_fresh_file_never_replaces_another() {

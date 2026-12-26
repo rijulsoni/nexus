@@ -26,7 +26,7 @@ Each WebSocket binary frame is one Noise message. The phone sends the first hand
 
 ## Keyboard and mouse sharing
 
-`nexus-control/3` (message version 9) runs over a session, in either direction, whichever side opened it. The controlling computer opens one bidirectional stream on an authenticated connection and sends `Request`. The other computer asks its user, then answers with a lease number, or with zero and a reason. Frames are length-prefixed protobuf of at most 1 KiB. The Rust types in `crates/nexus-control/src/wire.rs` are authoritative.
+`nexus-control/3` (message version 10) runs over a session, in either direction, whichever side opened it. The controlling computer opens one bidirectional stream on an authenticated connection and sends `Request`. The other computer asks its user, then answers with a lease number, or with zero and a reason. Frames are length-prefixed protobuf of at most 1 KiB. The Rust types in `crates/nexus-control/src/wire.rs` are authoritative.
 
 - Keys, buttons and scrolling travel on the stream. Each carries the lease and a sequence number that counts up by one. A gap or a foreign lease ends control.
 - Pointer movement travels in datagrams that hold the total movement since the lease began, so a lost one is made up for by the next. Every stream message repeats that total, so a click lands where the pointer was.

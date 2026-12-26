@@ -1,0 +1,57 @@
+name: Release
+# A tag such as v0.1.0 makes a draft with both apps. A person tries them and publishes it.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - if: runner.os == 'macOS'
+        run: |
+          npx tauri build --bundles app
+          mkdir out
+          ditto -c -k --keepParent src-tauri/target/release/bundle/macos/NEXUS.app "out/NEXUS-Mac-$(uname -m).zip"
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npx tauri build --bundles nsis
+          mkdir out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/NEXUS-Windows-setup.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ runner.os }}
+          path: apps/desktop/out/*
+          if-no-files-found: error
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --dir all
+          mkdir files
+          mv all/*/* files/
+          cd files
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "NEXUS $GITHUB_REF_NAME" \
+            --notes "Not signed with a paid certificate, so Windows and macOS warn before the first start. The guide is in docs/guide.md." *
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

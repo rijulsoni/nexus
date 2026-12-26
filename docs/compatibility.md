@@ -1,17 +1,29 @@
-# Feasibility log
+# The state of each part
 
-Local baseline on 2026-12-22 with Apple M2, 16 GiB RAM, macOS 27.3 arm64, Command Line Tools SDK 27.3 and Rust 1.100.1. GStreamer inspection utility absent from PATH.
+As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) and one Windows PC on the same Wi-Fi. “Tested” means automatic tests, over loopback or with sample data, and no real use between two computers yet. Help is welcome here: try something and open an issue with what you saw, the versions of both systems and the kind of network.
 
-| Environment | Observed | Remaining |
+| Part | Mac | Windows |
 | --- | --- | --- |
-| Local Mac | Build and lint passed. Local QUIC loopback and two-process diagnostic sessions passed, including a server-side revocation check. CoreGraphics reported no grant for listening, posting or screen capture. | Verify physical input, then evaluate authorized OS event delivery separately. |
-| Windows | No hardware run | Inventory SDK and run adapter tests. |
-| Linux | No hardware run | Record compositor and verify portal behavior. |
+| Pairing and connecting | Used | Used |
+| Keyboard and mouse over the left or right edge | Used | Used |
+| The same above and below | Tested | Tested |
+| Seeing and using the screen of the other one | Used, looking at the Mac from the PC | Tested when GitHub checks a change; its own screen has not been confirmed in use |
+| Second window, second display | Tested | Compiled and partly tested |
+| Extra display | A real one was made and removed in a test | Needs the free Virtual Display Driver. Not tried |
+| Sound of the other computer | Tested | Compiled |
+| Quality choice, mute, screenshot, recording, special keys | Tested with sample data | Tested with sample data |
+| Hide the screen there | Tested | Compiled |
+| Files, folders, going on after a break | Tested | Tested when GitHub checks a change |
+| Clipboard | Tested | Compiled |
+| Camera and microphone | Tested without a real device | Tested with a camera made for the test |
+| As a webcam in other programs | Needs OBS. Not tried | Windows 11 only. Its parts are tested |
+| As a microphone in other programs | Needs a virtual cable. Not tried | Needs a virtual cable. Not tried |
+| Connecting again at the start, finding a new address, Wake | Tested | Compiled |
+| Lock, sleep, restart | Not tried | Not tried |
+| Between two networks, with Tailscale or similar | Not tried | Not tried |
 
-No platform has passed the full input, capture, codec, virtual device or packaging gates. CI is configured separately from real-device verification.
+Linux: the CLI and the shared crates build and pass their tests there. There is no keychain, control or screen. The desktop app is not built for it.
 
-## Next experiments
+Phone: used on Android with Expo Go. An iPhone has not been tried.
 
-1. NEX-003. Local AppKit window implemented. Synthetic tests passed for idle state, repeat suppression, key and button release, Escape, restart and simulated loss of focus. Real hardware handoff remains unverified.
-2. NEX-004. With consent, preview a chosen screen locally and record frame timing without saving images. Measure encoding separately.
-3. NEX-005. Track display, camera and microphone feasibility independently. Record installation requirements and verify clean removal before claiming support.
+Not measured yet: the delay from one real screen to the other, long use for hours, and the load on slow laptops. NEXUS makes no promise about any of them. [One local measurement](../benchmarks/local-phase1.md) of the network part exists.

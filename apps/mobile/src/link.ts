@@ -254,6 +254,8 @@ export class Link {
         if (file.over) return;
         if (file.received < file.size) return answer({ t: "got", id: file.id, n: file.received });
         await file.sink?.finish();
+        // It is the user's now, so giving up from here on must not delete it.
+        file.sink = undefined;
         if (file.over) return;
         file.over = true;
         this.inbound = undefined;

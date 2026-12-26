@@ -71,8 +71,8 @@ async fn server(identity: Identity, trusted: RootCertStore, bind: SocketAddr) ->
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
     let mut limits = quinn::TransportConfig::default();
     limits
-        // The heartbeat, one request to control this computer, and its screen.
-        .max_concurrent_bidi_streams(3u8.into())
+        // The heartbeat, one request to control this computer, and two of its displays.
+        .max_concurrent_bidi_streams(4u8.into())
         .congestion_controller_factory(pace())
         .send_window(UNSENT)
         // Copied text, files in both directions, and the answers to them.
@@ -108,7 +108,7 @@ fn client(
     let mut limits = quinn::TransportConfig::default();
     // The same for the other direction, where the heartbeat is ours.
     limits
-        .max_concurrent_bidi_streams(2u8.into())
+        .max_concurrent_bidi_streams(3u8.into())
         .congestion_controller_factory(pace())
         .send_window(UNSENT)
         .max_concurrent_uni_streams(8u8.into());

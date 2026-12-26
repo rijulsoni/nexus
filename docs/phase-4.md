@@ -21,6 +21,7 @@ Windows only lets a driver add a display, and only loads one with a signature fr
 - A display that was on before stays on and keeps its size. After installing, it is on all the time, so windows and the pointer can get lost on it until the user chooses **Disconnect this display**.
 - It gets the largest size of the driver that fits the viewer, up to 1920 × 1200. Windows does not enlarge what is on it, so more would be tiny.
 - It has no number of its own under **Next display**.
+- Only one window can show it. While a second window is open, the first one cannot switch to it.
 - If NEXUS crashes meanwhile, the display stays on until it is disconnected in the display settings.
 
 ## To check on two computers

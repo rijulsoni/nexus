@@ -62,13 +62,20 @@ let camera_ = { supported: true, outgoing: null as unknown, incoming: new URLSea
 let obs = false;
 export const camera = (onPicture: (message: Uint8Array) => Promise<boolean>) => draw(onPicture, 720, () => camera_.incoming !== null);
 
+/** The second window, with ?second. */
+if (new URLSearchParams(location.search).has("second")) control = { ...control, outgoing: { peer: hex(11), granted: true, driving: true, screen: true, displays: 2, extra: true } };
+export async function more(room: Room, quality: Quality, onPicture: (message: Uint8Array) => Promise<boolean>) {
+  ((window as unknown as { starts?: unknown[] }).starts ??= []).push([...room, quality]);
+  await draw(onPicture, 720, () => control.outgoing !== null);
+}
+
 /** A drawn screen, encoded by the browser. It agrees after a moment. */
 export async function screen(peer: string, room: Room, quality: Quality, quiet: boolean, onPicture: (message: Uint8Array) => Promise<boolean>) {
   ((window as unknown as { starts?: unknown[] }).starts ??= []).push([...room, quality, quiet]);
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: 2, extra: driver !== false } };
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: new URLSearchParams(location.search).has("single") ? 1 : 2, extra: driver !== false } };
   // A quiet hum, ten milliseconds at a time.
   const hum = setInterval(() => {
     const message = new Uint8Array(1 + 480 * 4);
@@ -237,6 +244,10 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       }, 2500);
       return null;
     }
+    case "screen_open":
+      ((window as unknown as { opened?: unknown[] }).opened ??= []).push(localStorage.getItem("nexus.second"));
+      control = { ...control, outgoing: control.outgoing && { ...control.outgoing, second: true } };
+      return;
     case "screen_input":
       ((window as unknown as { inputs?: unknown[] }).inputs ??= []).push(...(args.inputs as unknown[]));
       return;

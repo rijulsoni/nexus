@@ -30,6 +30,11 @@
   },
   "bundle": {
     "active": true,
+    "license": "MPL-2.0",
+    "resources": {
+      "../../../LICENSE": "LICENSE.txt",
+      "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
     "targets": [
       "app"
     ],

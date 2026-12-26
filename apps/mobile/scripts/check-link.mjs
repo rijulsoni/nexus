@@ -264,6 +264,7 @@ const reply = new Promise((done) => (replied = done));
 /** What came from the computer: one entry per file, with its pieces and how it ended. */
 const inbox = [];
 let failNext = "";
+let atFinish;
 const phone = open(target, (answer) => (replied(answer), answered(answer)), async (name, size) => {
   if (failNext === "create") throw new Error("no space");
   const file = { name, size, pieces: [], end: "" };
@@ -274,7 +275,10 @@ const phone = open(target, (answer) => (replied(answer), answered(answer)), asyn
       if (failNext === "write") throw new Error("disk full");
       file.pieces.push(piece);
     },
-    finish: async () => void (file.end = "finished"),
+    finish: async () => {
+      if (atFinish) await atFinish();
+      file.end = "finished";
+    },
     cancel: () => (file.end = "cancelled"),
   };
 }, (text) => sealed.push(text));
@@ -361,6 +365,16 @@ order(outgoing);
 assert.equal(await line(), "sent clip.mov: None");
 assert.deepEqual(inbox.slice(3).map((file) => file.end), ["cancelled", "cancelled", "finished"]);
 assert.ok(Buffer.concat(inbox[5].pieces).equals(Buffer.from(body)));
+// Stopping while the last step runs comes too late: a file that is offered is never deleted.
+atFinish = async () => {
+  phone.link.refuseFile();
+  await new Promise((done) => setTimeout(done, 5));
+};
+order(outgoing);
+assert.equal(await line(), 'sent clip.mov: Some("stopped on the phone")');
+await new Promise((done) => setTimeout(done, 50));
+assert.equal(inbox[6].end, "finished");
+atFinish = undefined;
 
 // The screen: pictures arrive whole and in order, no more than three without an answer, and
 // input goes on meanwhile.

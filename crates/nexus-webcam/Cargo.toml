@@ -2,6 +2,7 @@
 name = "nexus-webcam"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Windows loads the library itself into its camera service. NEXUS uses the rest as a crate.

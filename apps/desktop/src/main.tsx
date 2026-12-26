@@ -4,10 +4,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { Overlay } from "./Overlay";
+import { Second } from "./Second";
 import "./style.css";
 
-const overlay = isTauri() && getCurrentWindow().label === "overlay";
+// A browser shows the preview, where ?second is the second window.
+const label = isTauri() ? getCurrentWindow().label : new URLSearchParams(location.search).has("second") ? "second" : "main";
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{overlay ? <Overlay /> : <App />}</StrictMode>,
+  <StrictMode>{label === "overlay" ? <Overlay /> : label === "second" ? <Second /> : <App />}</StrictMode>,
 );

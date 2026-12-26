@@ -243,8 +243,8 @@ impl<I: Injector> Injector for Habits<I> {
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
         self.inner.enter(side, height)
     }
-    fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-        self.inner.point(x, y)
+    fn point(&mut self, display: u8, x: f64, y: f64) -> Result<(), String> {
+        self.inner.point(display, x, y)
     }
     fn left(&mut self) {
         self.inner.left()
@@ -281,7 +281,7 @@ mod tests {
         fn enter(&mut self, _: Side, _: f64) -> Result<(), String> {
             Ok(())
         }
-        fn point(&mut self, _: f64, _: f64) -> Result<(), String> {
+        fn point(&mut self, _: u8, _: f64, _: f64) -> Result<(), String> {
             Ok(())
         }
     }

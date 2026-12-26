@@ -1,0 +1,78 @@
+# Using NEXUS
+
+You need NEXUS on both computers, in the same version, and for the first connection both in the same network.
+
+## Pair two computers
+
+1. Open NEXUS on both. If it asks for it, create an identity.
+2. On one computer, press **Show** next to **Pairing code** and copy the code to the other one.
+3. On both, press **Pair a computer** and enter the code of the *other* computer.
+4. Choose **This one waits** on one computer first. Then choose **This one connects** on the other and enter the address that the first one shows.
+5. Compare what both show, and approve on both.
+
+If Windows Firewall asks, allow private networks.
+
+## Connect
+
+1. On the computer you want to reach, turn on **Accept connections**.
+2. On the one you sit at, press **Connect**.
+
+NEXUS remembers both and goes on by itself the next time it starts. **Disconnect** ends that. If the router gives the other computer a new address, NEXUS looks for it in the network.
+
+## See and use its screen
+
+Press **View screen**, and **Allow** on the other computer. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
+
+- **Full screen** or F11 fills your screen. At the top edge a small bar leads back.
+- **Next display** shows the next display of that computer.
+- **More** has the rest: a screenshot, a recording, a second window for another display, an extra display, **Hide it there**, shortcuts such as the Start menu, and the quality. **Data saver** is for slow or paid connections.
+- Drop files on the picture to send them.
+
+## One keyboard and mouse for both
+
+Press **Control**, and **Allow** on the other computer. Move the pointer over the edge towards it, and back the same way. The button between the two pictures sets on which side it stands.
+
+Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and mouse back at any time. On a Mac, NEXUS names the permission it needs the first time.
+
+## Files and copied things
+
+**Files** sends files or shows the folders of the other computer. What arrives is in Downloads, marked as coming from elsewhere, so the system may warn before it opens a program. **Share clipboard**, on at both, passes on what you copy. It is off again after each start.
+
+## Camera and microphone
+
+**Camera or mic** offers one of yours to the other computer. Nothing is seen or heard there until someone presses **Watch** or **Listen**. For Zoom and similar programs:
+
+- **Webcam**: works on Windows 11. A Mac needs the free [OBS](https://obsproject.com/download); NEXUS names the steps.
+- **Microphone**: needs a virtual cable, [VB-CABLE](https://vb-audio.com/Cable/) on Windows or [BlackHole](https://existential.audio/blackhole/) on a Mac.
+
+**Reduce noise** takes out a fan or hiss, but not typing.
+
+## Reach a computer where nobody is
+
+On that computer:
+
+1. In the details of the other computer, turn on **It may use this computer without asking**. Whoever holds that other computer can then use this one at any time.
+2. In **Settings**, turn on **Open when you log in**.
+3. Keep it plugged in, unlocked and with its lid open. It then stays awake by itself.
+
+From another network, such as from the office, install a private network like [Tailscale](https://tailscale.com) on both and enter the Tailscale address in the details of the computer in NEXUS. Nobody has confirmed this way with NEXUS yet.
+
+**Lock**, **Sleep** and **Restart** are in its details. After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
+
+## Phone
+
+Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.
+
+## When something does not work
+
+| What you see | What helps |
+| --- | --- |
+| It does not connect | NEXUS open on both, **Accept connections** on at the other one, the same network, and the firewall allowing it. Guest Wi-Fi often keeps devices apart |
+| “A different device answered at this address” | The address belongs to another computer now. Wait for the search, or correct it in the details |
+| It asks for an update | Both computers need the same version |
+| A permission was given on a Mac, but NEXUS still asks | Quit NEXUS and open it again. After an update, remove it from the list in System Settings and add it again |
+| The screen is slow or blurred | Use 5 GHz Wi-Fi or a cable. Choose **Data saver** in **More** |
+| Task Manager ignores the mouse | It runs as administrator. Close it at that computer |
+| Zoom does not list the camera | Turn on **Use as webcam** first, then start Zoom again |
+
+For anything else, open an issue with the versions of both systems and what NEXUS said. Leave out your pairing code and addresses.

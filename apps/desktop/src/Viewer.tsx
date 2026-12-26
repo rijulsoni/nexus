@@ -30,6 +30,8 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const sound = useRef<Sound>(undefined);
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
+  /** Another display is shown in a window of its own. */
+  const [second, setSecond] = useState(false);
   const [shown, setShown] = useState(0);
   /** Files are held over the window. */
   const [over, setOver] = useState(false);
@@ -167,6 +169,18 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
     canvas.current?.focus();
   }
 
+  /** The display that a second window would show. Absent if there is no other. */
+  const another = displays > 1 ? (shown === EXTRA ? 0 : (shown + 1) % displays) : shown === EXTRA ? 0 : extra ? EXTRA : undefined;
+  const noExtra = `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`;
+  async function openSecond() {
+    if (another === undefined) return tell(`${name} has only one display. ${noExtra}`);
+    try {
+      await api.screenOpen(name, another);
+    } catch (why) {
+      tell(`The second window did not open: ${String(why).replace(/\.$/, "")}.`);
+    }
+  }
+
   /** Turns the screen black for whoever is there. */
   async function hide(on: boolean) {
     canvas.current?.focus();
@@ -241,7 +255,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         setState("shown");
         lost.current = undefined;
         busy.current = 0;
-        release = follow(canvas.current);
+        release = follow(canvas.current, () => display.current);
         if (dark.current) void hide(true);
       },
       (why) => {
@@ -276,6 +290,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         if (outgoing?.peer === peer && outgoing.screen) {
           setDisplays(outgoing.displays ?? 1);
           setExtra(outgoing.extra ?? false);
+          setSecond(outgoing.second ?? false);
           if (outgoing.granted) granted.current = true;
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
         } else {
@@ -385,13 +400,13 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
               <div className="menu" onClick={() => (setMenu(false), canvas.current?.focus())}>
                 <button onClick={() => void picture()}>Take a screenshot</button>
                 {!recording && <button onClick={() => void record()}>Record the screen</button>}
+                <button title="Shows another display at the same time" onClick={() => void openSecond()}>
+                  {second ? "Go to the second window" : "Open a second window"}
+                </button>
                 <button
-                  onClick={() => {
-                    if (extra) return show(shown === EXTRA ? 0 : EXTRA);
-                    tell(
-                      `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`,
-                    );
-                  }}
+                  disabled={second}
+                  title={second ? "Close the second window first" : undefined}
+                  onClick={() => (extra ? show(shown === EXTRA ? 0 : EXTRA) : tell(noExtra))}
                 >
                   {shown === EXTRA ? "Main display" : "Extra display"}
                 </button>

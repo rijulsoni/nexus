@@ -38,8 +38,6 @@ pub struct WindowsInjector {
     sent: Option<((f64, f64), Instant)>,
     /// Parts of a wheel unit left over from scrolling.
     rest: (f64, f64),
-    /// The number of the display that `point` means.
-    pub display: u8,
 }
 
 fn send(input: INPUT) -> Result<(), String> {
@@ -237,8 +235,8 @@ impl Injector for WindowsInjector {
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
         self.place(way_in(side, height, &screens()).ok_or("no display is on")?)
     }
-    fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-        let (left, top) = numbered(self.display).ok_or("no display is on")?;
+    fn point(&mut self, display: u8, x: f64, y: f64) -> Result<(), String> {
+        let (left, top) = numbered(display).ok_or("no display is on")?;
         let area = display_at(left, top).ok_or("no display is on")?;
         let Area([_, _, right, bottom]) = area;
         let (width, height) = (f64::from(right) - left, f64::from(bottom) - top);

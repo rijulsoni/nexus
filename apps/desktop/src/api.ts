@@ -37,7 +37,7 @@ export type Sent = { name: string; error: string | null };
 export type Permission = { limited: boolean; split: boolean; screen: boolean };
 /** What is done in the picture of another screen. Places go from 0 to 1. */
 export type Input =
-  | { kind: "point"; x: number; y: number }
+  | { kind: "point"; display: number; x: number; y: number }
   | { kind: "key"; usage: number; down: boolean }
   | { kind: "button"; button: "left" | "right" | "middle"; down: boolean }
   | { kind: "wheel"; x: number; y: number };
@@ -50,7 +50,7 @@ export type Control = {
   /** That computer sees the screen too. */
   watched: boolean;
   /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean } | null;
   /** `passing` is set if nobody wanted the end, so that asking again may help. */
   note: { peer: string; text: string; passing?: Passing | null } | null;
 };
@@ -151,11 +151,18 @@ export const api = {
   async screenStart(fingerprint: string, room: Room, quality: Quality, quiet: boolean, onPicture: (message: Uint8Array) => Promise<boolean>) {
     if (isPreview) return (await import("./preview")).screen(fingerprint, room, quality, quiet, onPicture);
     await call<void>("screen_start", { fingerprint, room, quality, quiet });
-    for (;;) {
-      const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
-      if (!all.length) return;
-      for (const picture of split(all)) if (!(await onPicture(picture))) return;
-    }
+    await pictures(onPicture);
+  },
+  /** Opens a window for another display of the computer whose screen is shown. */
+  screenOpen(name: string, display: number) {
+    localStorage.setItem(SECOND, String(display));
+    return call<void>("screen_open", { name });
+  },
+  /** Like `screenStart`, in that window. */
+  async screenMore(room: Room, quality: Quality, onPicture: (message: Uint8Array) => Promise<boolean>) {
+    if (isPreview) return (await import("./preview")).more(room, quality, onPicture);
+    await call<void>("screen_more", { room, quality });
+    await pictures(onPicture);
   },
   /** So the other computer sends just as many pixels as are seen here, and no sound if `quiet`. */
   screenRoom: (room: Room, quality: Quality, quiet: boolean) => call<void>("screen_room", { room, quality, quiet }),
@@ -270,6 +277,18 @@ function qualities(): Record<string, Quality> {
     return {};
   }
 }
+async function pictures(onPicture: (message: Uint8Array) => Promise<boolean>) {
+  for (;;) {
+    const all = new Uint8Array(await call<ArrayBuffer>("screen_next"));
+    if (!all.length) return;
+    for (const picture of split(all)) if (!(await onPicture(picture))) return;
+  }
+}
+
+/** The display that the second window begins with. */
+const SECOND = "nexus.second";
+export const readSecond = () => Number(localStorage.getItem(SECOND)) || 0;
+
 /** What was last chosen for the screen of that computer. */
 export const readQuality = (peer: string): Quality => qualities()[peer] ?? 0;
 export const writeQuality = (peer: string, quality: Quality) =>

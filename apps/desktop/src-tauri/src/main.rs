@@ -835,6 +835,13 @@ fn let_go(handle: &AppHandle) {
 /// Files dropped on the window go to the computer whose screen it shows, or else to the phone while
 /// one is connected, or else to the computer. Closing the window keeps NEXUS in the menu bar.
 fn on_window(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == control::SECOND {
+        // Really closes, and takes no files.
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            control::second_closed(window.app_handle());
+        }
+        return;
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if tray::is_there(window.app_handle()) && window.hide().is_ok() {
             api.prevent_close();
@@ -1056,6 +1063,8 @@ fn main() {
             control::unattended,
             control::unattended_set,
             control::screen_start,
+            control::screen_open,
+            control::screen_more,
             control::screen_input,
             control::screen_next,
             control::screen_room,

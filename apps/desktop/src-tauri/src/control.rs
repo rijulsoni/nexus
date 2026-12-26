@@ -12,12 +12,12 @@ use nexus_transport::{
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
 };
-use tauri::{ipc::Response, AppHandle, State};
+use tauri::{ipc::Response, AppHandle, State, WebviewWindow};
 use tokio::sync::{mpsc, oneshot, watch};
 
 #[derive(Default)]
@@ -110,8 +110,18 @@ struct Outgoing {
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
     view: Option<watch::Sender<Look>>,
+    /// Another display of it, in a window of its own.
+    second: Option<Second>,
     stop: oneshot::Sender<()>,
 }
+struct Second {
+    pictures: Arc<tokio::sync::Mutex<Pictures>>,
+    view: watch::Sender<Look>,
+    /// Ends it when dropped.
+    _stop: oneshot::Sender<()>,
+}
+/// What Tauri calls the window for the second display.
+pub const SECOND: &str = "second";
 #[derive(Clone, Serialize)]
 struct Note {
     peer: String,
@@ -154,6 +164,8 @@ struct Target {
     screen: bool,
     displays: u32,
     extra: bool,
+    /// There is a second window.
+    second: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -186,6 +198,7 @@ impl Control {
                 screen: outgoing.input.is_some(),
                 displays: outgoing.displays.0,
                 extra: outgoing.displays.1,
+                second: outgoing.second.is_some(),
             }),
             note: self.note.clone(),
         }
@@ -315,11 +328,69 @@ pub async fn screen_start(
     look(handle, fingerprint, view(room, quality, quiet), connection)
 }
 
+/// Opens a window for another display of the computer whose screen is shown. Async, because
+/// Windows cannot make one while it waits for a command.
+#[tauri::command]
+pub async fn screen_open(handle: AppHandle, name: String) -> Reply<()> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(window) = handle.get_webview_window(SECOND) {
+        return window.set_focus().map_err(text);
+    }
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    let page = WebviewUrl::App("index.html".into());
+    WebviewWindowBuilder::new(&handle, SECOND, page)
+        .title(format!("{name}, second window"))
+        .inner_size(1060., 700.)
+        .min_inner_size(480., 320.)
+        .build()
+        .map(drop)
+        .map_err(text)
+}
+
+/// The page of that window is ready for the pictures. `screen_next` and `screen_room` from there
+/// are about its display.
+#[tauri::command]
+pub async fn screen_more(app: State<'_, App>, room: Room, quality: u8) -> Reply<()> {
+    let mut state = app.control.lock().unwrap();
+    let now = state.outgoing.as_mut();
+    let now = now.filter(|now| now.granted && now.pictures.is_some());
+    let now = now.ok_or("The screen of the other computer is not shown any more.")?;
+    let connection = app
+        .connection(&now.peer)
+        .ok_or("The computers are not connected.")?;
+    let (give, pictures) = way();
+    let (window, view) = watch::channel(view(room, quality, true));
+    let (stop, stopped) = oneshot::channel::<()>();
+    now.second = Some(Second {
+        pictures: Arc::new(tokio::sync::Mutex::new(pictures)),
+        view: window,
+        _stop: stop,
+    });
+    tauri::async_runtime::spawn(async move {
+        let show = move |frame, taken| give.picture(frame, taken);
+        tokio::select! {
+            // Without it, the page finds that there are no more pictures.
+            _ = nexus_transport::control::look_too(&connection, view, show) => {}
+            _ = stopped => {}
+        }
+    });
+    Ok(())
+}
+
+/// The second window was closed.
+pub fn second_closed(handle: &AppHandle) {
+    use tauri::Manager;
+    let app = handle.state::<App>();
+    if let Some(now) = &mut app.control.lock().unwrap().outgoing {
+        now.second = None;
+    };
+}
+
 /// What the user does in the picture of the other screen.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Input {
-    Point { x: f64, y: f64 },
+    Point { display: u8, x: f64, y: f64 },
     Key { usage: u32, down: bool },
     Button { button: Pressed, down: bool },
     Wheel { x: f64, y: f64 },
@@ -334,7 +405,7 @@ pub enum Pressed {
 impl From<Input> for Event {
     fn from(input: Input) -> Self {
         match input {
-            Input::Point { x, y } => Self::Point { x, y },
+            Input::Point { display, x, y } => Self::Point { display, x, y },
             Input::Key { usage, down } => Self::Key { usage, down },
             Input::Wheel { x, y } => Self::Wheel { x, y },
             Input::Button { button, down } => Self::Button {
@@ -429,10 +500,14 @@ fn way() -> (Give, Pictures) {
 /// four for its length, and H.264. Sound comes among them, with 2 for the byte. Asking again says that the page has dealt with the last ones.
 /// Nothing at all means that it is over.
 #[tauri::command]
-pub async fn screen_next(app: State<'_, App>) -> Reply<Response> {
+pub async fn screen_next(window: WebviewWindow, app: State<'_, App>) -> Reply<Response> {
     let pictures = {
         let state = app.control.lock().unwrap();
-        state.outgoing.as_ref().and_then(|now| now.pictures.clone())
+        let now = state.outgoing.as_ref();
+        now.and_then(|now| match window.label() {
+            SECOND => now.second.as_ref().map(|second| second.pictures.clone()),
+            _ => now.pictures.clone(),
+        })
     };
     let mut message = Vec::new();
     let Some(pictures) = pictures else {
@@ -474,10 +549,22 @@ fn view(room: Room, quality: u8, quiet: bool) -> Look {
 /// The page has a different number of pixels for the picture now, or another quality is wanted, or
 /// nobody hears the sound.
 #[tauri::command]
-pub fn screen_room(app: State<'_, App>, room: Room, quality: u8, quiet: bool) {
+pub fn screen_room(
+    window: WebviewWindow,
+    app: State<'_, App>,
+    room: Room,
+    quality: u8,
+    quiet: bool,
+) {
     let state = app.control.lock().unwrap();
-    if let Some(now) = state.outgoing.as_ref().and_then(|now| now.view.as_ref()) {
-        let _ = now.send(view(room, quality, quiet));
+    let second = window.label() == SECOND;
+    let to = state.outgoing.as_ref().and_then(|now| match &now.second {
+        Some(now) if second => Some(&now.view),
+        None if second => None,
+        _ => now.view.as_ref(),
+    });
+    if let Some(to) = to {
+        let _ = to.send(view(room, quality, quiet));
     }
 }
 
@@ -720,6 +807,7 @@ mod live {
             displays: (0, false),
             pictures: None,
             view: None,
+            second: None,
             stop,
         });
         Ok((state.last, stopped))
@@ -747,6 +835,9 @@ mod live {
             result = work => Some(result),
             _ = stopped => None,
         };
+        if let Some(window) = handle.get_webview_window(SECOND) {
+            let _ = window.destroy();
+        }
         let app = handle.state::<App>();
         let mut state = app.control.lock().unwrap();
         state.outgoing.take_if(|outgoing| outgoing.id == id);
@@ -870,9 +961,7 @@ mod live {
         });
     }
 
-    /// `display` gets the number of the one that is looked at.
-    fn screen(display: &Arc<AtomicU8>) -> Reply<Pictures> {
-        let display = display.clone();
+    fn screen() -> Reply<Pictures> {
         let (give, frames) = mpsc::channel(1);
         let (play, sound) = mpsc::channel(SOUNDS);
         let share = nexus_platform::ScreenShare::start(
@@ -885,10 +974,7 @@ mod live {
         let same = share.clone();
         Ok(Pictures {
             frames,
-            resize: Box::new(move |room| {
-                display.store(room.2, Ordering::SeqCst);
-                share.resize(room)
-            }),
+            resize: Box::new(move |room| share.resize(room)),
             displays: nexus_platform::display_count() as u32,
             extra: nexus_platform::can_add_display(),
             quality: Box::new(move |part| same.quality(part)),
@@ -911,7 +997,6 @@ mod live {
     struct Noticed {
         inner: SystemInjector,
         presence: Arc<Presence>,
-        display: Arc<AtomicU8>,
     }
     impl nexus_control::Injector for Noticed {
         fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
@@ -933,9 +1018,8 @@ mod live {
             self.presence.arrive();
             self.inner.enter(side, height)
         }
-        fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
-            self.inner.display = self.display.load(Ordering::SeqCst);
-            self.inner.point(x, y)
+        fn point(&mut self, display: u8, x: f64, y: f64) -> Result<(), String> {
+            self.inner.point(display, x, y)
         }
         fn left(&mut self) {
             self.presence.here.store(false, Ordering::SeqCst);
@@ -981,8 +1065,6 @@ mod live {
         let stopped = async {
             let _ = stopped.await;
         };
-        let display = Arc::new(AtomicU8::new(0));
-        let screen = || screen(&display);
         let injector = || {
             let peer = peer.to_owned();
             let presence = Arc::new(Presence::default());
@@ -999,7 +1081,6 @@ mod live {
             Ok(Noticed {
                 inner: SystemInjector::default(),
                 presence,
-                display: display.clone(),
             })
         };
         control::host(

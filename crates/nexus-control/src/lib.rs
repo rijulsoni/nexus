@@ -107,8 +107,9 @@ pub enum Event {
     Enter {
         height: f64,
     },
-    /// The pointer is at this place of the shared display, from 0 to 1 in each direction.
+    /// The pointer is at this place of the display with that number, from 0 to 1 in each direction.
     Point {
+        display: u8,
         x: f64,
         y: f64,
     },
@@ -133,8 +134,8 @@ pub trait Injector: Send {
     fn edge(&mut self, side: Side) -> Option<f64>;
     /// Put the pointer just inside the edge on that side.
     fn enter(&mut self, side: Side, height: f64) -> Result<(), String>;
-    /// Put the pointer at a place of the main display, from 0 to 1 in each direction.
-    fn point(&mut self, x: f64, y: f64) -> Result<(), String>;
+    /// Put the pointer at a place of the display with that number, from 0 to 1 in each direction.
+    fn point(&mut self, display: u8, x: f64, y: f64) -> Result<(), String>;
     /// The pointer has gone back over the edge, and is not on this computer until `enter`.
     fn left(&mut self) {}
 }
@@ -203,13 +204,14 @@ impl Sender {
             }
             Event::Wheel { x, y } => What::Wheel(wire::Wheel { x, y }),
             Event::Enter { height } => What::Enter(wire::Enter { height }),
-            Event::Point { x, y } => return Some(self.place(x, y)),
+            Event::Point { display, x, y } => return Some(self.place(display, x, y)),
         };
         Some(self.number(what))
     }
     /// Like `action`, for events that always make one.
-    pub fn place(&mut self, x: f64, y: f64) -> Action {
-        self.number(What::Point(wire::Point { x, y }))
+    pub fn place(&mut self, display: u8, x: f64, y: f64) -> Action {
+        let display = display.into();
+        self.number(What::Point(wire::Point { x, y, display }))
     }
     /// The pointer left the other computer. What is still held here was let go of there.
     pub fn left(&mut self) {
@@ -314,11 +316,12 @@ impl<I: Injector> Lease<I> {
             What::Enter(enter) => self.enter(enter),
             // Sent before the other side knew that the pointer had left.
             _ if self.away() => Ok(()),
-            What::Point(wire::Point { x, y }) => {
+            What::Point(wire::Point { x, y, display }) => {
                 if !(0. ..=1.).contains(&x) || !(0. ..=1.).contains(&y) {
                     return Err("impossible place".into());
                 }
-                self.injector.point(x, y)
+                let display = u8::try_from(display).map_err(|_| "impossible display")?;
+                self.injector.point(display, x, y)
             }
             What::Key(key) => self.key(key),
             What::Button(button) => self.button(button),
@@ -508,7 +511,7 @@ mod tests {
         fn enter(&mut self, side: Side, height: f64) -> Result<(), String> {
             self.add(format!("enter {side:?} {height}"))
         }
-        fn point(&mut self, x: f64, y: f64) -> Result<(), String> {
+        fn point(&mut self, _: u8, x: f64, y: f64) -> Result<(), String> {
             self.add(format!("point {x} {y}"))
         }
         fn left(&mut self) {
@@ -526,6 +529,57 @@ mod tests {
         button: Button::Left,
         down: true,
     };
+
+    /// The same nonsense in every run.
+    fn random() -> impl FnMut(u32) -> u32 {
+        let mut state = 0x2545_f491u32;
+        move |below| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        }
+    }
+
+    #[test]
+    fn nonsense_never_leaves_anything_held() {
+        use prost::Message;
+        let mut random = random();
+        for _ in 0..3000 {
+            let (mut sender, mut lease, recorder) = pair();
+            for _ in 0..random(12) {
+                let mut bytes = match random(4) {
+                    0 => sender.beat(),
+                    1 => sender.place(random(300) as u8, f64::from(random(3)), 0.5),
+                    2 => sender.action(CLICK).unwrap(),
+                    _ => sender.action(key(random(260), true)).unwrap(),
+                }
+                .encode_to_vec();
+                if random(3) == 0 {
+                    let at = random(bytes.len() as u32) as usize;
+                    bytes[at] = random(256) as u8;
+                }
+                if let Ok(action) = Action::decode(&bytes[..]) {
+                    let _ = lease.apply(action);
+                }
+                let noise: Vec<u8> = (0..random(20)).map(|_| random(256) as u8).collect();
+                if let Ok(motion) = Motion::decode(&noise[..]) {
+                    let _ = lease.motion(motion);
+                }
+            }
+            drop(lease);
+            let mut held = BTreeSet::new();
+            for entry in recorder.take() {
+                let (what, how) = entry.rsplit_once(' ').unwrap();
+                match how {
+                    "Down" | "true" => drop(held.insert(what.to_owned())),
+                    "Up" | "false" => drop(held.remove(what)),
+                    _ => {}
+                }
+            }
+            assert!(held.is_empty(), "still held: {held:?}");
+        }
+    }
 
     #[test]
     fn a_click_lands_in_place_even_when_motion_is_lost_late_or_doubled() {
@@ -566,7 +620,13 @@ mod tests {
         let good = |sender: &mut Sender| sender.action(key(5, true)).unwrap();
         type Spoil = fn(&mut Action);
         let spoils: [Spoil; 9] = [
-            |a| a.what = Some(What::Point(wire::Point { x: 0.5, y: 1.01 })),
+            |a| {
+                a.what = Some(What::Point(wire::Point {
+                    x: 0.5,
+                    y: 1.01,
+                    display: 0,
+                }))
+            },
             |a| a.lease = 6,
             |a| a.sequence = 1,
             |a| a.sequence = 9,

@@ -318,6 +318,8 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer .view > * { grid-area: 1 / 1; }
 .viewer .hint { align-self: start; z-index: 1; max-width: 460px; margin: 12px; padding: 10px 16px; border-radius: 10px; background: #2b3a44; }
 .viewer .unseen { opacity: 0; }
+/* It has a title bar of the system above it. */
+.viewer.second header { padding-left: 14px; }
 /* A small tab at the top, because the other screen may have a menu there. */
 .viewer.full { grid-template-rows: minmax(0, 1fr); }
 .viewer.full header { position: absolute; z-index: 1; top: 0; left: 50%; padding: 6px 10px; border-radius: 0 0 10px 10px; transform: translate(-50%, calc(-100% + 6px)); transition: transform 0.15s; }

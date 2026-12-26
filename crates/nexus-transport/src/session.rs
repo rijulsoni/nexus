@@ -627,7 +627,7 @@ mod tests {
         fn enter(&mut self, _: nexus_control::Side, _: f64) -> std::result::Result<(), String> {
             Ok(())
         }
-        fn point(&mut self, _: f64, _: f64) -> std::result::Result<(), String> {
+        fn point(&mut self, _: u8, _: f64, _: f64) -> std::result::Result<(), String> {
             Ok(())
         }
     }

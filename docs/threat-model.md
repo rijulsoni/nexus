@@ -72,7 +72,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted, or kept for up to ten minutes if the connection broke. Then only the same trusted computer can go on with it, without another question, and only with the files that someone agreed to. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
 - A computer that may use this one without asking can also look through its folders and get files, while the screen is unlocked. Nobody is asked, and only the progress of the files is shown here. It is no more than that computer could do before by controlling this one, but it is faster and less visible. All others are refused. Hidden files are left out of the list, which does not protect them.
 - A computer that was asked for files can send other ones than those, once, with the names it likes. They go to Downloads like any others.
-- Received files carry no mark that they came from elsewhere, so macOS and Windows do not warn before one is opened.
+- What arrives in Downloads is marked as coming from elsewhere, for macOS and Windows as browsers do it, so that they warn before a program among it runs. A disk that cannot keep the mark loses it.
 
 ### Copied text, pictures and files
 
@@ -108,4 +108,4 @@ Before connecting two machines, test these failure cases.
 | Old input arrives after a handoff | Reject stale session and ownership identifiers. |
 | User locks the screen or revokes access | Stop the affected session and require fresh approval. |
 
-These are design requirements. Input between two computers is implemented for macOS and Windows but has been used between a Mac and a PC, but these failures have only been tested over loopback.
+These are design requirements. Input between two computers has been used between a Mac and a PC, but these failures have only been tested over loopback.
