@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, isPreview, readLabels, readStart, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Mic, type Phone, type Status, type Timing } from "./api";
+import { api, IDLE, isPreview, readLabels, readStart, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
@@ -8,6 +8,8 @@ import { HistoryPage } from "./History";
 import { MicBar } from "./Mic";
 import { PairDialog, type PairTarget } from "./PairDialog";
 import { PhonePage } from "./PhonePage";
+import { SameBar } from "./SameFolder";
+import { TalkBar, TalkDialog } from "./Talk";
 import { Viewer } from "./Viewer";
 import { ErrorNote, Icon, Switch, type IconName } from "./ui";
 
@@ -27,6 +29,11 @@ export function App() {
   const [files, setFiles] = useState<Files>();
   const [camera, setCamera] = useState<Camera>();
   const [mic, setMic] = useState<Mic>();
+  const [news, setNews] = useState<Message | null>();
+  /** The last message that someone here saw or closed. */
+  const [seen, setSeen] = useState(0);
+  const [talking, setTalking] = useState<string>();
+  const [same, setSame] = useState<Same[]>([]);
   const [watching, setWatching] = useState<string>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
@@ -60,7 +67,7 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera, nextMic] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera, nextMic, nextNews, nextSame] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
@@ -68,7 +75,11 @@ export function App() {
         api.filesStatus(),
         api.cameraStatus(),
         api.micStatus(),
+        api.talkNews(),
+        api.sameStatus(),
       ]);
+      setNews(nextNews);
+      setSame(nextSame);
       setFiles(nextFiles);
       setCamera(nextCamera);
       setMic(nextMic);
@@ -160,6 +171,12 @@ export function App() {
     await refresh();
   }
 
+  // Whoever has the messages in front of them has seen the last one.
+  useEffect(() => {
+    if (news && news.peer === talking) setSeen(news.id);
+  }, [news, talking]);
+  const unseen = news && news.id > seen ? news : undefined;
+
   const nameOf = (peer: string) => labels[peer]?.name || "an unnamed computer";
 
   return (
@@ -204,6 +221,8 @@ export function App() {
           refresh={refreshLinks}
         />
         <MicBar mic={mic} nameOf={nameOf} refresh={refreshLinks} />
+        <TalkBar news={news} seen={seen} nameOf={nameOf} onReply={setTalking} onClose={() => setSeen(news?.id ?? 0)} />
+        <SameBar all={same} nameOf={nameOf} refresh={refreshLinks} />
         <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
         {status && page === "Devices" && (
           <Devices
@@ -217,6 +236,8 @@ export function App() {
             camera={camera}
             mic={mic}
             refreshLinks={refreshLinks}
+            same={same}
+            onTalk={setTalking}
             onView={setViewing}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}
@@ -262,11 +283,23 @@ export function App() {
           name={nameOf(viewing)}
           system={links[viewing]?.kind === "connected" ? links[viewing].system : undefined}
           battery={links[viewing]?.kind === "connected" ? links[viewing].battery : undefined}
+          news={unseen && nameOf(unseen.peer)}
+          onTalk={() => setTalking(unseen?.peer ?? viewing)}
           windows={status?.platform.startsWith("windows") ?? false}
           onClose={() => {
             setViewing(undefined);
             void refreshLinks();
           }}
+        />
+      )}
+      {talking && (
+        <TalkDialog
+          // Not the same as that of the viewer, which stands next to it.
+          key={`talk ${talking}`}
+          peer={talking}
+          name={nameOf(talking)}
+          connected={links[talking]?.kind === "connected"}
+          onClose={() => setTalking(undefined)}
         />
       )}
       {pairing && identity.kind === "ready" && (
@@ -419,6 +452,18 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
     await api.setOpensItself(on).catch((reason) => setStartError(String(reason)));
     setItself(await api.opensItself());
   }
+  const [prefs, setPrefs] = useState<Prefs>();
+  const [prefsError, setPrefsError] = useState<string>();
+  useEffect(() => {
+    api.prefs().then(setPrefs, () => {});
+  }, []);
+  async function choose(next: Prefs) {
+    setPrefsError(undefined);
+    // At once, so that the next choice builds on it.
+    setPrefs(next);
+    await api.setPrefs(next).catch((reason) => setPrefsError(String(reason)));
+    setPrefs(await api.prefs());
+  }
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -479,6 +524,27 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
           onChange={(on) => void openItself(on)}
         />
         <ErrorNote>{startError}</ErrorNote>
+        <Switch
+          label="Notifications"
+          hint="When another device connects, sees or uses this computer, or writes to you"
+          on={Boolean(prefs?.notify)}
+          disabled={!prefs}
+          onChange={(notify) => prefs && void choose({ ...prefs, notify })}
+        />
+        <label className="line">
+          <span className="stack">
+            <strong>End unused control</strong>
+            <small>When another computer sees or uses this one, but does nothing for this long</small>
+          </span>
+          <select value={prefs?.idle ?? 0} disabled={!prefs} onChange={(event) => prefs && void choose({ ...prefs, idle: Number(event.target.value) })}>
+            {IDLE.map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {minutes === 0 ? "Never" : minutes < 60 ? `${minutes} minutes` : minutes === 60 ? "1 hour" : `${minutes / 60} hours`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ErrorNote>{prefsError}</ErrorNote>
       </section>
       <DisplayDriver />
     </>

@@ -44,6 +44,8 @@ const SILENCE: Duration = Duration::from_millis(1500);
 /// Reasons that pass: the network was gone for a moment, or control only just ended.
 pub const WENT_SILENT: &str = "the controlling computer stopped answering";
 pub const BUSY: &str = "someone else controls that computer";
+/// The reason when someone at that computer ended it.
+pub const STOPPED: &str = "control was stopped on the other computer";
 /// How long a person has to answer.
 const DECISION: Duration = Duration::from_secs(60);
 
@@ -571,14 +573,14 @@ pub struct Wish {
 }
 
 /// Wait for the other computer to ask for control, let the user decide with `approve`, and
-/// carry its input out until it stops, goes silent, or `stop` completes. `allowed` is checked
+/// carry its input out until it stops, goes silent, or `stop` completes and says why. `allowed` is checked
 /// all the time, and covers trust and the screen lock.
 pub async fn host<I: Injector>(
     connection: &Connection,
     owner: &Owner,
     approve: impl AsyncFnOnce(Wish) -> bool,
     allowed: impl Fn() -> bool,
-    stop: impl Future<Output = ()>,
+    stop: impl Future<Output = String>,
     injector: impl FnOnce() -> std::result::Result<I, String>,
     screen: impl Fn() -> std::result::Result<Pictures, String>,
 ) -> Result<()> {
@@ -704,7 +706,7 @@ pub async fn host<I: Injector>(
         result = motions => result,
         result = watch => result,
         result = tell => result,
-        _ = stop => Err("control was stopped on the other computer".to_owned()),
+        why = stop => Err(why),
     };
     // Before telling the other side, so that it never sees keys still held.
     lock().end();
@@ -823,6 +825,7 @@ mod tests {
             let approve = async |_| answered.await.unwrap_or(false);
             let stop = async {
                 let _ = stopped.await;
+                STOPPED.to_owned()
             };
             let allowed = || flag.load(Ordering::SeqCst);
             host(

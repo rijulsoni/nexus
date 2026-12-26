@@ -4,7 +4,7 @@
 use crate::{history, show, text, App, Reply};
 use nexus_core::history::{Names, What};
 use nexus_transport::{
-    browse::{Answers, Browsing, Order, Wanted},
+    browse::{Answers, Browsing, Listing, Order, Wanted, NOT_ALLOWED},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -166,19 +166,41 @@ pub async fn files_look(app: State<'_, App>, fingerprint: String, folder: String
         .connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
     let found = app.files.browsing.look(&connection, &folder).await?;
-    let entries = found.entries.into_iter().map(|entry| Entry {
-        name: entry.name,
-        path: entry.path,
-        folder: entry.folder,
-        size: entry.size,
-        changed: entry.changed,
-    });
-    Ok(Folder {
-        folder: found.folder,
-        parent: found.parent,
-        entries: entries.collect(),
-        more: found.more,
-    })
+    Ok(found.into())
+}
+
+/// Find files and folders of a connected computer by their names, in a folder and all inside it, or
+/// everywhere in the user's own folders if it is empty.
+#[tauri::command]
+pub async fn files_search(
+    app: State<'_, App>,
+    fingerprint: String,
+    folder: String,
+    words: String,
+) -> Reply<Folder> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let browsing = &app.files.browsing;
+    let found = browsing.search(&connection, &folder, &words).await?;
+    Ok(found.into())
+}
+impl From<Listing> for Folder {
+    fn from(found: Listing) -> Self {
+        let entries = found.entries.into_iter().map(|entry| Entry {
+            name: entry.name,
+            path: entry.path,
+            folder: entry.folder,
+            size: entry.size,
+            changed: entry.changed,
+        });
+        Self {
+            folder: found.folder,
+            parent: found.parent,
+            entries: entries.collect(),
+            more: found.more,
+        }
+    }
 }
 
 /// Get files and folders of a connected computer. They arrive in Downloads like others.
@@ -305,12 +327,11 @@ pub fn asked(
                 }
                 done
             },
+            message: |text| crate::talk::arrived(&handle, &peer, text),
         };
         let _ = browsing.arrived(&connection, kind, stream, answers).await;
     });
 }
-/// The page explains what to do when it sees this.
-const NOT_ALLOWED: &str = "not allowed there";
 
 impl From<&Moving> for Bar {
     fn from(moving: &Moving) -> Self {

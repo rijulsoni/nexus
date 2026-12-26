@@ -20,6 +20,9 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | As a microphone in other programs | Needs a virtual cable. Not tried | Needs a virtual cable. Not tried |
 | Connecting again at the start, finding a new address, Wake | Tested | Compiled |
 | History and the battery of the other computer | Tested | Compiled |
+| Search, messages, links, ending unused control | Tested | Compiled |
+| The same folder on both | Its rules are tested. Not tried between two computers | Compiled. Not tried between two computers |
+| Notifications | Not tried | Not tried |
 | Lock, sleep, restart | Not tried | Not tried |
 | Between two networks, with Tailscale or similar | Not tried | Not tried |
 

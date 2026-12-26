@@ -1,6 +1,6 @@
 //! Copied text and pictures between computers, over a session. Each message is a stream of its own, one at
 //! a time, so they arrive in order. A side sends them only after the other said that it shares.
-use super::{about, browse, camera, mic, transfer, Error, Result};
+use super::{about, browse, camera, mic, same, transfer, Error, Result};
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
@@ -96,6 +96,7 @@ async fn receive(connection: &Connection) -> Result<Got> {
     let others = [
         transfer::KINDS,
         browse::KINDS,
+        same::KINDS,
         [camera::KIND, mic::KIND],
         [about::KIND, about::BATTERY],
     ];

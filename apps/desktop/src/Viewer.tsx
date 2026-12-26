@@ -11,7 +11,7 @@ const PATIENCE = 10 * 60_000;
 const BUSY = 5;
 
 /** The screen of another computer, used as if one sat in front of it. */
-export function Viewer(props: { peer: string; name: string; system?: System | null; battery?: Battery | null; windows: boolean; onClose: () => void }) {
+export function Viewer(props: { peer: string; name: string; system?: System | null; battery?: Battery | null; windows: boolean; /** Who wrote something that nobody here has seen. */ news?: string; onTalk: () => void; onClose: () => void }) {
   const { peer, name } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"asking" | "starting" | "shown" | "lost" | "over">("asking");
@@ -373,6 +373,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         {props.battery && isLow(props.battery) && (
           <span className="low" role="status">Battery {props.battery.percent}%</span>
         )}
+        {props.news && (
+          <button className="news" onClick={props.onTalk}>Message from {props.news}</button>
+        )}
         {state === "shown" && zoom !== 1 && (
           <button title="Show the whole screen again" onClick={() => magnify(1)}>Zoom {zoom * 100}% ×</button>
         )}
@@ -412,6 +415,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
             <button aria-expanded={menu} onClick={() => setMenu(!menu)}>More</button>
             {menu && (
               <div className="menu" onClick={() => (setMenu(false), canvas.current?.focus())}>
+                <button onClick={props.onTalk}>Write a message</button>
                 <button onClick={() => void picture()}>Take a screenshot</button>
                 {!recording && <button onClick={() => void record()}>Record the screen</button>}
                 <button title="Shows another display at the same time" onClick={() => void openSecond()}>

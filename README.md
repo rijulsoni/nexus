@@ -10,7 +10,9 @@ NEXUS connects your own computers and phone directly, without a server, an accou
 | --- | --- |
 | Use another computer | Its screen in a window, with sound, mouse and keyboard. A second window for a second display, screenshots, recording, a black screen for whoever is there |
 | One keyboard and mouse | The pointer goes over the edge of the screen to the other computer and back |
-| Files | Send, browse and fetch files and folders. A broken transfer goes on where it stopped |
+| Files | Send, browse, search and fetch files and folders. A broken transfer goes on where it stopped |
+| One folder on both | What changes in it on one computer changes on the other. Old versions stay |
+| Messages | Write to whoever is at the other computer, or send a link to open there |
 | Clipboard | Copied text, pictures and files, while it is on at both |
 | Camera and microphone | On the other computer, and there as a webcam or microphone for other programs, with free extra software in some cases |
 | Phone | Trackpad, keyboard, the computer’s screen, media, slides, photos and files |

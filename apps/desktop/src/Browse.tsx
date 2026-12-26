@@ -19,18 +19,23 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(true);
+  const [words, setWords] = useState("");
+  /** The folder in which something was searched for, while that is shown. */
+  const [from, setFrom] = useState<string>();
   /** Counts questions, because only the answer to the latest matters. */
   const latest = useRef(0);
 
   const open = useCallback(
-    async (folder: string) => {
+    async (folder: string, search?: string) => {
       const number = ++latest.current;
       setBusy(true);
       setError(undefined);
       try {
-        const found = await api.filesLook(peer, folder);
+        const found = await (search ? api.filesSearch(peer, folder, search) : api.filesLook(peer, folder));
         if (number !== latest.current) return;
         setShown(found);
+        setFrom(search ? folder : undefined);
+        if (!search) setWords("");
         setChosen(new Set());
       } catch (reason) {
         if (number !== latest.current) return;
@@ -63,7 +68,9 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
   }
 
   const forbidden = error === NOT_ALLOWED;
-  const beginning = !shown?.folder;
+  const searched = from !== undefined;
+  const beginning = !shown?.folder && !searched;
+  const inside = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
   return (
     <Modal title={`Files on ${name}`} onClose={onClose}>
       {forbidden ? (
@@ -74,12 +81,29 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
       ) : (
         <>
           <div className="where">
-            <button disabled={beginning || busy} onClick={() => void open(shown?.parent ?? "")}>
+            <button disabled={beginning || busy} onClick={() => void open(searched ? from : (shown?.parent ?? ""))}>
               Back
             </button>
             <span title={shown?.folder}>
-              <bdi>{shown?.folder || "Choose a folder"}</bdi>
+              <bdi>{searched ? `Found in ${from || "all folders"}` : shown?.folder || "Choose a folder"}</bdi>
             </span>
+            <form
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (words.trim()) void open((searched ? from : shown?.folder) ?? "", words);
+              }}
+            >
+              <input
+                type="search"
+                aria-label="Search by name"
+                placeholder="Search by name"
+                title="In this folder and all inside it"
+                maxLength={200}
+                value={words}
+                onChange={(event) => setWords(event.target.value)}
+              />
+            </form>
           </div>
           <ul className="entries" aria-busy={busy} aria-label="Folder">
             {shown?.entries.map((entry) => (
@@ -96,16 +120,21 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
                   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
                     <path d={entry.folder ? "M3 7V5.5h6L11 8h10v11H3z" : "M6 3h8l4 4v14H6zM14 3v4h4"} />
                   </svg>
-                  <span>{entry.name}</span>
+                  <span>
+                    {entry.name}
+                    {searched && <small title={entry.path}>{inside(entry.path)}</small>}
+                  </span>
                   {!entry.folder && <small>{size(entry.size)}</small>}
                   {!beginning && <small className="day">{day(entry.changed)}</small>}
                 </button>
               </li>
             ))}
-            {shown && !shown.entries.length && <li className="none">Nothing in here</li>}
+            {shown && !shown.entries.length && <li className="none">{searched ? "Nothing has that name" : "Nothing in here"}</li>}
             {!shown && busy && <li className="none">Looking…</li>}
           </ul>
-          {shown?.more && <small>This folder has more, which is not shown.</small>}
+          {shown?.more && (
+            <small>{searched ? "There may be more. Search in a smaller folder, or with more words." : "This folder has more, which is not shown."}</small>
+          )}
           <ErrorNote>{error}</ErrorNote>
         </>
       )}

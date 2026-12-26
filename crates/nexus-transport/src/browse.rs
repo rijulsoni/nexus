@@ -1,16 +1,17 @@
 //! Looking through the folders of another computer, over a session, and asking for files from
-//! there, or to lock, sleep, restart or hide its screen. Whether that is allowed is up to the computer that is asked. The files then come as
+//! there, or to lock, sleep, restart or hide its screen, and writing to whoever is there. Whether
+//! that is allowed is up to the computer that is asked. The files then come as
 //! an offer (`transfer`) with the key that the question named, so nobody has to agree again.
 use super::{Error, Result};
 use nexus_core::Power;
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::Future,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use tokio::{
     sync::{oneshot, Semaphore},
@@ -34,12 +35,18 @@ const STEP: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How many questions are looked into at a time. Others are turned away.
 const AT_ONCE: usize = 4;
+/// How long a search goes on, so that its answer comes in time, and how much it finds.
+const SEARCH: Duration = Duration::from_secs(20);
+pub const MOST_FOUND: usize = 200;
+/// How long a message or what is searched for may be, in characters.
+pub const LONGEST_MESSAGE: usize = 4_000;
+const LONGEST_SEARCH: usize = 200;
 
 #[derive(Clone, PartialEq, Message)]
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3, 4")]
+    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -52,6 +59,20 @@ enum Question {
     /// 1 to lock, 2 to sleep, 3 to restart, 4 to hide the screen there, 5 to show it again.
     #[prost(uint32, tag = "4")]
     Order(u32),
+    #[prost(message, tag = "5")]
+    Search(Sought),
+    /// For whoever is there.
+    #[prost(string, tag = "6")]
+    Message(String),
+}
+/// Files and folders whose names have all these words, in any order.
+#[derive(Clone, PartialEq, Message)]
+struct Sought {
+    /// Where to look, with all that is inside. Without it, where one begins.
+    #[prost(string, tag = "1")]
+    folder: String,
+    #[prost(string, tag = "2")]
+    words: String,
 }
 /// Files and folders that should be offered with this key.
 #[derive(Clone, PartialEq, Message)]
@@ -100,6 +121,20 @@ pub struct Entry {
     #[prost(uint64, tag = "5")]
     pub changed: u64,
 }
+impl Entry {
+    /// Absent if the path is no text, because then nobody could ask for it.
+    fn new(name: String, path: &Path, about: &std::fs::Metadata) -> Option<Self> {
+        let changed = about.modified().ok();
+        let changed = changed.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+        Some(Self {
+            name,
+            path: path.to_str()?.to_owned(),
+            folder: about.is_dir(),
+            size: if about.is_dir() { 0 } else { about.len() },
+            changed: changed.map_or(0, |time| time.as_secs()),
+        })
+    }
+}
 #[derive(Clone, PartialEq, Message)]
 struct Tell {
     /// Why not. Empty if all is well.
@@ -139,7 +174,7 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, L, S, G, P> {
+pub struct Answers<A, L, S, G, P, M> {
     /// Says why the other computer may not ask.
     pub allowed: A,
     /// It looks into a folder now.
@@ -149,7 +184,19 @@ pub struct Answers<A, L, S, G, P> {
     /// Offers it the files that it wants.
     pub give: G,
     pub obey: P,
+    /// Shows a message. It decides itself who may write.
+    pub message: M,
 }
+/// What someone wrote, as it can be shown. Nothing if nothing is left of it.
+fn readable(text: &str) -> Option<String> {
+    let shown = |c: &char| (!c.is_control() || *c == '\n') && !turns(*c);
+    let text: String = text.chars().filter(shown).take(LONGEST_MESSAGE).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+const OLD: &str = "that computer has an older version of NEXUS";
+/// The page of the app explains what to do when it sees this.
+pub const NOT_ALLOWED: &str = "not allowed there";
 const UNKNOWN: &str = "the other computer does not know this question";
 
 type Said<T> = std::result::Result<T, String>;
@@ -244,15 +291,38 @@ impl Browsing {
 
     /// What is in a folder over there, or where to begin if `folder` is empty.
     pub async fn look(&self, connection: &Connection, folder: &str) -> Said<Listing> {
-        let mut listing = self
-            .ask(connection, Question::Folder(folder.into()))
-            .await?;
-        listing.entries.truncate(MOST);
-        for entry in &mut listing.entries {
-            // Names are only shown. Some characters turn the text around them.
-            entry.name.retain(|c| !c.is_control() && !turns(c));
+        let question = Question::Folder(folder.into());
+        self.ask(connection, question).await.map(tidy)
+    }
+
+    /// Files and folders over there with these words in their names, in `folder` or, if that is
+    /// empty, wherever one begins. `more` if that may not be all.
+    pub async fn search(
+        &self,
+        connection: &Connection,
+        folder: &str,
+        words: &str,
+    ) -> Said<Listing> {
+        let question = Question::Search(Sought {
+            folder: folder.into(),
+            words: words.chars().take(LONGEST_SEARCH).collect(),
+        });
+        let found = self.ask(connection, question).await;
+        found.map(tidy).map_err(newer)
+    }
+
+    /// Writes to whoever is at the other computer. Returns the text as it is shown there.
+    pub async fn write(&self, connection: &Connection, text: &str) -> Said<String> {
+        if text.chars().count() > LONGEST_MESSAGE {
+            return Err("this is too long for a message".into());
         }
-        Ok(listing)
+        let text = readable(text).ok_or("write something first")?;
+        let written = self.ask(connection, Question::Message(text.clone())).await;
+        // Earlier versions say no to all questions unless they expect this computer.
+        written.map(|_| text).map_err(|reason| match &*reason {
+            NOT_ALLOWED => OLD.into(),
+            _ => newer(reason),
+        })
     }
 
     /// Asks for files. They come as an offer with this key.
@@ -265,10 +335,7 @@ impl Browsing {
     /// Tells the other computer to do this.
     pub async fn order(&self, connection: &Connection, order: Order) -> Said<()> {
         let done = self.ask(connection, Question::Order(order.number())).await;
-        done.map(drop).map_err(|reason| match reason.as_str() {
-            UNKNOWN => "that computer has an older version of NEXUS".into(),
-            _ => reason,
-        })
+        done.map(drop).map_err(newer)
     }
 
     /// Takes over a stream that began with one of `KINDS`.
@@ -283,6 +350,7 @@ impl Browsing {
             impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
             impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
             impl FnOnce(Order) -> Said<()>,
+            impl FnOnce(String) -> Said<()>,
         >,
     ) -> Result<()> {
         let Answers {
@@ -291,6 +359,7 @@ impl Browsing {
             start,
             give,
             obey,
+            message,
         } = answers;
         if kind == TELLS {
             let mut id = vec![0; 16];
@@ -303,6 +372,15 @@ impl Browsing {
         let ask: Ask = timeout(STEP, read(&mut rx, LONGEST_QUESTION)).await??;
         if ask.id.len() != 16 {
             return Err(Error::other("unknown question").into());
+        }
+        if let Some(Question::Message(text)) = ask.question {
+            let taken = readable(&text).ok_or_else(|| "there is no text in it".to_owned());
+            let failed = taken.and_then(message).err().unwrap_or_default();
+            let tell = Tell {
+                failed,
+                listing: None,
+            };
+            return timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?;
         }
         let work = async {
             allowed()?;
@@ -323,6 +401,19 @@ impl Browsing {
                     });
                     looking.await.map_err(|error| error.to_string())?.map(Some)
                 }
+                Some(Question::Search(sought)) => {
+                    looked();
+                    let searching = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        let from = match sought.folder.as_str() {
+                            "" => start().into_iter().map(|(_, path)| path).collect(),
+                            folder => vec![absolute(folder)?],
+                        };
+                        search(from, &sought.words, Instant::now() + SEARCH)
+                    });
+                    let found = searching.await.map_err(|error| error.to_string())?;
+                    found.map(Some)
+                }
                 Some(Question::Files(wanted)) => {
                     if wanted.key.len() != 16 || !(1..=MOST_WANTED).contains(&wanted.paths.len()) {
                         return Err("the other computer cannot send these at once".into());
@@ -334,7 +425,7 @@ impl Browsing {
                 Some(Question::Order(number)) => {
                     obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
                 }
-                None => Err(UNKNOWN.into()),
+                Some(Question::Message(_)) | None => Err(UNKNOWN.into()),
             }
         };
         let found = timeout(PATIENCE, work).await.unwrap_or_else(|_| {
@@ -359,6 +450,22 @@ impl Browsing {
         };
         timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?
     }
+}
+
+/// What an earlier version says to a question that it does not know.
+fn newer(reason: String) -> String {
+    match reason.as_str() {
+        UNKNOWN => OLD.into(),
+        _ => reason,
+    }
+}
+/// Names are only shown. Some characters turn the text around them.
+fn tidy(mut listing: Listing) -> Listing {
+    listing.entries.truncate(MOST);
+    for entry in &mut listing.entries {
+        entry.name.retain(|c| !c.is_control() && !turns(c));
+    }
+    listing
 }
 
 fn turns(c: char) -> bool {
@@ -424,6 +531,71 @@ fn hidden(name: &str, _: &std::fs::Metadata) -> bool {
     name.starts_with('.')
 }
 
+/// Whether a search goes into this folder. Not where programs keep their things, which on a Mac
+/// would also make it ask about contacts, photos and more.
+fn searched(name: &str, about: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const HIDDEN: u32 = 0x8000;
+        if about.st_flags() & HIDDEN != 0 {
+            return false;
+        }
+    }
+    let kind = Path::new(name)
+        .extension()
+        .and_then(|kind| kind.to_str())
+        .unwrap_or_default();
+    let whole = ["app", "photoslibrary", "musiclibrary", "tvlibrary"];
+    about.is_dir() && !(cfg!(target_os = "macos") && whole.contains(&kind))
+}
+
+/// What has all the words in its name, in these folders and all inside, the nearest first. Follows
+/// no links, and leaves out what is hidden and what cannot be read.
+fn search(from: Vec<PathBuf>, words: &str, until: Instant) -> Said<Listing> {
+    let words = words.to_lowercase();
+    let words: Vec<_> = words.split_whitespace().collect();
+    if words.is_empty() {
+        return Err("write what to look for".into());
+    }
+    // Home has most of the others in it.
+    let mut inside: Vec<_> = Vec::new();
+    for path in &from {
+        let covered = from
+            .iter()
+            .any(|other| other != path && path.starts_with(other));
+        if !covered && !inside.contains(path) {
+            inside.push(path.clone());
+        }
+    }
+    let mut next = VecDeque::from(inside);
+    let mut found = Listing::default();
+    while let Some(folder) = next.pop_front() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if found.entries.len() == MOST_FOUND || Instant::now() > until {
+                found.more = true;
+                return Ok(found);
+            }
+            let path = entry.path();
+            // Of a link itself, which is then neither.
+            let (Ok(name), Ok(about)) = (entry.file_name().into_string(), entry.metadata()) else {
+                continue;
+            };
+            if hidden(&name, &about) || !(about.is_dir() || about.is_file()) {
+                continue;
+            }
+            if searched(&name, &about) {
+                next.push_back(path.clone());
+            }
+            let lower = name.to_lowercase();
+            if words.iter().all(|word| lower.contains(word)) {
+                found.entries.extend(Entry::new(name, &path, &about));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Folders first, then files, by name. Leaves out what is hidden.
 fn look(folder: &Path) -> Said<Listing> {
     let failed = |error: std::io::Error| match error.kind() {
@@ -441,21 +613,13 @@ fn look(folder: &Path) -> Said<Listing> {
             continue;
         };
         // Follows links, and leaves out those that lead nowhere.
-        let (Some(path), Ok(about)) = (path.to_str(), std::fs::metadata(&path)) else {
+        let Ok(about) = std::fs::metadata(&path) else {
             continue;
         };
         if hidden(&name, &about) || !(about.is_dir() || about.is_file()) {
             continue;
         }
-        let changed = about.modified().ok();
-        let changed = changed.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-        entries.push(Entry {
-            name,
-            path: path.to_owned(),
-            folder: about.is_dir(),
-            size: if about.is_dir() { 0 } else { about.len() },
-            changed: changed.map_or(0, |time| time.as_secs()),
-        });
+        entries.extend(Entry::new(name, &path, &about));
     }
     entries.sort_by_cached_key(|entry| (!entry.folder, entry.name.to_lowercase()));
     let more = entries.len() > MOST;
@@ -520,6 +684,41 @@ mod tests {
     }
 
     #[test]
+    fn a_search_goes_deep_but_not_everywhere() {
+        let folder = Folder::new("search");
+        let deep = folder.0.join("Trip/Bills 2026/May");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("Electric bill.PDF"), b"x").unwrap();
+        #[cfg(unix)]
+        {
+            let hidden = folder.0.join(".old");
+            std::fs::create_dir(&hidden).unwrap();
+            std::fs::write(hidden.join("bill.pdf"), b"x").unwrap();
+            // Round and round, if links were followed.
+            std::os::unix::fs::symlink(&folder.0, folder.0.join("Trip/bill")).unwrap();
+        }
+        let soon = Instant::now() + SEARCH;
+        let names = |from: Vec<PathBuf>, words: &str| {
+            let found = search(from, words, soon).unwrap();
+            assert!(!found.more);
+            let names = found.entries.into_iter().map(|entry| entry.name);
+            names.collect::<Vec<_>>()
+        };
+        let all = vec![folder.0.join("Trip"), folder.0.clone()];
+        assert_eq!(names(all, "bill"), ["Bills 2026", "Electric bill.PDF"]);
+        assert_eq!(names(vec![deep], "pdf bill"), ["Electric bill.PDF"]);
+        assert!(names(vec![folder.0.join("none")], "bill").is_empty());
+
+        for number in 0..=MOST_FOUND {
+            std::fs::write(folder.0.join(format!("same {number}")), b"").unwrap();
+        }
+        let found = search(vec![folder.0.clone()], "same", soon).unwrap();
+        assert!(found.more && found.entries.len() == MOST_FOUND);
+        let late = search(vec![folder.0.clone()], "same", Instant::now()).unwrap();
+        assert!(late.more && late.entries.is_empty());
+    }
+
+    #[test]
     fn only_whole_paths_on_a_disk_here_are_looked_at() {
         let wrong = ["", "Documents", "../x", "./x", "\\\\server\\share\\x"];
         for path in wrong {
@@ -554,10 +753,12 @@ mod tests {
         let open = Arc::new(AtomicBool::new(false));
         let given = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(Mutex::new(Vec::new()));
+        let written = Arc::new(Mutex::new(Vec::new()));
         let here = Browsing::default();
         for (connection, browsing) in [(near.clone(), here.clone()), (far, Browsing::default())] {
             let (open, given, did) = (open.clone(), given.clone(), done.clone());
             let start = folder.0.clone();
+            let texts = written.clone();
             tokio::spawn(async move {
                 while let Ok(mut rx) = connection.accept_uni().await {
                     let mut kind = [0];
@@ -579,12 +780,17 @@ mod tests {
                             _ => Ok(()),
                         }
                     };
+                    let message = |text| {
+                        texts.lock().unwrap().push(text);
+                        Ok(())
+                    };
                     let answers = Answers {
                         allowed,
                         looked: || {},
                         start,
                         give,
                         obey,
+                        message,
                     };
                     let done = browsing.arrived(&connection, kind[0], rx, answers);
                     done.await.unwrap();
@@ -607,7 +813,25 @@ mod tests {
             .is_err());
         assert!(done.lock().unwrap().is_empty());
 
+        assert!(here.search(&near, "", "b").await.is_err());
+        // Writing is no question about this computer, so it has its own rules.
+        let text = here.write(&near, " two\n\u{202e}lines\u{7} ").await;
+        assert_eq!(text.as_deref(), Ok("two\nlines"));
+        assert_eq!(*written.lock().unwrap(), ["two\nlines"]);
+        assert!(here.write(&near, " \u{7}\n").await.is_err());
+        let long = "x".repeat(LONGEST_MESSAGE + 1);
+        assert!(here.write(&near, &long).await.is_err());
+        assert_eq!(written.lock().unwrap().len(), 1);
+
         open.store(true, Ordering::SeqCst);
+        let found = here.search(&near, "", " TXT b").await.unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(
+            found.entries[0].path,
+            folder.0.join("b.txt").to_str().unwrap()
+        );
+        assert!(here.search(&near, "Trip", "b").await.is_err());
+        assert!(here.search(&near, "", " ").await.is_err());
         let first = here.look(&near, "").await.unwrap();
         assert_eq!((&*first.folder, &*first.parent), ("", ""));
         assert_eq!(first.entries[0].name, "Home");

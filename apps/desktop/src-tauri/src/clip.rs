@@ -192,6 +192,9 @@ mod live {
                 if nexus_transport::browse::KINDS.contains(&kind) {
                     return files::asked(&handle, peer.clone(), &connection, kind, stream);
                 }
+                if nexus_transport::same::KINDS.contains(&kind) {
+                    return crate::same::asked(&handle, peer.clone(), &connection, kind, stream);
+                }
                 let transfers = handle.state::<App>().files.transfers.clone();
                 let from = connection.clone();
                 let offer = async move { transfers.arrived(&from, kind, stream).await };

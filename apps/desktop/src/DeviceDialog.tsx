@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Label, type Permission, type Timing } from "./api";
+import { api, type Label, type Permission, type Same, type Timing } from "./api";
 import { ControlPermission } from "./ControlDialogs";
 import { PowerLine } from "./PowerLine";
+import { SameLine } from "./SameFolder";
 import { ErrorNote, Fingerprint, Modal, Switch } from "./ui";
 
 export function DeviceDialog(props: {
@@ -11,6 +12,8 @@ export function DeviceDialog(props: {
   /** This system can be controlled. */
   controllable: boolean;
   connected: boolean;
+  same?: Same;
+  refresh: () => Promise<void>;
   onRevoke: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -114,6 +117,9 @@ export function DeviceDialog(props: {
       </div>
       {props.controllable && props.connected && (
         <PowerLine peer={fingerprint} name={label.name || "that computer"} />
+      )}
+      {props.controllable && (
+        <SameLine peer={fingerprint} name={label.name || "that computer"} same={props.same} refresh={props.refresh} />
       )}
       {props.controllable && (
         <Switch

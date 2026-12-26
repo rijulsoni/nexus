@@ -73,7 +73,7 @@ impl Incoming {
 
 /// Notes on the file that it came from elsewhere, as browsers do. The system then warns before it
 /// runs a program among them.
-fn mark(path: &Path) -> io::Result<()> {
+pub(crate) fn mark(path: &Path) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt, time::UNIX_EPOCH};

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Place, type Status, placeOf, isLow, keepConnected, keepListening, readClean } from "./api";
+import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Same, type Place, type Status, placeOf, isLow, keepConnected, keepListening, readClean } from "./api";
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
@@ -28,6 +28,8 @@ type Props = {
   onIdentity: (create: boolean) => void;
   onPair: (target: PairTarget) => void;
   onView: (fingerprint: string) => void;
+  onTalk: (fingerprint: string) => void;
+  same: Same[];
   refresh: () => Promise<void>;
 };
 
@@ -203,6 +205,8 @@ export function Devices(props: Props) {
           label={labels[open] ?? NO_LABEL}
           controllable={Boolean(props.control?.supported)}
           connected={links[open]?.kind === "connected"}
+          same={props.same.find((one) => one.peer === open)}
+          refresh={props.refreshLinks}
           onLabel={(label) => props.onLabel(open, label)}
           onClose={() => setOpen(undefined)}
           onRevoke={async () => {
@@ -456,6 +460,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
           <>
             <button className="quiet" title="Get files from there, or send some. Drop a folder on this window to send it" onClick={() => setBrowsing(true)}>
               Files
+            </button>
+            <button className="quiet" title="Write to whoever is there, or send a link" onClick={() => props.onTalk(focus)}>
+              Message
             </button>
             {(camera || mic) && (
               <button className="quiet" onClick={() => void choose()}>

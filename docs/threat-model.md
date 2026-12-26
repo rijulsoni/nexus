@@ -70,9 +70,22 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - Nothing is written before someone at the receiving computer accepts, unless the sender may use that computer without asking. One offer at a time is shown, and none while the screen is locked.
 - Files only become new files in the Downloads folder. Names lose slashes, hidden characters and anything Windows treats as a device. A folder becomes a new folder there, and the names inside are cleaned one by one, so nothing can climb out of it. Links inside a folder are not followed when it is sent. Nothing is replaced or opened.
 - A file gets its name only once all of it arrived and its SHA-256 is right. Otherwise it is deleted, or kept for up to ten minutes if the connection broke. Then only the same trusted computer can go on with it, without another question, and only with the files that someone agreed to. If NEXUS is killed on the way, a hidden `.nexus-….part` file can stay.
-- A computer that may use this one without asking can also look through its folders and get files, while the screen is unlocked. Nobody is asked, and only the progress of the files is shown here. It is no more than that computer could do before by controlling this one, but it is faster and less visible. All others are refused. Hidden files are left out of the list, which does not protect them.
+- A computer that may use this one without asking can also look through its folders and get files, while the screen is unlocked. Nobody is asked, and only the progress of the files is shown here. It can also search them by name. It is no more than that computer could do before by controlling this one, but it is faster and less visible. All others are refused. Hidden files are left out of the list, which does not protect them.
 - A computer that was asked for files can send other ones than those, once, with the names it likes. They go to Downloads like any others.
 - What arrives in Downloads is marked as coming from elsewhere, for macOS and Windows as browsers do it, so that they warn before a program among it runs. A disk that cannot keep the mark loses it.
+
+### The same folder on both
+
+- It begins only once someone has chosen a folder on each computer. Then the other computer can read, change and delete what is in that folder without a question, also while the screen here is locked. It learns the names, sizes and times of the files there and nothing outside of it.
+- A computer that was taken over can fill the disk through it, or replace the files. What was there before stays in `.nexus/kept` until someone deletes it. Neither side can touch that folder of the other one.
+- Paths from the other side are checked part by part. They cannot leave the folder, name something hidden or go through a link. A file gets its place only once its SHA-256 is right, and keeps the mark that it came from elsewhere, so the system may warn before it opens a program.
+- What both had is remembered next to the settings, in `same/`, with names and SHA-256 but without content. It is deleted when it is stopped or trust is removed.
+
+### Messages, links and notifications
+
+- Any paired computer can write while it is connected, up to 20 messages in ten seconds. They are shown as plain text without characters that turn it around, stay in memory and are gone once NEXUS is closed.
+- A link opens only when someone presses its button, which names the site. Only `http` and `https` with plain characters are opened. The site itself is not checked.
+- Notifications name the other device and what it does, never what it wrote, because they may show on a locked screen. The user can turn them off, so their absence proves nothing.
 
 ### Copied text, pictures and files
 

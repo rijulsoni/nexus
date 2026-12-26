@@ -581,7 +581,7 @@ mod tests {
         for (from, to) in [(&near, &far), (&far, &near), (&near, &far)] {
             let (_events, inbox) = mpsc::channel(1);
             let owner = Owner::default();
-            let forever = std::future::pending::<()>();
+            let forever = std::future::pending::<String>();
             let deny = || Err::<Nobody, _>("asked and answered".to_owned());
             let served = serve_control(
                 to,

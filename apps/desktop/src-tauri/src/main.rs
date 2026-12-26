@@ -7,7 +7,10 @@ mod files;
 mod history;
 mod mic;
 mod overlay;
+mod prefs;
 mod record;
+mod same;
+mod talk;
 mod tray;
 mod versions;
 
@@ -61,6 +64,9 @@ struct App {
     versions: versions::Versions,
     history: history::Notes,
     record: record::Record,
+    chosen: prefs::Chosen,
+    talk: talk::Talk,
+    folders: same::Folders,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
     awake: Mutex<Option<nexus_platform::Awake>>,
@@ -1018,6 +1024,8 @@ fn main() {
                 eprintln!("no island: {error}");
             }
             files::clean(app.handle());
+            prefs::start(app.handle());
+            same::start(app.handle());
             // Nobody may be here to turn it on after a restart.
             if expects_someone() {
                 let handle = app.handle().clone();
@@ -1064,6 +1072,17 @@ fn main() {
             versions::wake,
             history::history,
             history::history_clear,
+            prefs::prefs,
+            prefs::prefs_set,
+            talk::talk_send,
+            talk::talk_news,
+            talk::talk_all,
+            talk::talk_open,
+            same::same_status,
+            same::same_choose,
+            same::same_stop,
+            same::same_answer,
+            same::same_show,
             mic::mic_stop,
             mic::mic_use,
             mic::mic_decline,
@@ -1088,6 +1107,7 @@ fn main() {
             files::files_send,
             files::files_aim,
             files::files_look,
+            files::files_search,
             files::files_get,
             files::power_ask,
             files::screen_hide,

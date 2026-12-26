@@ -77,7 +77,20 @@ A question is one one-way stream: `L` and `Ask`, with a random 16-byte number an
 - At most 5,000 entries are told, without hidden ones. Four questions are looked into at a time.
 - For wanted files the question names a key, and up to 1,000 paths. After the answer the files come as an `F` offer with that key, which is how the asking computer knows them.
 - The same question can instead ask the computer to lock (1), sleep (2) or restart (3). The answer comes first, and it acts within a second. It can also ask it to hide its screen from whoever is there (4) or show it again (5), which is answered once done, and only while the asking computer looks at that screen. A version that knows folders but not this answers that it does not know the question.
+- A question can also search: a folder, or nothing for the usual ones, and words that the names must all have. The asked computer looks for up to 20 seconds, follows no links and tells at most 200 entries, the nearest first. It says whether there may be more.
+- A question can carry a message of up to 4,000 characters for whoever is there. It is answered once it was taken, and needs only trust. A version that does not know searching or messages says so, or says no.
 - A version without any of this drops the question, and the asking computer gives up after 35 seconds.
+
+## The same folder on both
+
+Questions and answers are one-way streams as above: `Y` and `Ask` with a random 16-byte number, then `y`, the number, a four-byte length and `Tell`, and what follows it. The Rust definitions in `crates/nexus-transport/src/same.rs` and the rules in `crates/nexus-core/src/same.rs` are authoritative.
+
+- Each side asks about every ten seconds for the list of the other: path, SHA-256, size and time of each file, and the SHA-256 that both had last. A deleted file is listed without its own SHA-256. If the list has the SHA-256 that the question names, it does not follow again.
+- A file that is missing from the list means nothing. Only a side that had it in common with the other, and did not find it in two looks in a row, says that it was deleted.
+- Then each side asks for the files that it lacks, by path and SHA-256. Each side changes only its own disk.
+- If only one side changed a file since both had the same, that one counts. If both did, the later one does, and the other is renamed. Both sides come to the same result from the two lists.
+- Each folder has a random mark in `.nexus/id`. If it is missing, nothing happens. If the mark of the other side changes, what both had last is forgotten, and so nothing counts as deleted.
+- While the keyboard or a screen uses the session, files go at up to 3 MB a second, and other streams go first.
 
 ## Microphone
 

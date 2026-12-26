@@ -191,6 +191,7 @@ The source code of each is at its link. The phone app is not distributed as a pr
 - [objc2-quartz-core 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
 - [objc2-screen-capture-kit 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
 - [objc2-uniform-type-identifiers 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
+- [objc2-user-notifications 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
 - [objc2-video-toolbox 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
 - [objc2-web-kit 0.3.2](https://github.com/madsmtm/objc2): Zlib OR Apache-2.0 OR MIT
 - [once_cell 1.21.4](https://github.com/matklad/once_cell): MIT OR Apache-2.0

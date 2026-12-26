@@ -184,16 +184,16 @@ figcaption strong { font-size: 15px; }
 @keyframes flow-down { to { background-position-y: 14px; } }
 @keyframes flow { to { background-position-x: 14px; } }
 .stage-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 14px 16px 14px 22px; background: rgb(255 255 255 / 0.06);
 }
 /* The buttons go below the text when there is no room next to it. */
 .stage-foot { flex-wrap: wrap; }
-.stage-foot > div { flex: 1 1 190px; min-width: 0; }
+.stage-foot > div { flex: 1 1 130px; min-width: 0; }
 .stage-foot h2 { font-size: 17px; letter-spacing: -0.01em; }
 .live .stage-foot h2 { color: #5ff0be; }
 .stage-foot p { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.stage button { min-height: 36px; padding-inline: 20px; border-radius: 10px; }
+.stage button { min-height: 36px; padding-inline: 15px; border-radius: 10px; }
 .stage button.primary { background: #5ff0be; color: #06241a; }
 .stage button.quiet { background: rgb(255 255 255 / 0.13); }
 .stage :focus-visible { outline-color: #fff; }
@@ -287,6 +287,18 @@ dialog .duo { padding: 16px 0 18px; }
 .where span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .entries { list-style: none; margin: 0; padding: 4px; height: min(320px, 45vh); overflow-y: auto; border-radius: 12px; background: var(--ground); }
 .entries[aria-busy="true"] { opacity: 0.6; }
+.where form { display: block; flex: 0 1 170px; }
+.where input { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); color: inherit; font: inherit; }
+.entries span > small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.talk { list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px; height: min(300px, 40vh); overflow-y: auto; border-radius: 12px; background: var(--ground); }
+.talk li { align-self: flex-start; display: grid; gap: 6px; justify-items: start; max-width: 82%; padding: 8px 12px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+.talk li.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+dialog .talk + form textarea { font-family: inherit; }
+.talk p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.talk button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.talk li.none { margin: auto; background: none; box-shadow: none; color: var(--soft); text-align: center; }
+.line > .brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.line select { flex-shrink: 0; min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); color: inherit; font: inherit; }
 .entries li { display: flex; align-items: center; gap: 4px; padding-left: 6px; border-radius: 8px; }
 .entries li:hover { background: var(--line); }
 .entries button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 4px; background: none; box-shadow: none; font-weight: 400; text-align: left; }
@@ -315,6 +327,8 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer header { display: flex; align-items: center; gap: 12px; padding: 0 8px 0 88px; background: #151d24; }
 .viewer header button, .viewer .wait button { min-height: 28px; padding: 0 14px; background: #2b3a44; color: #edf2f5; }
 .viewer header button:hover, .viewer .wait button:hover { background: #3d505c; }
+.viewer header .news { background: #4fd8ab; color: #06241a; }
+.viewer header .news:hover { background: #7ce8c4; }
 .viewer .low { color: #ff9a86; font-weight: 600; }
 .viewer .view { display: grid; place-items: center; min-height: 0; position: relative; overflow: hidden; }
 .viewer canvas { position: absolute; outline: none; touch-action: none; }

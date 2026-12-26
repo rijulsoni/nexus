@@ -82,6 +82,12 @@ pub fn load(path: &Path) -> io::Result<Config> {
 
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     config.validate()?;
+    replace(path, &serde_json::to_vec_pretty(config)?)
+}
+
+/// Writes a file that only this user can read. Whatever happens, either the old or the new one is
+/// there, whole.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -89,7 +95,6 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
         )
     })?;
     fs::create_dir_all(parent)?;
-    let bytes = serde_json::to_vec_pretty(config)?;
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
     let temporary = parent.join(format!(".config-{:016x}.tmp", u64::from_be_bytes(random)));
@@ -102,7 +107,7 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temporary, path)?;
         #[cfg(unix)]

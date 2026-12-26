@@ -13,6 +13,8 @@ pub mod clip;
 #[cfg(any(target_os = "macos", windows))]
 mod edge;
 pub mod keys;
+#[cfg(any(target_os = "macos", windows))]
+pub mod link;
 #[cfg(target_os = "macos")]
 mod mac_camera;
 #[cfg(target_os = "macos")]
@@ -29,6 +31,8 @@ mod mac_page;
 mod mac_privacy;
 #[cfg(target_os = "macos")]
 mod mac_screen;
+#[cfg(any(target_os = "macos", windows))]
+pub mod notify;
 #[cfg(any(windows, all(test, target_os = "macos")))]
 mod pc;
 #[cfg(any(target_os = "macos", windows))]

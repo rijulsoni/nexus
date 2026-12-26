@@ -91,7 +91,9 @@ pub mod config;
 pub mod files;
 pub mod history;
 pub mod pace;
+pub mod prefs;
 pub mod quiet;
+pub mod same;
 
 /// What one device can ask a computer to do with itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

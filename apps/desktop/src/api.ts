@@ -119,6 +119,25 @@ export type Folder = {
   /** It has more than are listed. */
   more: boolean;
 };
+/** Between the people at two computers. `at` is in seconds since 1970. */
+export type Message = { id: number; peer: string; mine: boolean; text: string; at: number };
+/** A folder that is kept the same as one on another computer. */
+export type Same = {
+  peer: string;
+  folder: string;
+  count: number;
+  state: "reading" | "away" | "alone" | "working" | "same";
+  /** The file that is on its way, and how many follow. */
+  name: string | null;
+  left: number;
+  /** So many files were deleted over there that someone here should say so. */
+  held: number;
+  skipped: number;
+  problem: string | null;
+};
+/** `idle` is in minutes, or 0 for never. */
+export type Prefs = { notify: boolean; idle: number };
+export const IDLE = [0, 5, 15, 30, 60, 120];
 export type Timing = { samples: number; p50: number; p95: number };
 
 /** It may soon switch itself off. */
@@ -219,6 +238,21 @@ export const api = {
   powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
   /** What is in a folder there, or where to begin if it is empty. */
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
+  /** Files with these words in their names, in that folder or everywhere. */
+  filesSearch: (fingerprint: string, folder: string, words: string) => call<Folder>("files_search", { fingerprint, folder, words }),
+  prefs: () => call<Prefs>("prefs"),
+  setPrefs: (prefs: Prefs) => call<void>("prefs_set", { prefs }),
+  talkSend: (fingerprint: string, text: string) => call<void>("talk_send", { fingerprint, text }),
+  /** The latest message from elsewhere. */
+  talkNews: () => call<Message | null>("talk_news"),
+  talkAll: (fingerprint: string) => call<Message[]>("talk_all", { fingerprint }),
+  talkOpen: (link: string) => call<void>("talk_open", { link }),
+  sameStatus: () => call<Same[]>("same_status"),
+  /** False if no folder was chosen. */
+  sameChoose: (fingerprint: string) => call<boolean>("same_choose", { fingerprint }),
+  sameStop: (fingerprint: string) => call<void>("same_stop", { fingerprint }),
+  sameAnswer: (fingerprint: string, remove: boolean) => call<void>("same_answer", { fingerprint, delete: remove }),
+  sameShow: (fingerprint: string, kept: boolean) => call<void>("same_show", { fingerprint, kept }),
   /** They arrive like files that were sent, without a question. */
   filesGet: (fingerprint: string, paths: string[]) => call<void>("files_get", { fingerprint, paths }),
   filesAnswer: (id: number, accept: boolean) => call<void>("files_answer", { id, accept }),

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -60,10 +60,24 @@ struct Hosted {
 pub struct Presence {
     here: AtomicBool,
     arrivals: AtomicU64,
+    /// When something was last done with it.
+    used: Mutex<Option<Instant>>,
 }
 impl Presence {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn touch(&self) {
+        *self.used.lock().unwrap() = Some(Instant::now());
+    }
+    /// For how long nothing was done. A pointer that is not here waits for nothing.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn idle(&self) -> Duration {
+        let used = *self.used.lock().unwrap();
+        let used = used.filter(|_| self.here.load(Ordering::SeqCst));
+        used.map_or(Duration::ZERO, |used| used.elapsed())
+    }
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     fn arrive(&self) {
+        self.touch();
         self.arrivals.fetch_add(1, Ordering::SeqCst);
         self.here.store(true, Ordering::SeqCst);
     }
@@ -710,6 +724,8 @@ mod live {
     const QUEUE: usize = 1024;
     /// Pieces of sound that may wait, of 10 to 20 milliseconds each.
     const SOUNDS: usize = 10;
+    /// How often to look whether anything is done.
+    const LOOK: Duration = Duration::from_secs(2);
 
     pub fn start(
         handle: AppHandle,
@@ -1013,15 +1029,19 @@ mod live {
     }
     impl nexus_control::Injector for Noticed {
         fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.presence.touch();
             self.inner.motion(x, y)
         }
         fn key(&mut self, usage: u32, press: nexus_control::Press) -> Result<(), String> {
+            self.presence.touch();
             self.inner.key(usage, press)
         }
         fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
+            self.presence.touch();
             self.inner.button(button, down)
         }
         fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
+            self.presence.touch();
             self.inner.wheel(x, y)
         }
         fn edge(&mut self, side: Side) -> Option<f64> {
@@ -1032,11 +1052,23 @@ mod live {
             self.inner.enter(side, height)
         }
         fn point(&mut self, display: u8, x: f64, y: f64) -> Result<(), String> {
+            self.presence.touch();
             self.inner.point(display, x, y)
         }
         fn left(&mut self) {
             self.presence.here.store(false, Ordering::SeqCst);
             self.inner.left()
+        }
+    }
+
+    /// Completes once nothing was done for as long as the user here chose.
+    async fn unused(app: &App, presence: &Presence) -> String {
+        loop {
+            tokio::time::sleep(LOOK).await;
+            let prefs = app.chosen.now();
+            if prefs.idle().is_some_and(|after| presence.idle() >= after) {
+                return format!("nothing was done there for {} minutes", prefs.idle);
+            }
         }
     }
 
@@ -1080,8 +1112,12 @@ mod live {
                 && !screen_locked()
                 && app.control.lock().unwrap().outgoing.is_none()
         };
+        let presence = Arc::new(Presence::default());
         let stopped = async {
-            let _ = stopped.await;
+            tokio::select! {
+                _ = stopped => control::STOPPED.to_owned(),
+                why = unused(&app, &presence) => why,
+            }
         };
         let injector = || {
             let screen = watched.load(Ordering::SeqCst);
@@ -1093,7 +1129,6 @@ mod live {
             };
             history::note(handle, peer, what);
             let peer = peer.to_owned();
-            let presence = Arc::new(Presence::default());
             // The pointer is here from the start.
             presence.arrive();
             app.control.lock().unwrap().hosted = Some(Hosted {
@@ -1106,7 +1141,7 @@ mod live {
             });
             Ok(Noticed {
                 inner: SystemInjector::default(),
-                presence,
+                presence: presence.clone(),
             })
         };
         control::host(

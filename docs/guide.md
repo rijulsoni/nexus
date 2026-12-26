@@ -39,6 +39,24 @@ Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and m
 
 **Files** sends files or shows the folders of the other computer. What arrives is in Downloads, marked as coming from elsewhere, so the system may warn before it opens a program. **Share clipboard**, on at both, passes on what you copy. It is off again after each start.
 
+**Search by name** in **Files** looks in the folder that is shown and all inside it, or in all the usual folders at the beginning. Hidden files are left out.
+
+## One folder on both
+
+In the details of the other computer, press **Choose folder…** next to **Same folder on both**. Do the same on the other computer. From then on, new, changed and deleted files go both ways whenever the two are connected, within about half a minute.
+
+- Nothing is lost: a file that is replaced or deleted from the other side moves to **Old versions**, a folder named `.nexus/kept` inside yours. NEXUS never empties it, so delete there what you no longer need.
+- If a file was changed on both sides, the later one keeps its name and the other one stays next to it as “(other version)”.
+- If more than half of the files were deleted on the other side, and at least ten, NEXUS asks first.
+- Left out: hidden files, links, empty folders, and names that Windows cannot have. At most 20,000 files.
+- **Stop** ends it. Both folders stay as they are.
+
+It is no backup. Keep one of what matters.
+
+## Messages and links
+
+**Message** writes to whoever is at the other computer. If you send a link, a button there opens it in the browser. Messages are gone once NEXUS is closed.
+
 ## Camera and microphone
 
 **Camera or mic** offers one of yours to the other computer. Nothing is seen or heard there until someone presses **Watch** or **Listen**. For Zoom and similar programs:
@@ -54,13 +72,16 @@ On that computer:
 
 1. In the details of the other computer, turn on **It may use this computer without asking**. Whoever holds that other computer can then use this one at any time.
 2. In **Settings**, turn on **Open when you log in**.
-3. Keep it plugged in, unlocked and with its lid open. It then stays awake by itself.
+3. If you like, choose a time for **End unused control** there, so that a screen you forgot to close does not stay open.
+4. Keep it plugged in, unlocked and with its lid open. It then stays awake by itself.
 
 From another network, such as from the office, install a private network like [Tailscale](https://tailscale.com) on both and enter the Tailscale address in the details of the computer in NEXUS. Nobody has confirmed this way with NEXUS yet.
 
 **Lock**, **Sleep** and **Restart** are in its details. After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
 
 The list of computers shows the battery of a connected laptop. While you look at its screen, a warning appears at 20% and below if it is not plugged in.
+
+**Notifications** in **Settings** tells you when another device connects, sees or uses this computer, or writes to you, while NEXUS is not in front. macOS asks once whether NEXUS may do that.
 
 **History** on a computer lists what the others did with it: when they connected, saw or controlled it, looked through its folders, moved files, or locked and restarted it. A connected phone is listed too. It stays on that computer. Whoever can use the computer can also clear it.
 

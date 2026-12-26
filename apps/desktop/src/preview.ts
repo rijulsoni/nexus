@@ -128,6 +128,14 @@ async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height
   encoder.close();
 }
 
+let prefs = { notify: true, idle: 0 };
+// Sample messages. ?message opens with one, and the other side answers everything.
+let messages: { id: number; peer: string; mine: boolean; text: string; at: number }[] = [];
+const say = (peer: unknown, mine: boolean, text: string) => void (messages = [...messages, { id: messages.length + 1, peer: String(peer), mine, text, at: Math.floor(Date.now() / 1000) }]);
+if (there.has("message")) say(hex(11), false, "Please look at https://example.com/plan?id=7. Is it right?");
+// A sample folder. ?held has many deleted files.
+let same: Record<string, unknown>[] = there.has("held") ? [{ peer: hex(11), folder: "/Users/sam/Documents/Work", count: 60, state: "same", name: null, left: 0, held: 42, skipped: 0, problem: null }] : [];
+
 export async function call(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(command === "screen_input" ? 0 : 120);
   switch (command) {
@@ -324,6 +332,50 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       if (folder.endsWith("Empty")) return { folder, parent: folder.slice(0, folder.lastIndexOf("/")), more: false, entries: [] };
       return { folder, parent: folder.split("/").length > 4 ? folder.slice(0, folder.lastIndexOf("/")) : "", more: false, entries: [inside("Empty"), inside("Invoices 2026"), inside("A very long name of a presentation that does not fit into one line.pptx", 48_200_000), ...Array.from({ length: 14 }, (_, at) => inside(`Notes ${at + 1}.txt`, 950 * (at + 1)))] };
     }
+    case "files_search": {
+      await wait(400);
+      if (there.has("forbidden")) throw "not allowed there";
+      const words = String(args.words);
+      if (words === "nothing") return { folder: "", parent: "", more: false, entries: [] };
+      const at = ["/Users/sam/Documents/Invoices 2026", "/Users/sam/Desktop"];
+      return { folder: "", parent: "", more: words === "many", entries: [{ name: `${words} May`, path: `${at[0]}/${words} May`, folder: true, size: 0, changed: 1766400000 }, ...at.map((folder, index) => ({ name: `${words} ${index + 1}.pdf`, path: `${folder}/${words} ${index + 1}.pdf`, folder: false, size: 84_000, changed: 1766400000 }))] };
+    }
+    case "prefs":
+      return { ...prefs };
+    case "prefs_set":
+      prefs = args.prefs as typeof prefs;
+      return;
+    case "talk_send":
+      if (String(args.text).includes("fail")) throw "that computer has an older version of NEXUS";
+      say(args.fingerprint, true, String(args.text).trim());
+      setTimeout(() => say(args.fingerprint, false, "Thanks, got it"), 1500);
+      return;
+    case "talk_news":
+      return messages.findLast((message) => !message.mine) ?? null;
+    case "talk_all":
+      return messages.filter((message) => message.peer === args.fingerprint);
+    case "talk_open":
+      ((window as unknown as { links?: unknown[] }).links ??= []).push(args.link);
+      return;
+    case "same_status":
+      return [...same];
+    case "same_choose": {
+      const one = { peer: args.fingerprint, folder: "/Users/sam/Documents/A folder with a rather long name for work", count: 12, state: "alone", name: null as string | null, left: 0, held: 0, skipped: 0, problem: null };
+      const next = (more: object) => (same = same.length ? [{ ...one, ...more }] : []);
+      same = [one];
+      setTimeout(() => next({ state: "working", name: "Plans/Kitchen.pdf", left: 3 }), 2500);
+      setTimeout(() => next({ state: "same", count: 16, skipped: 2 }), 5000);
+      return true;
+    }
+    case "same_stop":
+      same = [];
+      return;
+    case "same_answer":
+      same = same.map((one) => ({ ...one, held: 0, count: args.delete ? 18 : 60 }));
+      return;
+    case "same_show":
+      if (args.kept) throw "Nothing was replaced or deleted yet.";
+      return;
     case "files_get":
       return moveFiles("incoming", args.fingerprint);
     case "files_answer":

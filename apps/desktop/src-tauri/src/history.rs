@@ -1,5 +1,5 @@
 //! Notes what other computers and phones do with this one, for the page that shows it.
-use crate::{text, App, Reply};
+use crate::{prefs, text, App, Reply};
 use nexus_core::{
     config,
     history::{Entry, History, Names, What},
@@ -65,23 +65,41 @@ impl Notes {
     }
 }
 
+/// What the user calls that computer, or how the phone calls itself.
+fn known_as(app: &App, peer: &str) -> Option<String> {
+    match peer.strip_prefix(PHONE) {
+        Some(phone) => Some(phone.to_owned()),
+        None => app.names.lock().unwrap().get(peer).cloned(),
+    }
+}
+/// The same to show, which is never empty.
+pub fn name_of(app: &App, peer: &str) -> String {
+    let name = known_as(app, peer).unwrap_or_default();
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    match name.trim() {
+        "" => "An unnamed computer".into(),
+        name => name.to_owned(),
+    }
+}
+
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().unwrap_or_default().as_secs()
 }
 
 pub fn note(handle: &AppHandle, peer: &str, what: What) {
+    match what {
+        What::Watching => prefs::tell(handle, peer, prefs::News::Watching),
+        What::Controlling => prefs::tell(handle, peer, prefs::News::Controlling),
+        _ => {}
+    }
     note_at(handle, peer, what, now());
 }
 fn note_at(handle: &AppHandle, peer: &str, what: What, at: u64) {
     let app = handle.state::<App>();
-    let name = match peer.strip_prefix(PHONE) {
-        Some(phone) => Some(phone.to_owned()),
-        None => app.names.lock().unwrap().get(peer).cloned(),
-    };
     let entry = Entry {
         at,
         peer: peer.to_owned(),
-        name: name.unwrap_or_default(),
+        name: known_as(&app, peer).unwrap_or_default(),
         what,
     };
     if let Some(Err(error)) = app.history.file().map(|file| file.note(&entry)) {
@@ -91,7 +109,7 @@ fn note_at(handle: &AppHandle, peer: &str, what: What, at: u64) {
 
 /// A connection opened, whichever side did it.
 pub fn met(handle: &AppHandle, peer: &str, connection: &Connection) {
-    came(handle, peer);
+    came(handle, peer, connection.side().is_server());
     let (handle, peer, connection) = (handle.clone(), peer.to_owned(), connection.clone());
     spawn(async move {
         connection.closed().await;
@@ -104,7 +122,7 @@ pub fn phone(handle: &AppHandle, name: &str, did: Did) {
     let peer = format!("{PHONE}{name}");
     let one = |file| Names::new(vec![file]);
     let what = match did {
-        Did::Connect => return came(handle, &peer),
+        Did::Connect => return came(handle, &peer, true),
         Did::Disconnect => return left(handle, &peer),
         Did::Look => What::Watching,
         Did::LookAway => What::Unwatched,
@@ -117,7 +135,8 @@ pub fn phone(handle: &AppHandle, name: &str, did: Did) {
     note(handle, &peer, what);
 }
 
-fn came(handle: &AppHandle, peer: &str) {
+/// `theirs` if the other side did it. Whoever pressed Connect here knows.
+fn came(handle: &AppHandle, peer: &str, theirs: bool) {
     let app = handle.state::<App>();
     let news = {
         let mut all = app.history.met.lock().unwrap();
@@ -125,6 +144,9 @@ fn came(handle: &AppHandle, peer: &str) {
     };
     if news {
         note(handle, peer, What::Connected);
+        if theirs {
+            prefs::tell(handle, peer, prefs::News::Connected);
+        }
     }
 }
 
