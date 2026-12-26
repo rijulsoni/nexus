@@ -4,7 +4,7 @@
 use crate::{history, show, text, App, Reply};
 use nexus_core::history::{Names, What};
 use nexus_transport::{
-    browse::{Answers, Browsing, Listing, Order, Wanted, NOT_ALLOWED},
+    browse::{Answers, Browsing, Change, Listing, Order, Peek, Wanted, NOT_ALLOWED},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 pub struct Files {
     pub transfers: Transfers,
     pub browsing: Browsing,
+    pub speed: nexus_transport::speed::Speed,
     state: Mutex<Now>,
 }
 #[derive(Default)]
@@ -220,6 +221,90 @@ pub async fn files_search(
     let found = browsing.search(&connection, &folder, &words).await?;
     Ok(found.into())
 }
+
+/// What a file of a connected computer looks like inside. The answer is the width and the height of
+/// a picture in four bytes each, its pixels, and then how a text begins. Any of them may be empty.
+#[tauri::command]
+pub async fn files_peek(
+    app: State<'_, App>,
+    fingerprint: String,
+    path: String,
+) -> Reply<tauri::ipc::Response> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let peek = app.files.browsing.peek(&connection, &path).await?;
+    let sizes = [peek.width.to_be_bytes(), peek.height.to_be_bytes()].concat();
+    let all = [&sizes[..], &peek.pixels, peek.text.as_bytes()].concat();
+    Ok(tauri::ipc::Response::new(all))
+}
+
+/// Make a folder within another one of a connected computer.
+#[tauri::command]
+pub async fn files_folder(
+    app: State<'_, App>,
+    fingerprint: String,
+    within: String,
+    name: String,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let browsing = &app.files.browsing;
+    browsing.new_folder(&connection, &within, &name).await
+}
+
+/// Give a file or folder of a connected computer another name.
+#[tauri::command]
+pub async fn files_rename(
+    app: State<'_, App>,
+    fingerprint: String,
+    path: String,
+    name: String,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    app.files.browsing.rename(&connection, &path, &name).await
+}
+
+/// Put files and folders of a connected computer into its Trash.
+#[tauri::command]
+pub async fn files_trash(
+    app: State<'_, App>,
+    fingerprint: String,
+    paths: Vec<String>,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    app.files.browsing.trash(&connection, paths).await
+}
+
+/// How fast the connection to that computer is.
+#[derive(Serialize)]
+pub struct Found {
+    up: f64,
+    down: f64,
+    quiet: f64,
+    busy: f64,
+    lost: f64,
+}
+#[tauri::command]
+pub async fn speed_test(app: State<'_, App>, fingerprint: String) -> Reply<Found> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let found = app.files.speed.measure(&connection).await?;
+    Ok(Found {
+        up: found.up,
+        down: found.down,
+        quiet: found.quiet,
+        busy: found.busy,
+        lost: found.lost,
+    })
+}
+
 impl From<Listing> for Folder {
     fn from(found: Listing) -> Self {
         let entries = found.entries.into_iter().map(|entry| Entry {
@@ -301,6 +386,77 @@ fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
     .collect()
 }
 
+/// Shows another computer what is in a file here: a text, or else a small picture.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn peek(path: PathBuf) -> Reply<Peek> {
+    if let Some(text) = nexus_core::change::glimpse(&path) {
+        return Ok(Peek {
+            text,
+            ..Peek::default()
+        });
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(thumb) = nexus_platform::thumb::thumb(&path) {
+        return Ok(Peek {
+            text: String::new(),
+            width: thumb.width,
+            height: thumb.height,
+            pixels: thumb.pixels,
+        });
+    }
+    Ok(Peek::default())
+}
+
+/// Does what another computer wants with files here.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+fn change(handle: &AppHandle, peer: &str, change: Change) -> Reply<()> {
+    use nexus_core::change;
+    let kept: Vec<PathBuf> = beginning(handle)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    match change {
+        Change::New { within, name } => {
+            change::new_folder(&within, &name)?;
+            let made = Names::new(vec![name.trim().to_owned()]);
+            history::note(handle, peer, What::Made(made));
+        }
+        Change::Rename { path, name } => {
+            change::may_change(&path, &kept)?;
+            change::rename(&path, &name)?;
+            history::note(handle, peer, What::Renamed(names_of(&[path])));
+        }
+        Change::Trash(paths) => {
+            for path in &paths {
+                change::may_change(path, &kept)?;
+            }
+            let mut gone = Vec::new();
+            let mut result = Ok(());
+            for path in paths {
+                result = trash(&path);
+                if result.is_err() {
+                    break;
+                }
+                gone.push(path);
+            }
+            if !gone.is_empty() {
+                history::note(handle, peer, What::Trashed(names_of(&gone)));
+            }
+            result?;
+        }
+    }
+    Ok(())
+}
+#[cfg(any(target_os = "macos", windows))]
+fn trash(path: &Path) -> Reply<()> {
+    nexus_platform::trash::trash(path)
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+#[allow(dead_code)]
+fn trash(_: &Path) -> Reply<()> {
+    Err("this system has no Trash that NEXUS knows".into())
+}
+
 /// Another computer looks through the folders here, wants to lock or restart, or answers. Only one
 /// that may use this computer without asking can, since it could do all that anyway.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
@@ -345,6 +501,11 @@ pub fn asked(
             start,
             give,
             place: |folder, key| app.files.place(&peer, folder, key),
+            peek,
+            change: {
+                let (handle, peer) = (handle.clone(), peer.clone());
+                move |wanted| change(&handle, &peer, wanted)
+            },
             obey: |order| {
                 use nexus_phone::Power;
                 let (done, what) = match order {

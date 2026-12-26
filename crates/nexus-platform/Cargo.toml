@@ -33,7 +33,7 @@ objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-media = "0.3"
 objc2-core-video = "0.3"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSString", "NSURL", "NSValue"] }
 objc2-screen-capture-kit = "0.3"
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
     "std",
@@ -64,6 +64,8 @@ windows = { version = "0.61", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
     "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-core = "0.61"

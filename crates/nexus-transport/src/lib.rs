@@ -296,6 +296,7 @@ pub mod trust;
 
 pub mod seek;
 pub mod session;
+pub mod speed;
 pub mod wake;
 
 /// Listen for diagnostic runs and long-lived sessions from certificates already imported by the user.

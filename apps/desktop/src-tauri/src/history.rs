@@ -95,6 +95,10 @@ pub fn note(handle: &AppHandle, peer: &str, what: What) {
     }
     note_at(handle, peer, what, now());
 }
+/// Without telling whoever is here.
+pub fn note_quietly(handle: &AppHandle, peer: &str, what: What) {
+    note_at(handle, peer, what, now());
+}
 fn note_at(handle: &AppHandle, peer: &str, what: What, at: u64) {
     let app = handle.state::<App>();
     let entry = Entry {

@@ -36,6 +36,10 @@ pub struct Control {
 /// How long someone who pressed Stop is asked before that computer comes back.
 const RESPITE: Duration = Duration::from_secs(5 * 60);
 
+/// How long one who only watches cannot ask again after a no.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+const AGAIN: Duration = Duration::from_secs(10);
+
 /// Another computer waits for an answer. Its number keeps a late yes from reaching the next one.
 struct Asked {
     id: u64,
@@ -49,7 +53,13 @@ struct Hosted {
     peer: String,
     screen: bool,
     /// It sees the screen, and what it does there is left out.
-    only: bool,
+    only: Arc<AtomicBool>,
+    /// It watches and would like to do more.
+    wants: bool,
+    /// When someone here last said no to that.
+    refused: Option<Instant>,
+    /// Tells it what it may do from now on.
+    leave: watch::Sender<Leave>,
     presence: Arc<Presence>,
     /// Hides the screen from whoever is here, and ends with control.
     #[cfg(any(target_os = "macos", windows))]
@@ -132,6 +142,8 @@ struct Outgoing {
     displays: (u32, bool),
     /// It lets this computer only watch.
     watching: bool,
+    /// Someone here asked it for more, and waits for an answer.
+    wishing: bool,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
     view: Option<watch::Sender<Look>>,
@@ -191,6 +203,8 @@ struct Target {
     extra: bool,
     /// This computer sees it, but cannot use it.
     watching: bool,
+    /// Someone here asked for more than that.
+    wishing: bool,
     /// There is a second window.
     second: bool,
 }
@@ -205,6 +219,8 @@ pub struct View {
     watched: bool,
     /// And that is all it does.
     only: bool,
+    /// It asks to do more.
+    wants: bool,
     outgoing: Option<Target>,
     note: Option<Note>,
 }
@@ -221,6 +237,7 @@ impl Control {
             hosted: self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
             watched: self.hosted.as_ref().is_some_and(|hosted| hosted.screen),
             only: self.only_watched(),
+            wants: self.hosted.as_ref().is_some_and(|hosted| hosted.wants),
             outgoing: self.outgoing.as_ref().map(|outgoing| Target {
                 peer: outgoing.peer.clone(),
                 granted: outgoing.granted,
@@ -229,6 +246,7 @@ impl Control {
                 displays: outgoing.displays.0,
                 extra: outgoing.displays.1,
                 watching: outgoing.watching,
+                wishing: outgoing.wishing,
                 second: outgoing.second.is_some(),
             }),
             note: self.note.clone(),
@@ -245,7 +263,9 @@ impl Control {
     }
     /// The computer that is here sees the screen, and cannot use this computer.
     pub fn only_watched(&self) -> bool {
-        self.hosted.as_ref().is_some_and(|hosted| hosted.only)
+        self.hosted
+            .as_ref()
+            .is_some_and(|hosted| hosted.only.load(Ordering::SeqCst))
     }
     pub fn over(&self) -> Option<Over> {
         if let Some(hosted) = &self.hosted {
@@ -253,7 +273,7 @@ impl Control {
             return presence.here.load(Ordering::SeqCst).then(|| Over::Hosted {
                 peer: hosted.peer.clone(),
                 screen: hosted.screen,
-                only: hosted.only,
+                only: hosted.only.load(Ordering::SeqCst),
                 arrivals: presence.arrivals.load(Ordering::SeqCst),
             });
         }
@@ -688,6 +708,66 @@ pub fn control_stop(app: State<'_, App>) {
     }
 }
 
+/// Lets the computer that sees this screen use it too, or from now on only watch. That is also the
+/// no to one that asks. A yes without the permission changes nothing and returns what is missing.
+#[tauri::command]
+pub async fn control_change(
+    handle: AppHandle,
+    app: State<'_, App>,
+    peer: String,
+    control: bool,
+    prompt: bool,
+) -> Reply<Option<Permission>> {
+    if control {
+        if let Some(permission) = missing(prompt)? {
+            return Ok(Some(permission));
+        }
+    }
+    let changed = {
+        let mut state = app.control.lock().unwrap();
+        let hosted = state.hosted.as_mut();
+        // Another one may be here by now.
+        let hosted = hosted.filter(|hosted| hosted.peer == peer && hosted.screen);
+        let hosted = hosted.ok_or("That computer does not see this screen any more.")?;
+        if std::mem::take(&mut hosted.wants) && !control {
+            hosted.refused = Some(Instant::now());
+        }
+        let before = hosted.only.swap(!control, Ordering::SeqCst);
+        *hosted.presence.used.lock().unwrap() = control.then(Instant::now);
+        #[cfg(any(target_os = "macos", windows))]
+        if !control {
+            hosted.hidden = None;
+        }
+        let _ = hosted.leave.send(if control {
+            Leave::Control
+        } else {
+            Leave::Watch
+        });
+        before == control
+    };
+    if changed {
+        use nexus_core::history::What;
+        let what = if control {
+            What::Watching
+        } else {
+            What::Seeing
+        };
+        // Whoever did it is here and knows.
+        crate::history::note_quietly(&handle, &peer, what);
+    }
+    Ok(None)
+}
+
+/// Ask the computer that lets this one only watch for more.
+#[tauri::command]
+pub fn control_wish(app: State<'_, App>) {
+    let mut state = app.control.lock().unwrap();
+    if let Some(now) = state.outgoing.as_mut().filter(|now| now.watching) {
+        let input = now.input.as_ref();
+        now.wishing = input.is_some_and(|input| input.try_send(Event::Ask).is_ok());
+    }
+}
+
 /// Hides the screen from whoever is here while that computer looks at it, or shows it again.
 pub fn hide(handle: &AppHandle, peer: &str, on: bool) -> Reply<()> {
     use tauri::Manager;
@@ -698,7 +778,7 @@ pub fn hide(handle: &AppHandle, peer: &str, on: bool) -> Reply<()> {
         .as_mut()
         .filter(|hosted| hosted.peer == peer && hosted.screen)
         .ok_or("look at its screen first")?;
-    if hosted.only {
+    if hosted.only.load(Ordering::SeqCst) {
         return Err("this computer may only watch".into());
     }
     if !on {
@@ -843,10 +923,11 @@ mod live {
                         now.displays = (count, extra);
                     };
                 }
-                Turn::Watching => {
+                Turn::Watching(only) => {
                     let app = handle.state::<App>();
                     if let Some(now) = &mut app.control.lock().unwrap().outgoing {
-                        now.watching = true;
+                        now.watching = only;
+                        now.wishing = false;
                     };
                 }
                 turn => give.turn(turn),
@@ -889,6 +970,7 @@ mod live {
             input,
             displays: (0, false),
             watching: false,
+            wishing: false,
             pictures: None,
             view: None,
             second: None,
@@ -1075,7 +1157,7 @@ mod live {
         /// The other computer was let in.
         began: AtomicBool,
         /// But only to watch.
-        only: AtomicBool,
+        only: Arc<AtomicBool>,
     }
     impl Drop for Tidy<'_> {
         fn drop(&mut self) {
@@ -1158,7 +1240,7 @@ mod live {
             id,
             peer,
             began: AtomicBool::new(false),
-            only: AtomicBool::new(false),
+            only: Arc::default(),
         };
         let (stop, stopped) = oneshot::channel::<()>();
         // Runs only once the other computer has asked.
@@ -1196,6 +1278,23 @@ mod live {
                 why = unused(&app, &presence) => why,
             }
         };
+        let (leave, changes) = watch::channel(Leave::Nothing);
+        let asks = || {
+            {
+                let mut state = app.control.lock().unwrap();
+                let hosted = state.hosted.as_mut().filter(|hosted| hosted.id == id);
+                let Some(hosted) = hosted else { return };
+                let again = hosted.refused.is_some_and(|at| at.elapsed() < AGAIN);
+                if again {
+                    let _ = hosted.leave.send(Leave::Watch);
+                    return;
+                }
+                if std::mem::replace(&mut hosted.wants, true) {
+                    return;
+                }
+            }
+            show(handle);
+        };
         let injector = || {
             let screen = watched.load(Ordering::SeqCst);
             tidy.began.store(true, Ordering::SeqCst);
@@ -1219,7 +1318,10 @@ mod live {
                 id,
                 peer,
                 screen,
-                only,
+                only: tidy.only.clone(),
+                wants: false,
+                refused: None,
+                leave,
                 presence: presence.clone(),
                 hidden: None,
                 stop,
@@ -1230,7 +1332,17 @@ mod live {
             })
         };
         control::host(
-            connection, &app.owner, approve, allowed, stopped, injector, screen,
+            connection,
+            &app.owner,
+            approve,
+            allowed,
+            control::Meanwhile {
+                stop: stopped,
+                asks,
+                leave: changes,
+            },
+            injector,
+            screen,
         )
         .await
         .map_err(text)

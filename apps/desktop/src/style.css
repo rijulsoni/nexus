@@ -13,22 +13,21 @@
   font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   color: var(--ink);
   background: var(--ground);
-  color-scheme: light dark;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #12181e;
-    --side: #0d1217;
-    --card: #1b232b;
-    --ink: #edf2f5;
-    --soft: #9aa9b5;
-    --line: #2a343e;
-    --press: #26313a;
-    --accent: #4fd8ab;
-    --on-accent: #06241a;
-    --bad: #ff9a86;
-    --shade: none;
-  }
+:root[data-theme="dark"] {
+  --ground: #12181e;
+  --side: #0d1217;
+  --card: #1b232b;
+  --ink: #edf2f5;
+  --soft: #9aa9b5;
+  --line: #2a343e;
+  --press: #26313a;
+  --accent: #4fd8ab;
+  --on-accent: #06241a;
+  --bad: #ff9a86;
+  --shade: none;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body { margin: 0; user-select: none; cursor: default; }
@@ -80,7 +79,7 @@ button {
 .page-head button { background: var(--card); box-shadow: var(--shade); }
 button:hover:not(:disabled) { filter: brightness(0.96); }
 button:active:not(:disabled) { filter: brightness(0.9); }
-@media (prefers-color-scheme: dark) { button:hover:not(:disabled) { filter: brightness(1.15); } }
+[data-theme="dark"] button:hover:not(:disabled) { filter: brightness(1.15); }
 button:disabled { opacity: 0.45; }
 button.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.danger { background: none; color: var(--bad); }
@@ -299,6 +298,15 @@ dialog .talk + form textarea { font-family: inherit; }
 .talk li.none { margin: auto; background: none; box-shadow: none; color: var(--soft); text-align: center; }
 .line > .brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .line select { flex-shrink: 0; min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); color: inherit; font: inherit; }
+.where .pin { flex: none; }
+.filetools { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 10px; }
+.filetools button { min-height: 30px; padding: 3px 11px; }
+.filetools input { flex: 1; min-width: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); }
+.filetools span { flex: 1; min-width: 0; }
+.entries li > button.round { flex: none; justify-content: center; width: 28px; min-height: 28px; padding: 0; }
+.peek { display: grid; place-items: center; height: min(320px, 45vh); overflow: hidden; border-radius: 12px; background: var(--ground); }
+.peek pre { place-self: stretch; margin: 0; padding: 12px 14px; overflow: auto; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.peek canvas { max-width: 100%; max-height: 100%; min-height: 0; }
 .entries li { display: flex; align-items: center; gap: 4px; padding-left: 6px; border-radius: 8px; }
 .entries li:hover { background: var(--line); }
 .entries button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 4px; background: none; box-shadow: none; font-weight: 400; text-align: left; }

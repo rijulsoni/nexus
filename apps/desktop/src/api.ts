@@ -7,6 +7,7 @@ export type Status = {
   ip: string | null;
   visible: boolean;
   sessionPort: number | null;
+  version: string;
   permissions: [string, string][];
 };
 export type Nearby = { name: string; address: string };
@@ -35,7 +36,7 @@ export type Past = {
   peer: string;
   /** What it was called then. */
   name: string;
-  kind: "connected" | "disconnected" | "watching" | "seeing" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
+  kind: "connected" | "disconnected" | "watching" | "seeing" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid" | "made" | "renamed" | "trashed";
   /** Of files, and there may be more than are named. */
   names?: string[];
   count?: number;
@@ -66,8 +67,10 @@ export type Control = {
   watched: boolean;
   /** And that is all it does. */
   only?: boolean;
+  /** It would like to use this computer too. */
+  wants?: boolean;
   /** `watching` if the other computer lets this one see it but not use it. `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean; watching?: boolean } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean; watching?: boolean; /** Someone here asked it for more. */ wishing?: boolean } | null;
   /** `passing` is set if nobody wanted the end, so that asking again may help. */
   note: { peer: string; text: string; passing?: Passing | null } | null;
 };
@@ -121,6 +124,10 @@ export type Folder = {
   /** It has more than are listed. */
   more: boolean;
 };
+/** How a text begins, or a small picture with four bytes a pixel. Both may be missing. */
+export type Peek = { text: string; width: number; height: number; pixels: Uint8ClampedArray<ArrayBuffer> };
+/** In megabits a second there and back, milliseconds before and while the line is full, and a share from 0 to 1. */
+export type Speed = { up: number; down: number; quiet: number; busy: number; lost: number };
 /** Between the people at two computers. `at` is in seconds since 1970. */
 export type Message = { id: number; peer: string; mine: boolean; text: string; at: number };
 /** A folder that is kept the same as one on another computer. */
@@ -159,7 +166,24 @@ async function give(command: string, bytes: Uint8Array, headers: Record<string, 
   await invoke(command, bytes, { headers });
 }
 
+/** The name of the latest release, or null if there is none yet. The only thing here that asks the internet. */
+export async function latestRelease(): Promise<string | null> {
+  if (isPreview) return call<string | null>("latest");
+  const answer = await fetch("https://api.github.com/repos/rijulsoni/nexus/releases/latest", {
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (answer.status === 404) return null;
+  if (!answer.ok) throw `GitHub answered ${answer.status}`;
+  const { tag_name } = await answer.json();
+  return typeof tag_name === "string" && /^v?\d+\.\d+/.test(tag_name) ? tag_name.slice(0, 20) : null;
+}
+
 export const api = {
+  /** Of the window's own frame. Null for that of the system. */
+  setTheme: (theme: "light" | "dark" | null) => call<void>("theme_set", { theme }),
   status: () => call<Status>("status"),
   identity: (create: boolean) => call<string | null>("identity", { create }),
   setName: (name: string) => call<void>("set_name", { name }),
@@ -215,6 +239,11 @@ export const api = {
   /** With `watch` the other computer sees the screen and can do nothing here. */
   controlAnswer: (id: number, allow: boolean, prompt: boolean, watch = false) =>
     call<Permission | null>("control_answer", { id, allow, watch, prompt }),
+  /** Lets the computer that sees this one use it too, or only watch. No answers one that asks. */
+  controlChange: (peer: string, control: boolean, prompt: boolean) =>
+    call<Permission | null>("control_change", { peer, control, prompt }),
+  /** Asks the computer that lets this one only watch for more. */
+  controlWish: () => call<void>("control_wish"),
   controlStop: () => call<void>("control_stop"),
   /** The computers that may use this one without being asked about. */
   unattended: () => call<string[]>("unattended"),
@@ -245,6 +274,18 @@ export const api = {
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
   /** Files with these words in their names, in that folder or everywhere. */
   filesSearch: (fingerprint: string, folder: string, words: string) => call<Folder>("files_search", { fingerprint, folder, words }),
+  /** What a file there looks like, without getting it. */
+  async filesPeek(fingerprint: string, path: string): Promise<Peek> {
+    const all = await call<ArrayBuffer>("files_peek", { fingerprint, path });
+    const sizes = new DataView(all);
+    const [width, height] = [sizes.getUint32(0), sizes.getUint32(4)];
+    const end = 8 + width * height * 4;
+    return { width, height, pixels: new Uint8ClampedArray(all.slice(8, end)), text: new TextDecoder().decode(all.slice(end)) };
+  },
+  filesFolder: (fingerprint: string, within: string, name: string) => call<void>("files_folder", { fingerprint, within, name }),
+  filesRename: (fingerprint: string, path: string, name: string) => call<void>("files_rename", { fingerprint, path, name }),
+  filesTrash: (fingerprint: string, paths: string[]) => call<void>("files_trash", { fingerprint, paths }),
+  speedTest: (fingerprint: string) => call<Speed>("speed_test", { fingerprint }),
   prefs: () => call<Prefs>("prefs"),
   setPrefs: (prefs: Prefs) => call<void>("prefs_set", { prefs }),
   talkSend: (fingerprint: string, text: string) => call<void>("talk_send", { fingerprint, text }),
@@ -422,6 +463,19 @@ export const keepConnected = (peer: string, on: boolean) =>
 const CLEAN = "nexus.clean";
 export const readClean = () => localStorage.getItem(CLEAN) === "on";
 export const writeClean = (on: boolean) => localStorage.setItem(CLEAN, on ? "on" : "off");
+
+/** Folders of other computers that are often opened, by fingerprint. */
+const PINS = "nexus.pins";
+function pins(): Record<string, string[]> {
+  try {
+    return JSON.parse(localStorage.getItem(PINS) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+export const readPins = (peer: string): string[] => pins()[peer] ?? [];
+export const writePins = (peer: string, folders: string[]) =>
+  localStorage.setItem(PINS, JSON.stringify({ ...pins(), [peer]: folders }));
 
 const LABELS = "nexus.labels";
 export function readLabels(): Record<string, Label> {

@@ -588,7 +588,11 @@ mod tests {
                 &owner,
                 async |_| crate::control::Leave::Control,
                 || true,
-                forever,
+                crate::control::Meanwhile {
+                    stop: forever,
+                    asks: || {},
+                    leave: tokio::sync::watch::channel(Default::default()).1,
+                },
                 deny,
                 || Err("no screen".into()),
             );

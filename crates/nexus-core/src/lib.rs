@@ -87,6 +87,7 @@ mod tests {
     }
 }
 
+pub mod change;
 pub mod config;
 pub mod files;
 pub mod history;

@@ -113,6 +113,8 @@ pub enum Event {
         x: f64,
         y: f64,
     },
+    /// Whoever only watches would like to use the other computer.
+    Ask,
 }
 
 /// A piece of H.264 video, with start codes.
@@ -204,6 +206,7 @@ impl Sender {
             }
             Event::Wheel { x, y } => What::Wheel(wire::Wheel { x, y }),
             Event::Enter { height } => What::Enter(wire::Enter { height }),
+            Event::Ask => What::Ask(wire::Beat {}),
             Event::Point { display, x, y } => return Some(self.place(display, x, y)),
         };
         Some(self.number(what))
@@ -240,6 +243,8 @@ pub struct Lease<I: Injector> {
     held: Held,
     injector: I,
     over: bool,
+    /// The other side may only watch, so nothing is carried out.
+    muted: bool,
     way_back: Option<WayBack>,
 }
 
@@ -270,6 +275,7 @@ impl<I: Injector> Lease<I> {
             held: Held::default(),
             injector,
             over: false,
+            muted: false,
             way_back: None,
         }
     }
@@ -282,6 +288,13 @@ impl<I: Injector> Lease<I> {
             news: None,
         });
         self
+    }
+    /// From now on nothing is carried out, and what is held is let go of. Or it is again.
+    pub fn mute(&mut self, muted: bool) {
+        if muted {
+            self.release();
+        }
+        self.muted = muted;
     }
     /// The height at which the pointer has just left, once.
     pub fn take_leaving(&mut self) -> Option<f64> {
@@ -312,7 +325,8 @@ impl<I: Injector> Lease<I> {
         // First, so that a click lands where the pointer was when it was made.
         self.go(at)?;
         match what {
-            What::Beat(_) => Ok(()),
+            What::Beat(_) | What::Ask(_) => Ok(()),
+            _ if self.muted => Ok(()),
             What::Enter(enter) => self.enter(enter),
             // Sent before the other side knew that the pointer had left.
             _ if self.away() => Ok(()),
@@ -357,7 +371,7 @@ impl<I: Injector> Lease<I> {
         }
         let (x, y) = (at.x - self.at.x, at.y - self.at.y);
         self.at = at;
-        if (x, y) == (0., 0.) || self.away() {
+        if (x, y) == (0., 0.) || self.muted || self.away() {
             return Ok(());
         }
         self.injector.motion(x, y)?;
@@ -451,6 +465,9 @@ impl<I: Injector> Lease<I> {
     /// Let go of everything. Nothing can be pressed afterwards.
     pub fn end(&mut self) {
         self.over = true;
+        self.release();
+    }
+    fn release(&mut self) {
         // One failure must not keep the others pressed.
         for usage in std::mem::take(&mut self.held.keys).into_iter().rev() {
             let _ = self.injector.key(usage, Press::Up);

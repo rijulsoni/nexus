@@ -3,6 +3,7 @@ import { api, type Label, type Permission, type Same, type Timing } from "./api"
 import { ControlPermission } from "./ControlDialogs";
 import { PowerLine } from "./PowerLine";
 import { SameLine } from "./SameFolder";
+import { SpeedTest } from "./SpeedTest";
 import { ErrorNote, Fingerprint, Modal, Switch } from "./ui";
 
 export function DeviceDialog(props: {
@@ -102,7 +103,7 @@ export function DeviceDialog(props: {
           />
         </label>
       </div>
-      <div className="line">
+      {props.controllable && props.connected ? <SpeedTest peer={fingerprint} /> : <div className="line">
         <span className="stack">
           <strong>Connection speed</strong>
           <small role="status">
@@ -114,7 +115,7 @@ export function DeviceDialog(props: {
         <button disabled={measuring || !label.address.trim()} onClick={() => void measure()}>
           {measuring ? "Measuring…" : "Measure"}
         </button>
-      </div>
+      </div>}
       {props.controllable && props.connected && (
         <PowerLine peer={fingerprint} name={label.name || "that computer"} />
       )}

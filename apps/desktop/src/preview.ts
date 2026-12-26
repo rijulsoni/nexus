@@ -28,7 +28,7 @@ const about = { battery, version: there.get("version"), system: there.get("versi
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; watching?: boolean; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 // Sample control: the other computer agrees after a moment. ?asked opens with its question.
-let control: { supported: boolean; asked: object | null; hosted: string | null; watched: boolean; only?: boolean; outgoing: object | null; note: object | null } = {
+let control: { supported: boolean; asked: object | null; hosted: string | null; watched: boolean; only?: boolean; wants?: boolean; outgoing: object | null; note: object | null } = {
   supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11), screen: new URLSearchParams(location.search).get("asked") === "screen" } : null, hosted: null, watched: false, outgoing: null, note: null,
 };
 // Sample copied text: macOS asks until settings were opened, the other computer joins later.
@@ -148,6 +148,39 @@ if (there.has("message")) say(hex(11), false, "Please look at https://example.co
 // A sample folder. ?held has many deleted files.
 let same: Record<string, unknown>[] = there.has("held") ? [{ peer: hex(11), folder: "/Users/sam/Documents/Work", count: 60, state: "same", name: null, left: 0, held: 42, skipped: 0, problem: null }] : [];
 
+let wishes = 0;
+// ?wants is a computer that watches this one and asks for more after a moment.
+if (there.has("wants")) {
+  control = { ...control, hosted: hex(11), watched: true, only: true };
+  setTimeout(() => (control = { ...control, wants: true }), 1500);
+}
+// What was changed in the sample folders: new ones, new names and what is in the Trash.
+const made: Record<string, string[]> = {};
+const renamed: Record<string, string> = {};
+const gone = new Set<string>();
+function changeFiles(command: string, args: Record<string, unknown>) {
+  const name = String(args.name).trim();
+  if (name.includes("/")) throw "this cannot be a name. Leave out / \\ : * ? \" < > | and a dot at either end";
+  if (command === "files_folder") (made[String(args.within)] ??= []).push(name);
+  if (command === "files_rename") renamed[String(args.path)] = name;
+  if (command === "files_trash") for (const path of args.paths as string[]) gone.add(path);
+}
+function changed<T extends { name: string; path: string }>(folder: string, entries: T[]) {
+  const more = (made[folder] ?? []).map((name) => ({ ...entries[0], name, path: `${folder}/${name}`, folder: true, size: 0 }));
+  return [...more, ...entries].filter((entry) => !gone.has(entry.path)).map((entry) => ({ ...entry, name: renamed[entry.path] ?? entry.name }));
+}
+/** A text, a picture for .pptx, and nothing for the first note. */
+function peekAt(path: string) {
+  const [width, height] = path.endsWith(".pptx") ? [320, 180] : [0, 0];
+  const text = width || path.endsWith("Notes 1.txt") ? "" : "Dear Sam,\n\nthis is how the note begins.\n".repeat(20);
+  const all = new Uint8Array(8 + width * height * 4 + text.length);
+  new DataView(all.buffer).setUint32(0, width);
+  new DataView(all.buffer).setUint32(4, height);
+  for (let at = 0; at < width * height; at++) all.set([at % width, 120, 200 - Math.floor(at / width), 255], 8 + at * 4);
+  all.set(new TextEncoder().encode(text), 8 + width * height * 4);
+  return all.buffer;
+}
+
 export async function call(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(command === "screen_input" ? 0 : 120);
   switch (command) {
@@ -207,6 +240,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
         ip: "192.0.2.10",
         visible,
         sessionPort: listening ? 49048 : null,
+        version: "0.1.0",
         permissions: [
           ["Input monitoring", "not granted"],
           ["Input posting", "granted"],
@@ -295,6 +329,33 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       if (args.allow && (!allowed || Date.now() < allowed)) return { limited: false, split: true };
       control = { ...control, asked: null, hosted: args.allow ? hex(11) : null, watched: true, only: Boolean(args.watch) };
       return null;
+    case "control_change":
+      if (args.control && (!allowed || Date.now() < allowed)) return { limited: false, split: true };
+      control = { ...control, only: !args.control, wants: false };
+      return null;
+    case "control_wish":
+      // The first time it says no, then yes.
+      control = { ...control, outgoing: { ...control.outgoing, wishing: true } };
+      setTimeout(() => (control = { ...control, outgoing: control.outgoing && { ...control.outgoing, wishing: false, watching: wishes++ === 0 } }), 2000);
+      return;
+    case "theme_set":
+      (window as unknown as { frame: unknown }).frame = args.theme;
+      return;
+    case "latest":
+      // ?release=0.2.0 is a new one. Without it there is none, and with fail no network.
+      if (there.get("release") === "fail") throw "no network";
+      ((window as unknown as { asks: number }).asks ??= 0), (window as unknown as { asks: number }).asks++;
+      return there.get("release");
+    case "speed_test":
+      await wait(1500);
+      // ?slow is weak Wi-Fi.
+      return there.has("slow") ? { up: 6.4, down: 8.1, quiet: 9, busy: 160, lost: 0.05 } : { up: 412, down: 388, quiet: 2.4, busy: 14, lost: 0 };
+    case "files_folder":
+    case "files_rename":
+    case "files_trash":
+      return changeFiles(command, args);
+    case "files_peek":
+      return peekAt(String(args.path));
     case "control_stop":
       control = { ...control, hosted: null };
       return;
@@ -347,7 +408,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       const inside = (name: string, size?: number) => ({ name, path: `${folder}/${name}`, folder: size === undefined, size: size ?? 0, changed: 1766400000 });
       if (!folder) return { folder, parent: "", more: false, entries: ["Desktop", "Documents", "Downloads", "Home"].map((name) => ({ ...inside(name), path: `/Users/sam/${name}`, changed: 0 })) };
       if (folder.endsWith("Empty")) return { folder, parent: folder.slice(0, folder.lastIndexOf("/")), more: false, entries: [] };
-      return { folder, parent: folder.split("/").length > 4 ? folder.slice(0, folder.lastIndexOf("/")) : "", more: false, entries: [inside("Empty"), inside("Invoices 2026"), inside("A very long name of a presentation that does not fit into one line.pptx", 48_200_000), ...Array.from({ length: 14 }, (_, at) => inside(`Notes ${at + 1}.txt`, 950 * (at + 1)))] };
+      return { folder, parent: folder.split("/").length > 4 ? folder.slice(0, folder.lastIndexOf("/")) : "", more: false, entries: changed(folder, [inside("Empty"), inside("Invoices 2026"), inside("A very long name of a presentation that does not fit into one line.pptx", 48_200_000), ...Array.from({ length: 14 }, (_, at) => inside(`Notes ${at + 1}.txt`, 950 * (at + 1)))]) };
     }
     case "files_search": {
       await wait(400);

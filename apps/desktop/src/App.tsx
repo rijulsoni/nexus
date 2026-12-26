@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, IDLE, isPreview, readLabels, readStart, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
-import { ControlQuestion } from "./ControlDialogs";
+import { ControlQuestion, Hosted } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
 import { Devices, type IdentityState } from "./Devices";
 import { HistoryPage } from "./History";
@@ -11,7 +11,9 @@ import { PhonePage } from "./PhonePage";
 import { SameBar } from "./SameFolder";
 import { TalkBar, TalkDialog } from "./Talk";
 import { Viewer } from "./Viewer";
+import { readTheme, THEMES, writeTheme, type Theme } from "./theme";
 import { ErrorNote, Icon, Switch, type IconName } from "./ui";
+import { checkUpdates, isDue, keepUpdates, known, readUpdates, RELEASES } from "./updates";
 
 const PAGES = { Devices: "devices", Phone: "phone", History: "history", Diagnostics: "pulse", Settings: "settings" } as const;
 type Page = keyof typeof PAGES;
@@ -177,6 +179,20 @@ export function App() {
   }, [news, talking]);
   const unseen = news && news.id > seen ? news : undefined;
 
+  // Only for whoever turned it on, and once a day.
+  const mine = status?.version;
+  const [update, setUpdate] = useState<string>();
+  useEffect(() => {
+    if (!mine) return;
+    const look = () => {
+      setUpdate(readUpdates().on ? known(mine) : undefined);
+      if (isDue()) void checkUpdates(mine).then(setUpdate, () => {});
+    };
+    look();
+    const timer = setInterval(look, 60 * 60_000);
+    return () => clearInterval(timer);
+  }, [mine]);
+
   const nameOf = (peer: string) => labels[peer]?.name || "an unnamed computer";
 
   return (
@@ -200,18 +216,17 @@ export function App() {
               <i /> {phone.phone} is in control{phone.watching && " and sees your screen"}
             </button>
           )}
+          {update && (
+            <button className="controlled" title="Opens its page on GitHub" onClick={() => void api.talkOpen(RELEASES).catch((reason) => setError(String(reason)))}>
+              <i /> NEXUS {update} is out
+            </button>
+          )}
           {isPreview && <p>Preview with sample data</p>}
         </div>
       </nav>
       <main>
         {control?.hosted && (
-          <div className="hosted" role="status">
-            <span className="grow">
-              <b>{labels[control.hosted]?.name || "An unnamed computer"}</b>{" "}
-              {control.only ? "sees this computer and can do nothing here" : control.watched ? "sees and controls this computer" : "is controlling this computer"}
-            </span>
-            <button onClick={() => void api.controlStop().then(refreshLinks)}>Stop</button>
-          </div>
+          <Hosted key={control.hosted} control={control} name={nameOf(control.hosted)} refresh={refreshLinks} />
         )}
         <ErrorNote>{error}</ErrorNote>
         <CameraBar
@@ -248,7 +263,7 @@ export function App() {
         {status && page === "Phone" && <PhonePage phone={phone} setPhone={setPhone} />}
         {page === "History" && <HistoryPage labels={labels} />}
         {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
-        {status && page === "Settings" && <Settings status={status} refresh={refresh} />}
+        {status && page === "Settings" && <Settings status={status} refresh={refresh} onUpdate={setUpdate} />}
       </main>
       {files?.asked && !control?.asked && (
         <FilesQuestion
@@ -440,7 +455,52 @@ function DisplayDriver() {
   );
 }
 
-function Settings({ status, refresh }: { status: Status; refresh: () => Promise<void> }) {
+/** Whether to ask GitHub for a newer NEXUS. */
+function Updates({ version, onUpdate }: { version: string; onUpdate: (version?: string) => void }) {
+  const [on, setOn] = useState(() => readUpdates().on);
+  const [busy, setBusy] = useState(false);
+  const [told, setTold] = useState<string>();
+  const [error, setError] = useState<string>();
+  async function check() {
+    setBusy(true);
+    setTold(undefined);
+    setError(undefined);
+    try {
+      const found = await checkUpdates(version);
+      onUpdate(found);
+      setTold(found ? `NEXUS ${found} is out` : "No newer version is out");
+    } catch (reason) {
+      setError(`Couldn’t ask GitHub: ${reason instanceof Error ? reason.message : reason}`);
+    }
+    setBusy(false);
+  }
+  return (
+    <>
+      <Switch
+        label="Look for new versions"
+        hint="Asks GitHub once a day. Nothing else here uses the internet by itself"
+        on={on}
+        onChange={(next) => {
+          keepUpdates(next);
+          setOn(next);
+          if (next) void check();
+          else onUpdate(undefined);
+        }}
+      />
+      <div className="line">
+        <span className="stack">
+          <strong>NEXUS {version}</strong>
+          <small role="status">{told ?? "Check now asks GitHub this once"}</small>
+        </span>
+        <button disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check now"}</button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+    </>
+  );
+}
+
+function Settings({ status, refresh, onUpdate }: { status: Status; refresh: () => Promise<void>; onUpdate: (version?: string) => void }) {
+  const [theme, setTheme] = useState(readTheme);
   const [name, setName] = useState(status.name);
   const [itself, setItself] = useState<boolean>();
   const [startError, setStartError] = useState<string>();
@@ -545,6 +605,19 @@ function Settings({ status, refresh }: { status: Status; refresh: () => Promise<
           </select>
         </label>
         <ErrorNote>{prefsError}</ErrorNote>
+        <label className="line">
+          <strong>Colours</strong>
+          <select
+            value={theme}
+            onChange={(event) => {
+              writeTheme(event.target.value as Theme);
+              setTheme(readTheme());
+            }}
+          >
+            {Object.entries(THEMES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <Updates version={status.version} onUpdate={onUpdate} />
       </section>
       <DisplayDriver />
     </>

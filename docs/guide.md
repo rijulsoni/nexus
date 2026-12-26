@@ -21,7 +21,7 @@ NEXUS remembers both and goes on by itself the next time it starts. **Disconnect
 
 ## See and use its screen
 
-Press **View screen**, and **Allow** on the other computer. **Only watch** there lets this computer see the screen and the pointer but do nothing, for showing something to somebody. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
+Press **View screen**, and **Allow** on the other computer. **Only watch** there lets this computer see the screen and the pointer but do nothing, for showing something to somebody. Whoever watches can press **Ask for control**. On the computer that is seen, **Give control** and **Only watch** in NEXUS change it at any time. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
 
 - **Full screen** or F11 fills your screen. At the top edge a small bar leads back.
 - **Next display** shows the next display of that computer.
@@ -42,6 +42,13 @@ Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and m
 With a folder of the other computer open in **Files**, **Send files here** puts files into that folder instead of Downloads. Nothing there is replaced. Both computers need a version that knows this.
 
 **Search by name** in **Files** looks in the folder that is shown and all inside it, or in all the usual folders at the beginning. Hidden files are left out.
+
+With something chosen in a folder, a row above the list offers more:
+
+- **Preview** shows how a text begins or a small picture, without getting the file.
+- **New folder** and **Rename**. Nothing is replaced.
+- **Move to Trash**, or **Recycle Bin** on a PC. Get things back at that computer. USB sticks and similar disks may have none, and then nothing happens.
+- **Pin** puts the open folder at the beginning of **Files**.
 
 ## One folder on both
 
@@ -87,6 +94,10 @@ The list of computers shows the battery of a connected laptop. While you look at
 
 **History** on a computer lists what the others did with it: when they connected, saw or controlled it, looked through its folders, moved files, or locked and restarted it. A connected phone is listed too. It stays on that computer. Whoever can use the computer can also clear it.
 
+## Settings
+
+**Colours** is light, dark or like the system. **Look for new versions** is off at first. When it is on, NEXUS asks GitHub once a day and shows at the bottom left if there is a newer one. You install it yourself.
+
 ## Phone
 
 Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.
@@ -99,6 +110,7 @@ Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app
 | “A different device answered at this address” | The address belongs to another computer now. Wait for the search, or correct it in the details |
 | It asks for an update | Both computers need the same version |
 | A permission was given on a Mac, but NEXUS still asks | Quit NEXUS and open it again. After an update, remove it from the list in System Settings and add it again |
+| Something is slow | Run the **Connection test** in the details of the other computer. It says whether the network is the reason. It uses up to 100 MB |
 | The screen is slow or blurred | Use 5 GHz Wi-Fi or a cable. Choose **Data saver** in **More** |
 | Task Manager ignores the mouse | It runs as administrator. Close it at that computer |
 | Zoom does not list the camera | Turn on **Use as webcam** first, then start Zoom again |

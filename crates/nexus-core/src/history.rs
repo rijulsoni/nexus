@@ -40,6 +40,10 @@ pub enum What {
     Sent(Names),
     /// Files from there arrived here.
     Got(Names),
+    /// It made folders here, gave files other names, or put some in the Trash.
+    Made(Names),
+    Renamed(Names),
+    Trashed(Names),
     Locked,
     Slept,
     Restarted,

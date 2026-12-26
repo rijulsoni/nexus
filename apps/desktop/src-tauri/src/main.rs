@@ -252,6 +252,7 @@ struct Status {
     ip: Option<IpAddr>,
     visible: bool,
     session_port: Option<u16>,
+    version: &'static str,
     permissions: [(&'static str, String); 3],
 }
 
@@ -264,6 +265,7 @@ async fn status(app: State<'_, App>) -> Reply<Status> {
         ip: local_ip(),
         visible: port_of(&mut *app.visible.lock().await).is_some(),
         session_port: port_of(&mut *app.session.lock().await),
+        version: env!("CARGO_PKG_VERSION"),
         permissions: [
             ("Input monitoring", p.listen.to_string()),
             ("Input posting", p.post.to_string()),
@@ -639,6 +641,12 @@ async fn open_control_settings() -> Reply<()> {
     } else {
         "Privacy_Accessibility"
     })
+}
+
+/// Give the frame of the window the colours that were chosen for the page, or those of the system.
+#[tauri::command]
+async fn theme_set(window: tauri::WebviewWindow, theme: Option<tauri::Theme>) -> Reply<()> {
+    window.set_theme(theme).map_err(text)
 }
 
 /// Let the screen of another computer fill this one.
@@ -1094,6 +1102,9 @@ fn main() {
             control::control_start,
             control::control_leave,
             control::control_answer,
+            control::control_change,
+            control::control_wish,
+            theme_set,
             control::control_stop,
             control::unattended,
             control::unattended_set,
@@ -1108,6 +1119,11 @@ fn main() {
             files::files_put,
             files::files_aim,
             files::files_look,
+            files::files_peek,
+            files::files_folder,
+            files::files_rename,
+            files::files_trash,
+            files::speed_test,
             files::files_search,
             files::files_get,
             files::power_ask,

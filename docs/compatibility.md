@@ -13,9 +13,15 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | Sound of the other computer | Tested | Compiled |
 | Quality choice, mute, screenshot, recording, special keys | Tested with sample data | Tested with sample data |
 | Only watching, with the pointer of the other computer | Tested | Compiled |
+| Asking for control, giving it and taking it back | Tested | Compiled |
 | Hide the screen there | Tested | Compiled |
 | Files, folders, going on after a break | Tested | Tested when GitHub checks a change |
 | Sending files into a chosen folder | Tested in parts | Compiled |
+| New folder, new name | Tested | Compiled |
+| Move to the Trash | Refusals are tested | Compiled |
+| Preview of a file | Tested | Compiled |
+| Connection test | Tested on one computer | Compiled |
+| Looking for new versions | Tested with sample data | Tested with sample data |
 | Clipboard | Tested | Compiled |
 | Camera and microphone | Tested without a real device | Tested with a camera made for the test |
 | As a webcam in other programs | Needs OBS. Not tried | Windows 11 only. Its parts are tested |

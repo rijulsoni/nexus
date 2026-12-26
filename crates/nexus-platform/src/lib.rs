@@ -43,6 +43,10 @@ mod reader;
 mod sound;
 pub mod startup;
 #[cfg(any(target_os = "macos", windows))]
+pub mod thumb;
+#[cfg(any(target_os = "macos", windows))]
+pub mod trash;
+#[cfg(any(target_os = "macos", windows))]
 mod video;
 #[cfg(target_os = "macos")]
 #[path = "mac_webcam.rs"]

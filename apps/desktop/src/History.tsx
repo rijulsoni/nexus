@@ -51,6 +51,12 @@ function told(past: Past): string {
       return "Put this computer to sleep";
     case "restarted":
       return "Restarted this computer";
+    case "made":
+      return `Made a new folder here: ${files(past)}`;
+    case "renamed":
+      return `Gave a file or folder here another name: ${files(past)}`;
+    case "trashed":
+      return `Threw files away here: ${files(past)}`;
     case "hid":
       return "Hid the screen of this computer";
   }

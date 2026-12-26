@@ -82,7 +82,7 @@ pub struct Action {
     /// Where the pointer was at that moment.
     #[prost(message, optional, tag = "3")]
     pub at: Option<Position>,
-    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8, 9")]
+    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8, 9, 10")]
     pub what: Option<action::What>,
 }
 pub mod action {
@@ -101,6 +101,9 @@ pub mod action {
         Enter(Enter),
         #[prost(message, tag = "9")]
         Point(Point),
+        /// It only watches, and would like to use this computer.
+        #[prost(message, tag = "10")]
+        Ask(Beat),
     }
 }
 
@@ -126,6 +129,9 @@ pub struct Request {
     /// It can draw the pointer of the other computer, which is not in the pictures.
     #[prost(bool, tag = "6")]
     pub pointer: bool,
+    /// It knows `Answer::changed`.
+    #[prost(bool, tag = "7")]
+    pub changes: bool,
 }
 
 /// From the computer being controlled: a lease first, then the same lease each time the
@@ -149,4 +155,7 @@ pub struct Answer {
     /// It may only watch. Its input is left out here.
     #[prost(bool, tag = "6")]
     pub watching: bool,
+    /// Only says what it may do from now on. The pointer has not left.
+    #[prost(bool, tag = "7")]
+    pub changed: bool,
 }

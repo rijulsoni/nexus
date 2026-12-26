@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Permission } from "./api";
+import { api, type Control, type Permission } from "./api";
 import { AllowSteps, ErrorNote, Modal, ScreenSteps } from "./ui";
 
 /** Calls `retry` until macOS allows control, so that nobody has to come back and press again. */
@@ -130,5 +130,60 @@ export function ControlQuestion(props: { id: number; name: string; screen: boole
         </button>
       </footer>
     </Modal>
+  );
+}
+
+/** The computer that sees or uses this one, for as long as it does. */
+export function Hosted(props: { control: Control; name: string; refresh: () => Promise<void> }) {
+  const { control, refresh } = props;
+  const peer = control.hosted!;
+  const name = props.name[0].toUpperCase() + props.name.slice(1);
+  const [permission, setPermission] = useState<Permission>();
+  const [error, setError] = useState<string>();
+  const [retry] = useState(() => (prompt: boolean) => api.controlChange(peer, true, prompt));
+  async function change(allow: boolean) {
+    setError(undefined);
+    try {
+      const missing = await (allow ? retry(false) : api.controlChange(peer, false, false));
+      if (missing) setPermission(missing);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    await refresh();
+  }
+  function done() {
+    setPermission(undefined);
+    void refresh();
+  }
+  return (
+    <>
+      <div className="hosted" role="status">
+        <span className="grow">
+          <b>{name}</b>{" "}
+          {control.only ? "sees this computer and can do nothing here" : control.watched ? "sees and controls this computer" : "is controlling this computer"}
+        </span>
+        {control.watched && (
+          <button onClick={() => void change(Boolean(control.only))}>{control.only ? "Give control" : "Only watch"}</button>
+        )}
+        <button onClick={() => void api.controlStop().then(refresh)}>Stop</button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      {permission ? (
+        <ControlPermission permission={permission} retry={retry} onClose={done} />
+      ) : control.wants && (
+        <Modal title={`Let ${props.name} control this computer too?`} onClose={() => void change(false)}>
+          <p className="muted">
+            It sees your screen already. Its keyboard and mouse would then work here too, until you press Only watch or
+            Stop in NEXUS.
+          </p>
+          <footer>
+            <button onClick={() => void change(false)}>Keep watching only</button>
+            <button className="primary" onClick={() => void change(true)}>
+              Allow
+            </button>
+          </footer>
+        </Modal>
+      )}
+    </>
   );
 }

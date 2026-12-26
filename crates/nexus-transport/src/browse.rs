@@ -46,7 +46,7 @@ const LONGEST_SEARCH: usize = 200;
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7, 8, 9")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -67,6 +67,74 @@ enum Question {
     /// Files that will be offered with a key belong into this folder.
     #[prost(message, tag = "7")]
     Place(Place),
+    /// What a file looks like inside.
+    #[prost(string, tag = "8")]
+    Peek(String),
+    #[prost(message, tag = "9")]
+    Change(Edit),
+}
+#[derive(Clone, PartialEq, Message)]
+struct Edit {
+    /// 1 for a new folder in the one named, 2 for another name, 3 for the Trash.
+    #[prost(uint32, tag = "1")]
+    what: u32,
+    #[prost(string, repeated, tag = "2")]
+    paths: Vec<String>,
+    /// The new one.
+    #[prost(string, tag = "3")]
+    name: String,
+}
+/// Something to be done with files over there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    New { within: PathBuf, name: String },
+    Rename { path: PathBuf, name: String },
+    Trash(Vec<PathBuf>),
+}
+impl Change {
+    fn read(edit: Edit) -> Said<Self> {
+        let paths: Said<Vec<_>> = edit.paths.iter().map(|path| absolute(path)).collect();
+        let (mut paths, name) = (paths?, edit.name);
+        if !(1..=MOST_WANTED).contains(&paths.len()) {
+            return Err("this is not possible at once".into());
+        }
+        match (edit.what, paths.len()) {
+            (1, 1) => Ok(Self::New {
+                within: paths.remove(0),
+                name,
+            }),
+            (2, 1) => Ok(Self::Rename {
+                path: paths.remove(0),
+                name,
+            }),
+            (3, _) => Ok(Self::Trash(paths)),
+            _ => Err(UNKNOWN.into()),
+        }
+    }
+}
+/// What a file looks like inside: how its text begins, or a small picture.
+#[derive(Clone, PartialEq, Message)]
+pub struct Peek {
+    #[prost(string, tag = "1")]
+    pub text: String,
+    #[prost(uint32, tag = "2")]
+    pub width: u32,
+    #[prost(uint32, tag = "3")]
+    pub height: u32,
+    /// Red, green, blue and 255 for each pixel. Empty if there is no picture.
+    #[prost(bytes = "vec", tag = "4")]
+    pub pixels: Vec<u8>,
+}
+impl Peek {
+    /// It comes from another computer.
+    fn is_good(&self) -> bool {
+        let most = 1024;
+        let size = u64::from(self.width) * u64::from(self.height) * 4;
+        (self.width == 0) == (self.height == 0)
+            && self.width <= most
+            && self.height <= most
+            && self.pixels.len() as u64 == size
+    }
 }
 /// Files and folders whose names have all these words, in any order.
 #[derive(Clone, PartialEq, Message)]
@@ -160,6 +228,8 @@ struct Tell {
     /// Empty when files were asked for.
     #[prost(message, optional, tag = "2")]
     listing: Option<Listing>,
+    #[prost(message, optional, tag = "3")]
+    peek: Option<Peek>,
 }
 
 /// What one computer can tell another to do.
@@ -191,7 +261,7 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, L, S, G, F, P, M> {
+pub struct Answers<A, L, S, G, F, K, C, P, M> {
     /// Says why the other computer may not ask.
     pub allowed: A,
     /// It looks into a folder now.
@@ -202,6 +272,9 @@ pub struct Answers<A, L, S, G, F, P, M> {
     pub give: G,
     /// Files with this key belong into this folder, which exists.
     pub place: F,
+    /// What this file looks like inside. It may take a moment, as the next one may.
+    pub peek: K,
+    pub change: C,
     pub obey: P,
     /// Shows a message. It decides itself who may write.
     pub message: M,
@@ -261,6 +334,10 @@ impl Browsing {
     }
 
     async fn ask(&self, connection: &Connection, question: Question) -> Said<Listing> {
+        let told = self.ask_all(connection, question).await;
+        told.map(|tell| tell.listing.unwrap_or_default())
+    }
+    async fn ask_all(&self, connection: &Connection, question: Question) -> Said<Tell> {
         let mut id = vec![0; 16];
         getrandom::fill(&mut id).map_err(|error| error.to_string())?;
         let (answered, answer) = oneshot::channel();
@@ -297,7 +374,7 @@ impl Browsing {
                 .map_err(lost)?
                 .map_err(lost)?;
             if tell.failed.is_empty() {
-                return Ok(tell.listing.unwrap_or_default());
+                return Ok(tell);
             }
             let plain = tell.failed.chars().filter(|c| !c.is_control());
             Err(plain.take(200).collect())
@@ -361,6 +438,40 @@ impl Browsing {
         placed.map(drop).map_err(newer)
     }
 
+    /// What a file over there looks like inside.
+    pub async fn peek(&self, connection: &Connection, path: &str) -> Said<Peek> {
+        let told = self.ask_all(connection, Question::Peek(path.into())).await;
+        let peek = told.map_err(newer)?.peek.unwrap_or_default();
+        if !peek.is_good() {
+            return Err("that computer sent no picture".into());
+        }
+        Ok(peek)
+    }
+
+    /// Makes a folder within another one over there.
+    pub async fn new_folder(&self, connection: &Connection, within: &str, name: &str) -> Said<()> {
+        self.edit(connection, 1, vec![within.into()], name).await
+    }
+    pub async fn rename(&self, connection: &Connection, path: &str, name: &str) -> Said<()> {
+        self.edit(connection, 2, vec![path.into()], name).await
+    }
+    /// Puts files and folders into the Trash over there.
+    pub async fn trash(&self, connection: &Connection, paths: Vec<String>) -> Said<()> {
+        self.edit(connection, 3, paths, "").await
+    }
+    async fn edit(
+        &self,
+        connection: &Connection,
+        what: u32,
+        paths: Vec<String>,
+        name: &str,
+    ) -> Said<()> {
+        let name = name.into();
+        let question = Question::Change(Edit { what, paths, name });
+        let done = self.ask(connection, question).await;
+        done.map(drop).map_err(newer)
+    }
+
     /// Tells the other computer to do this.
     pub async fn order(&self, connection: &Connection, order: Order) -> Said<()> {
         let done = self.ask(connection, Question::Order(order.number())).await;
@@ -379,6 +490,8 @@ impl Browsing {
             impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
             impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
             impl FnOnce(PathBuf, Vec<u8>),
+            impl FnOnce(PathBuf) -> Said<Peek> + Send + 'static,
+            impl FnOnce(Change) -> Said<()> + Send + 'static,
             impl FnOnce(Order) -> Said<()>,
             impl FnOnce(String) -> Said<()>,
         >,
@@ -389,6 +502,8 @@ impl Browsing {
             start,
             give,
             place,
+            peek,
+            change,
             obey,
             message,
         } = answers;
@@ -409,10 +524,11 @@ impl Browsing {
             let failed = taken.and_then(message).err().unwrap_or_default();
             let tell = Tell {
                 failed,
-                listing: None,
+                ..Tell::default()
             };
             return timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?;
         }
+        let mut seen = None;
         let work = async {
             allowed()?;
             let Ok(turn) = self.0.looking.clone().try_acquire_owned() else {
@@ -469,6 +585,25 @@ impl Browsing {
                     place(folder, wanted.key);
                     Ok(None)
                 }
+                Some(Question::Peek(path)) => {
+                    looked();
+                    let path = absolute(&path)?;
+                    let looking = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        peek(path)
+                    });
+                    seen = Some(looking.await.map_err(|error| error.to_string())??);
+                    Ok(None)
+                }
+                Some(Question::Change(edit)) => {
+                    let wanted = Change::read(edit)?;
+                    let working = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        change(wanted)
+                    });
+                    working.await.map_err(|error| error.to_string())??;
+                    Ok(None)
+                }
                 Some(Question::Order(number)) => {
                     obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
                 }
@@ -484,15 +619,16 @@ impl Browsing {
                 Ok(()) => Tell {
                     failed: String::new(),
                     listing,
+                    peek: seen,
                 },
                 Err(failed) => Tell {
                     failed,
-                    listing: None,
+                    ..Tell::default()
                 },
             },
             Err(failed) => Tell {
                 failed,
-                listing: None,
+                ..Tell::default()
             },
         };
         timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?
@@ -802,11 +938,13 @@ mod tests {
         let done = Arc::new(Mutex::new(Vec::new()));
         let written = Arc::new(Mutex::new(Vec::new()));
         let placed = Arc::new(Mutex::new(Vec::new()));
+        let edited = Arc::new(Mutex::new(Vec::new()));
         let here = Browsing::default();
         for (connection, browsing) in [(near.clone(), here.clone()), (far, Browsing::default())] {
             let (open, given, did) = (open.clone(), given.clone(), done.clone());
             let start = folder.0.clone();
             let (texts, places) = (written.clone(), placed.clone());
+            let edits = edited.clone();
             tokio::spawn(async move {
                 while let Ok(mut rx) = connection.accept_uni().await {
                     let mut kind = [0];
@@ -838,6 +976,21 @@ mod tests {
                         start,
                         give,
                         place: |folder, key| places.lock().unwrap().push((folder, key)),
+                        peek: |path: PathBuf| {
+                            let odd = path.ends_with("A.txt");
+                            Ok(Peek {
+                                text: "hello".into(),
+                                width: if odd { 9 } else { 0 },
+                                ..Peek::default()
+                            })
+                        },
+                        change: {
+                            let edits = edits.clone();
+                            move |change| {
+                                edits.lock().unwrap().push(change);
+                                Ok(())
+                            }
+                        },
                         obey,
                         message,
                     };
@@ -862,6 +1015,9 @@ mod tests {
             .is_err());
         assert!(done.lock().unwrap().is_empty());
 
+        assert!(here.peek(&near, file).await.is_err());
+        assert!(here.trash(&near, vec![file.into()]).await.is_err());
+        assert!(edited.lock().unwrap().is_empty());
         let inbox = folder.0.join("Trip");
         let inbox = inbox.to_str().unwrap();
         assert!(here.place(&near, inbox, vec![8; 16]).await.is_err());
@@ -898,6 +1054,28 @@ mod tests {
         here.want(&near, wanted(&[file])).await.unwrap();
         let expected = (vec![PathBuf::from(file)], vec![7; 16]);
         assert_eq!(*given.lock().unwrap(), [expected]);
+        assert_eq!(here.peek(&near, file).await.unwrap().text, "hello");
+        // A picture that is not as large as it says.
+        let odd = folder.0.join("A.txt");
+        assert!(here.peek(&near, odd.to_str().unwrap()).await.is_err());
+        assert!(here.peek(&near, "b.txt").await.is_err());
+        here.new_folder(&near, inbox, "Bills").await.unwrap();
+        here.rename(&near, file, "c.txt").await.unwrap();
+        here.trash(&near, vec![file.into()]).await.unwrap();
+        assert!(here.trash(&near, Vec::new()).await.is_err());
+        assert!(here.trash(&near, vec!["b.txt".into()]).await.is_err());
+        let expected = [
+            Change::New {
+                within: inbox.into(),
+                name: "Bills".into(),
+            },
+            Change::Rename {
+                path: file.into(),
+                name: "c.txt".into(),
+            },
+            Change::Trash(vec![file.into()]),
+        ];
+        assert_eq!(*edited.lock().unwrap(), expected);
         // Only a folder that is there, by its whole name.
         for wrong in ["Trip", file, "", &format!("{inbox}/none")] {
             assert!(here.place(&near, wrong, vec![8; 16]).await.is_err());

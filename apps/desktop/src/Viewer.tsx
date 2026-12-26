@@ -33,6 +33,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const [extra, setExtra] = useState(false);
   /** The other computer lets this one see it, but not use it. */
   const [watching, setWatching] = useState(false);
+  /** It was asked for more, and nobody there has answered yet. */
+  const [wishing, setWishing] = useState(false);
+  const wished = useRef(false);
   /** Another display is shown in a window of its own. */
   const [second, setSecond] = useState(false);
   const [shown, setShown] = useState(0);
@@ -180,6 +183,26 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
     canvas.current?.focus();
   }
 
+  async function wish() {
+    wished.current = true;
+    setWishing(true);
+    canvas.current?.focus();
+    await api.controlWish().catch((why) => tell(String(why)));
+  }
+  // The answer, or a change that nobody here asked for.
+  const wasWatching = useRef(false);
+  useEffect(() => {
+    if (wasWatching.current && !watching) tell(`You can use ${name} now.`);
+    if (!wasWatching.current && watching) tell(`${name} now lets you only watch.`);
+    if (watching && display.current === EXTRA) show(0);
+    wasWatching.current = watching;
+  }, [watching]);
+  useEffect(() => {
+    if (wishing || !wished.current) return;
+    wished.current = false;
+    if (watching) tell(`${name} did not give you control.`);
+  }, [wishing]);
+
   /** The display that a second window would show. Absent if there is no other. */
   const another = displays > 1 ? (shown === EXTRA ? 0 : (shown + 1) % displays) : shown === EXTRA ? 0 : extra ? EXTRA : undefined;
   const noExtra = `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`;
@@ -304,7 +327,10 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         if (outgoing?.peer === peer && outgoing.screen) {
           setDisplays(outgoing.displays ?? 1);
           setExtra(outgoing.extra ?? false);
+          // How it begins is no news.
+          if (!granted.current) wasWatching.current = outgoing.watching ?? false;
           setWatching(outgoing.watching ?? false);
+          setWishing(outgoing.wishing ?? false);
           setSecond(outgoing.second ?? false);
           if (outgoing.granted) granted.current = true;
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
@@ -378,6 +404,11 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
           {name}
         </strong>
         {state === "shown" && watching && <span role="status">Only watching</span>}
+        {state === "shown" && watching && (
+          <button disabled={wishing} title="Someone there has to allow it" onClick={() => void wish()}>
+            {wishing ? "Asked for control" : "Ask for control"}
+          </button>
+        )}
         {props.battery && isLow(props.battery) && (
           <span className="low" role="status">Battery {props.battery.percent}%</span>
         )}
