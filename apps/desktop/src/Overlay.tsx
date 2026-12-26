@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Place } from "./api";
 
 type Shown =
-  | { kind: "island"; name: string; screen: boolean; arrivals: number }
+  | { kind: "island"; name: string; screen: boolean; only: boolean; arrivals: number }
   | { kind: "away"; name: string; place: Place }
   | null;
 
@@ -77,8 +77,8 @@ export function Overlay() {
       <div className="full">
         <span className="face">{initials(shown.name)}</span>
         <span className="who">
-          <b>{shown.name}</b> is in control
-          <small>{shown.screen ? "Using this screen from a distance" : "Go back over the edge of the screen"}</small>
+          <b>{shown.name}</b> {shown.only ? "sees this screen" : "is in control"}
+          <small>{shown.only ? "It can do nothing here" : shown.screen ? "Using this screen from a distance" : "Go back over the edge of the screen"}</small>
         </span>
         <kbd>Ctrl Alt Esc</kbd>
       </div>

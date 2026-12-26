@@ -35,7 +35,7 @@ export type Past = {
   peer: string;
   /** What it was called then. */
   name: string;
-  kind: "connected" | "disconnected" | "watching" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
+  kind: "connected" | "disconnected" | "watching" | "seeing" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid";
   /** Of files, and there may be more than are named. */
   names?: string[];
   count?: number;
@@ -64,8 +64,10 @@ export type Control = {
   hosted: string | null;
   /** That computer sees the screen too. */
   watched: boolean;
-  /** `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean } | null;
+  /** And that is all it does. */
+  only?: boolean;
+  /** `watching` if the other computer lets this one see it but not use it. `driving` while the pointer is there. Otherwise it waits here for the edge. */
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean; watching?: boolean } | null;
   /** `passing` is set if nobody wanted the end, so that asking again may help. */
   note: { peer: string; text: string; passing?: Passing | null } | null;
 };
@@ -85,7 +87,7 @@ export type Files = {
   asked: { id: number; peer: string; names: string[]; more: number; count: number; size: number } | null;
   incoming: Moving | null;
   outgoing: Moving | null;
-  ended: { peer: string; incoming: boolean; copied: boolean; count: number; error: string | null } | null;
+  ended: { peer: string; incoming: boolean; copied: boolean; count: number; /** Where they arrived, if not in Downloads. */ folder?: string | null; error: string | null } | null;
 };
 export type Dragged = { over: boolean; sent: boolean; error: string | null };
 /** A camera or microphone of this computer. */
@@ -185,7 +187,7 @@ export const api = {
     call<Permission | null>("control_start", { fingerprint, place, prompt }),
   /**
    * `onPicture` gets one byte, 1 if the picture needs none before it, and then H.264. Or it gets
-   * `SOUND`, and then what the other computer plays. More are
+   * `SOUND`, and then what the other computer plays, or `POINTER`. More are
    * fetched only once it is done, so that they cannot pile up here. False ends it.
    */
   async screenStart(fingerprint: string, room: Room, quality: Quality, quiet: boolean, onPicture: (message: Uint8Array) => Promise<boolean>) {
@@ -210,8 +212,9 @@ export const api = {
   screenInput: (inputs: Input[]) => call<void>("screen_input", { inputs }),
   openScreenSettings: () => call<void>("open_screen_settings"),
   controlLeave: () => call<void>("control_leave"),
-  controlAnswer: (id: number, allow: boolean, prompt: boolean) =>
-    call<Permission | null>("control_answer", { id, allow, prompt }),
+  /** With `watch` the other computer sees the screen and can do nothing here. */
+  controlAnswer: (id: number, allow: boolean, prompt: boolean, watch = false) =>
+    call<Permission | null>("control_answer", { id, allow, watch, prompt }),
   controlStop: () => call<void>("control_stop"),
   /** The computers that may use this one without being asked about. */
   unattended: () => call<string[]>("unattended"),
@@ -232,6 +235,8 @@ export const api = {
     return () => void stop.then((unlisten) => unlisten());
   },
   filesSend: (fingerprint: string) => call<void>("files_send", { fingerprint }),
+  /** Into that folder over there. False if nothing was chosen. */
+  filesPut: (fingerprint: string, folder: string) => call<boolean>("files_put", { fingerprint, folder }),
   /** Turn the screen that is looked at black for whoever is there, or no more. */
   screenHide: (fingerprint: string, on: boolean) => call<void>("screen_hide", { fingerprint, on }),
   /** Lock a connected computer, put it to sleep or restart it. */
@@ -351,6 +356,8 @@ export const writeQuality = (peer: string, quality: Quality) =>
 /** The number of a display that the other computer adds, only to be shown here. */
 export const EXTRA = 255;
 export const SOUND = 2;
+/** Where the pointer is over there: how far to the right and down, two bytes each, or nothing. */
+export const POINTER = 3;
 
 /** Takes apart what `screen_next` returns: a byte, four for the length, and the picture. */
 export function* split(all: Uint8Array) {

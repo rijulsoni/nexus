@@ -90,10 +90,13 @@ export function ControlQuestion(props: { id: number; name: string; screen: boole
   const { id, name, screen, onAnswered } = props;
   const [permission, setPermission] = useState<Permission>();
   const [error, setError] = useState<string>();
-  const [retry] = useState(() => (prompt: boolean) => api.controlAnswer(id, true, prompt));
+  /** The answer that a permission is still missing for. */
+  const watch = useRef(false);
+  const [retry] = useState(() => (prompt: boolean) => api.controlAnswer(id, true, prompt, watch.current));
 
   const deny = () => void api.controlAnswer(id, false, false).finally(onAnswered);
-  async function allow() {
+  async function allow(only: boolean) {
+    watch.current = only;
     try {
       const missing = await retry(false);
       if (missing) setPermission(missing);
@@ -116,11 +119,13 @@ export function ControlQuestion(props: { id: number; name: string; screen: boole
         {screen && "It will see everything on every screen of this computer, can add one, and hears what it plays. "}
         Its keyboard and mouse will work here, as if someone sat at this computer. They can come
         and go until you press Stop in NEXUS, lock the screen or disconnect.
+        {screen && " With Only watch, it sees and hears the same but can do nothing here."}
       </p>
       <ErrorNote>{error}</ErrorNote>
       <footer>
         <button onClick={deny}>Don’t allow</button>
-        <button className="primary" onClick={() => void allow()}>
+        {screen && <button onClick={() => void allow(true)}>Only watch</button>}
+        <button className="primary" onClick={() => void allow(false)}>
           Allow
         </button>
       </footer>

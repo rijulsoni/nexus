@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EXTRA, readLabels, readQuality, readSecond } from "./api";
-import { enlarge, follow, FULL_SCREEN, place, Player, roomIn, ZOOMS, type Zoom } from "./screen";
+import { api, EXTRA, POINTER, readLabels, readQuality, readSecond } from "./api";
+import { enlarge, follow, FULL_SCREEN, place, Player, pointAt, roomIn, ZOOMS, type Zoom } from "./screen";
 
 /** Another display of the computer whose screen the main window shows. It closes with that. */
 export function Second() {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const pointer = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("the other computer");
   const [displays, setDisplays] = useState(1);
   const [shown, setShown] = useState(false);
@@ -36,6 +37,7 @@ export function Second() {
       if (!current) return;
       current = false;
       release?.();
+      if (pointer.current) pointer.current.hidden = true;
       setError(why);
     };
     const player = new Player(
@@ -58,7 +60,9 @@ export function Second() {
         quality = readQuality(outgoing.peer);
         started = true;
         await api.screenMore(roomIn(canvas.current!, display.current), quality, async (picture) => {
-          if (current) await player.add(picture);
+          if (current && picture[0] === POINTER) {
+            if (canvas.current && pointer.current) pointAt(canvas.current, pointer.current, picture.subarray(1));
+          } else if (current) await player.add(picture);
           return current;
         });
         end("That computer stopped showing this display. Close this window and open it again.");
@@ -128,6 +132,9 @@ export function Second() {
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={shown && !error ? undefined : "unseen"} aria-label={`${which} of ${name}`} />
+        <div ref={pointer} className="pointer" hidden aria-hidden="true">
+          <svg viewBox="0 0 14 21"><path d="M1 1v16l4-4 3 7 2.6-1.1-3-6.9H13z" /></svg>
+        </div>
         {(!shown || error) && (
           <div className="wait" role="status">
             <h2>{error ? "Not connected to this display" : "Waiting for the picture"}</h2>

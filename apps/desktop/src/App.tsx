@@ -208,7 +208,7 @@ export function App() {
           <div className="hosted" role="status">
             <span className="grow">
               <b>{labels[control.hosted]?.name || "An unnamed computer"}</b>{" "}
-              {control.watched ? "sees and controls this computer" : "is controlling this computer"}
+              {control.only ? "sees this computer and can do nothing here" : control.watched ? "sees and controls this computer" : "is controlling this computer"}
             </span>
             <button onClick={() => void api.controlStop().then(refreshLinks)}>Stop</button>
           </div>

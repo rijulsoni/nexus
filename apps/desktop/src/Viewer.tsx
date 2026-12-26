@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, isLow, type Battery, EXTRA, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality, type System } from "./api";
+import { api, isLow, type Battery, EXTRA, POINTER, QUALITIES, readQuality, SOUND, writeQuality, type Files, type Passing, type Quality, type System } from "./api";
 import { NOT_ALLOWED } from "./Browse";
 import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
-import { enlarge, ZOOMS, type Zoom, follow, FULL_SCREEN, place, Player, press, roomIn, SHORTCUTS, Sound } from "./screen";
+import { enlarge, ZOOMS, type Zoom, follow, FULL_SCREEN, place, Player, pointAt, press, roomIn, SHORTCUTS, Sound } from "./screen";
 
 /** How long a lost screen is waited for. */
 const PATIENCE = 10 * 60_000;
@@ -14,6 +14,7 @@ const BUSY = 5;
 export function Viewer(props: { peer: string; name: string; system?: System | null; battery?: Battery | null; windows: boolean; /** Who wrote something that nobody here has seen. */ news?: string; onTalk: () => void; onClose: () => void }) {
   const { peer, name } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const pointer = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"asking" | "starting" | "shown" | "lost" | "over">("asking");
   /** Counts how often it was asked for. */
   const [attempt, setAttempt] = useState(0);
@@ -30,6 +31,8 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const sound = useRef<Sound>(undefined);
   const [displays, setDisplays] = useState(1);
   const [extra, setExtra] = useState(false);
+  /** The other computer lets this one see it, but not use it. */
+  const [watching, setWatching] = useState(false);
   /** Another display is shown in a window of its own. */
   const [second, setSecond] = useState(false);
   const [shown, setShown] = useState(0);
@@ -181,7 +184,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   const another = displays > 1 ? (shown === EXTRA ? 0 : (shown + 1) % displays) : shown === EXTRA ? 0 : extra ? EXTRA : undefined;
   const noExtra = `${name} cannot add a display yet. If it is a Windows PC, open NEXUS there and follow Settings, Extra display. Then open its screen again.`;
   async function openSecond() {
-    if (another === undefined) return tell(`${name} has only one display. ${noExtra}`);
+    if (another === undefined) return tell(`${name} has only one display.${watching ? "" : ` ${noExtra}`}`);
     try {
       await api.screenOpen(name, another);
     } catch (why) {
@@ -251,6 +254,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
       release?.();
       setReason(why);
       setHidden(false);
+      if (pointer.current) pointer.current.hidden = true;
       const again = granted.current && passing && (passing === "lost" || busy.current++ < BUSY);
       if (again) lost.current ??= Date.now();
       setState(again ? "lost" : "over");
@@ -278,6 +282,8 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         if (current && picture[0] === SOUND) {
           speaker.add(picture.subarray(1));
           setHeard(true);
+        } else if (current && picture[0] === POINTER) {
+          if (canvas.current && pointer.current) pointAt(canvas.current, pointer.current, picture.subarray(1));
         } else if (current) await player.add(picture);
         return current;
       }).catch((why) => over(String(why), "lost"));
@@ -298,6 +304,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         if (outgoing?.peer === peer && outgoing.screen) {
           setDisplays(outgoing.displays ?? 1);
           setExtra(outgoing.extra ?? false);
+          setWatching(outgoing.watching ?? false);
           setSecond(outgoing.second ?? false);
           if (outgoing.granted) granted.current = true;
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
@@ -370,6 +377,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
         </strong>
+        {state === "shown" && watching && <span role="status">Only watching</span>}
         {props.battery && isLow(props.battery) && (
           <span className="low" role="status">Battery {props.battery.percent}%</span>
         )}
@@ -421,21 +429,21 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
                 <button title="Shows another display at the same time" onClick={() => void openSecond()}>
                   {second ? "Go to the second window" : "Open a second window"}
                 </button>
-                <button
+                {!watching && <button
                   disabled={second}
                   title={second ? "Close the second window first" : undefined}
                   onClick={() => (extra ? show(shown === EXTRA ? 0 : EXTRA) : tell(noExtra))}
                 >
                   {shown === EXTRA ? "Main display" : "Extra display"}
-                </button>
-                <button
+                </button>}
+                {!watching && <button
                   disabled={hiding}
                   title={`Whoever is at ${name} ${hidden ? "sees its screen again" : "sees only black and cannot use it"}`}
                   onClick={() => void hide(!hidden)}
                 >
                   {hidden ? "Show it there" : "Hide it there"}
-                </button>
-                {props.system && (
+                </button>}
+                {props.system && !watching && (
                   <div className="part" role="group" aria-label="Press there">
                     <span>Press there</span>
                     {SHORTCUTS[props.system].map((shortcut) => (
@@ -477,6 +485,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />
+        <div ref={pointer} className="pointer" hidden aria-hidden="true">
+          <svg viewBox="0 0 14 21"><path d="M1 1v16l4-4 3 7 2.6-1.1-3-6.9H13z" /></svg>
+        </div>
         {over && <p className="over">Drop to send to {name}</p>}
         {sending && moving ? (
           <p className="hint" role="status">

@@ -29,6 +29,8 @@ function told(past: Past): string {
       return "Disconnected";
     case "watching":
       return isPhone(past) ? "Started to see the screen" : "Started to see and control this computer";
+    case "seeing":
+      return "Started to see the screen, and nothing more";
     case "controlling":
       return "Started to control this computer";
     case "ended":

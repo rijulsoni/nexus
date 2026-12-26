@@ -123,6 +123,9 @@ pub struct Request {
     /// Also send what the other computer plays, among the pictures of its screen.
     #[prost(bool, tag = "5")]
     pub sound: bool,
+    /// It can draw the pointer of the other computer, which is not in the pictures.
+    #[prost(bool, tag = "6")]
+    pub pointer: bool,
 }
 
 /// From the computer being controlled: a lease first, then the same lease each time the
@@ -143,4 +146,7 @@ pub struct Answer {
     /// Whether it can add one more, only for the viewer.
     #[prost(bool, tag = "5")]
     pub extra: bool,
+    /// It may only watch. Its input is left out here.
+    #[prost(bool, tag = "6")]
+    pub watching: bool,
 }

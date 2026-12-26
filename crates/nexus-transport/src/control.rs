@@ -36,6 +36,11 @@ const TAKEN: u8 = 1;
 const ROOM: u8 = 2;
 /// Instead of the 0 or 1 of a picture, in the other direction.
 const SOUND: u8 = 2;
+/// Where the pointer is on that display, for one who only watches: two bytes for how far to the
+/// right it is, of 65,535, and two for how far down. Nothing if it is elsewhere.
+const POINTER: u8 = 3;
+/// How often that is looked at.
+const POINTER_BEAT: Duration = Duration::from_millis(20);
 /// Far more than one picture takes.
 const LARGEST_FRAME: usize = 8 * 1024 * 1024;
 const BEAT: Duration = Duration::from_millis(250);
@@ -107,6 +112,8 @@ pub enum Way {
 pub enum Turn {
     /// The other user agreed, so the pointer is there.
     Granted,
+    /// The other user lets this computer see the screen, but not use it. Input is left out.
+    Watching,
     /// So many displays can be seen there, and whether it can add an `EXTRA` one. Only when its
     /// screen is shown.
     Displays(u32, bool),
@@ -118,12 +125,25 @@ pub enum Turn {
     /// What it plays meanwhile: 48,000 times a second two bytes for the left and two for the
     /// right, the low one first. Silence is left out.
     Sound(Vec<u8>),
+    /// Where the pointer of the other computer is on the display that is shown, as in `POINTER`.
+    /// Only when watching.
+    Pointer(Vec<u8>),
 }
 
 /// What comes over the stream of the screen.
 enum Piece {
     Picture(Frame),
     Sound(Vec<u8>),
+    Pointer(Vec<u8>),
+}
+impl Piece {
+    fn turn(self, tell: &Taken) -> Turn {
+        match self {
+            Self::Picture(frame) => Turn::Picture(frame, tell.clone()),
+            Self::Sound(sound) => Turn::Sound(sound),
+            Self::Pointer(place) => Turn::Pointer(place),
+        }
+    }
 }
 
 /// The width and height in pixels that the viewer has, and the number of the display it wants,
@@ -222,6 +242,7 @@ pub async fn drive(
         screen: matches!(way, Way::Screen(_)),
         system: System::here().map_or(0, System::number),
         sound: matches!(way, Way::Screen(_)),
+        pointer: matches!(way, Way::Screen(_)),
     };
     write(&mut tx, &request).await?;
     // A little longer than the other side waits, so that its answer arrives.
@@ -235,6 +256,9 @@ pub async fn drive(
     while events.try_recv().is_ok() {}
     turn(Turn::Granted);
     if matches!(way, Way::Screen(_)) {
+        if answer.watching {
+            turn(Turn::Watching);
+        }
         turn(Turn::Displays(answer.displays, answer.extra));
     }
     let mut sender = Sender::new(answer.lease);
@@ -268,10 +292,7 @@ pub async fn drive(
                     Error::other("the other computer stopped showing its screen").into()
                 }));
             }
-            Some(piece) = pictures.recv() => turn(match piece {
-                Piece::Picture(frame) => Turn::Picture(frame, tell.clone()),
-                Piece::Sound(sound) => Turn::Sound(sound),
-            }),
+            Some(piece) = pictures.recv() => turn(piece.turn(&tell)),
             Some(height) = leaving.recv() => {
                 resting = true;
                 sender.left();
@@ -285,6 +306,9 @@ pub async fn drive(
                     let _ = timeout(SILENCE, over).await;
                     return Ok(());
                 };
+                if answer.watching {
+                    continue;
+                }
                 if resting {
                     // Until then, only what was captured before this side knew.
                     if !matches!(event, Event::Enter { .. }) {
@@ -345,7 +369,7 @@ async fn follow(rx: &mut RecvStream, left: mpsc::UnboundedSender<f64>) -> Result
 pub async fn look_too(
     connection: &Connection,
     view: watch::Receiver<View>,
-    mut give: impl FnMut(Frame, Taken),
+    mut give: impl FnMut(Turn),
 ) -> Result<()> {
     let (show, mut pictures) = mpsc::channel(1);
     let (tell, taken) = mpsc::unbounded_channel();
@@ -355,9 +379,7 @@ pub async fn look_too(
     loop {
         tokio::select! {
             result = &mut watch => return result,
-            Some(piece) = pictures.recv() => if let Piece::Picture(frame) = piece {
-                give(frame, tell.clone());
-            },
+            Some(piece) = pictures.recv() => give(piece.turn(&tell)),
         }
     }
 }
@@ -412,13 +434,14 @@ async fn receive(
             return Err(Error::other("a picture is too large").into());
         }
         // Otherwise it could fill the memory here.
-        if key != SOUND && waiting.fetch_add(1, Ordering::SeqCst) >= UNTAKEN {
+        if !matches!(key, SOUND | POINTER) && waiting.fetch_add(1, Ordering::SeqCst) >= UNTAKEN {
             return Err(Error::other("too many pictures came at once").into());
         }
         let mut data = vec![0; size];
         rx.read_exact(&mut data).await?;
         let piece = match key {
             SOUND => Piece::Sound(data),
+            POINTER => Piece::Pointer(data),
             key => Piece::Picture(Frame {
                 key: key == 1,
                 data,
@@ -443,6 +466,8 @@ pub struct Pictures {
     /// What this computer plays, as in `Turn::Sound`. Whoever fills it must leave out what finds
     /// no room, so that it is never late.
     pub sound: mpsc::Receiver<Vec<u8>>,
+    /// Where the pointer is on the display with this number, both from 0 to 1.
+    pub pointer: Box<dyn Fn(u8) -> Option<(f64, f64)> + Send + Sync>,
 }
 
 /// How many pictures were taken, and how the viewer looks at it, if that changed. Leaves what is incomplete.
@@ -482,6 +507,7 @@ async fn show(
     connection: &Connection,
     pictures: Pictures,
     sound: bool,
+    pointer: bool,
     screen: &impl Fn() -> std::result::Result<Pictures, String>,
 ) -> std::result::Result<(), String> {
     let opened = timeout(SILENCE, connection.accept_bi()).await;
@@ -492,13 +518,13 @@ async fn show(
         while let Ok(stream) = connection.accept_bi().await {
             // Without it the first one goes on. The viewer sees that the stream ends.
             if let Ok(pictures) = screen() {
-                let _ = send(stream, pictures, false).await;
+                let _ = send(stream, pictures, false, pointer).await;
             }
         }
         std::future::pending().await
     };
     tokio::select! {
-        result = send(stream, pictures, sound) => result,
+        result = send(stream, pictures, sound, pointer) => result,
         result = more => result,
     }
 }
@@ -507,6 +533,7 @@ async fn send(
     (mut tx, mut rx): (SendStream, RecvStream),
     mut pictures: Pictures,
     sound: bool,
+    pointer: bool,
 ) -> std::result::Result<(), String> {
     let mut untaken: usize = 0;
     let mut pace = Pace::new(Instant::now());
@@ -515,6 +542,9 @@ async fn send(
     let (mut quiet, mut room) = (false, None);
     let mut said = Vec::new();
     let mut more = [0; 64];
+    let mut beat = interval(POINTER_BEAT);
+    beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut told = None;
     loop {
         let frame = tokio::select! {
             count = rx.read(&mut more) => {
@@ -540,6 +570,17 @@ async fn send(
                 // Taken all the same, or it would be old once it is wanted again.
                 if !quiet {
                     write_piece(&mut tx, SOUND, &sound).await?;
+                }
+                continue;
+            }
+            _ = beat.tick(), if pointer && room.is_some() => {
+                let (_, _, display) = room.unwrap_or_default();
+                let part = |at: f64| ((at.clamp(0., 1.) * 65535.) as u16).to_be_bytes();
+                let place = (pictures.pointer)(display);
+                let place = place.map_or(Vec::new(), |(x, y)| [part(x), part(y)].concat());
+                if told.as_ref() != Some(&place) {
+                    write_piece(&mut tx, POINTER, &place).await?;
+                    told = Some(place);
                 }
                 continue;
             }
@@ -572,13 +613,23 @@ pub struct Wish {
     pub screen: bool,
 }
 
+/// What the user lets the other computer do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Leave {
+    #[default]
+    Nothing,
+    /// See the screen, if it asked for that, but neither use this computer nor add a display.
+    Watch,
+    Control,
+}
+
 /// Wait for the other computer to ask for control, let the user decide with `approve`, and
 /// carry its input out until it stops, goes silent, or `stop` completes and says why. `allowed` is checked
 /// all the time, and covers trust and the screen lock.
 pub async fn host<I: Injector>(
     connection: &Connection,
     owner: &Owner,
-    approve: impl AsyncFnOnce(Wish) -> bool,
+    approve: impl AsyncFnOnce(Wish) -> Leave,
     allowed: impl Fn() -> bool,
     stop: impl Future<Output = String>,
     injector: impl FnOnce() -> std::result::Result<I, String>,
@@ -592,6 +643,19 @@ pub async fn host<I: Injector>(
         height: 0.,
         displays: 0,
         extra: false,
+        watching: false,
+    };
+    let watching = AtomicBool::new(false);
+    let screen = || {
+        let mut pictures = screen()?;
+        if watching.load(Ordering::SeqCst) {
+            pictures.extra = false;
+            let resize = pictures.resize;
+            pictures.resize = Box::new(move |(width, height, display)| {
+                resize((width, height, if display == EXTRA { 0 } else { display }));
+            });
+        }
+        Ok(pictures)
     };
     let ready = async {
         if request.version != VERSION {
@@ -601,15 +665,18 @@ pub async fn host<I: Injector>(
             return Err("the other computer does not allow control now".to_owned());
         }
         let turn = owner.claim().ok_or(BUSY)?;
-        let agreed = tokio::select! {
-            agreed = timeout(DECISION, approve(Wish { screen: request.screen })) => agreed.unwrap_or(false),
-            _ = connection.closed() => false,
+        let agreed: Leave = tokio::select! {
+            agreed = timeout(DECISION, approve(Wish { screen: request.screen })) => agreed.unwrap_or_default(),
+            _ = connection.closed() => Leave::Nothing,
             // The other side stopped waiting, so a late yes must not start anything.
-            _ = tx.stopped() => false,
+            _ = tx.stopped() => Leave::Nothing,
         };
+        let only = agreed == Leave::Watch;
+        let agreed = agreed == Leave::Control || only && request.screen;
         if !agreed || !allowed() {
             return Err("the other computer declined".to_owned());
         }
+        watching.store(only, Ordering::SeqCst);
         // First, because it is the one that can fail.
         let pictures = request.screen.then(&screen).transpose()?;
         Ok((turn, injector()?, pictures))
@@ -640,7 +707,9 @@ pub async fn host<I: Injector>(
         height: 0.,
         displays: pictures.as_ref().map_or(0, |pictures| pictures.displays),
         extra: pictures.as_ref().is_some_and(|pictures| pictures.extra),
+        watching: watching.load(Ordering::SeqCst),
     };
+    let watching = granted.watching;
     write(&mut tx, &granted).await?;
 
     let (left, mut leaving) = mpsc::unbounded_channel();
@@ -665,6 +734,8 @@ pub async fn host<I: Injector>(
         loop {
             match timeout(SILENCE, read::<Action>(&mut rx)).await {
                 Err(_) => return Err(WENT_SILENT.to_owned()),
+                // They still say that the other side is there.
+                Ok(Ok(_)) if watching => {}
                 Ok(Ok(action)) => {
                     let mut lease = lock();
                     lease.apply(action)?;
@@ -677,6 +748,9 @@ pub async fn host<I: Injector>(
     };
     let motions = async {
         while let Ok(datagram) = connection.read_datagram().await {
+            if watching {
+                continue;
+            }
             if let Ok(motion) = Motion::decode(datagram) {
                 let mut lease = lock();
                 lease.motion(motion)?;
@@ -696,7 +770,10 @@ pub async fn host<I: Injector>(
     };
     let showing = async {
         match pictures {
-            Some(pictures) => show(connection, pictures, request.sound, &screen).await,
+            Some(pictures) => {
+                let pointer = watching && request.pointer;
+                show(connection, pictures, request.sound, pointer, &screen).await
+            }
             None => std::future::pending().await,
         }
     };
@@ -795,7 +872,7 @@ mod tests {
         seen: Recorder,
         allowed: Arc<AtomicBool>,
         stop: Option<oneshot::Sender<()>>,
-        answer: Option<oneshot::Sender<bool>>,
+        answer: Option<oneshot::Sender<Leave>>,
         task: JoinHandle<Result<()>>,
     }
     /// For a test that shows one display.
@@ -822,7 +899,7 @@ mod tests {
         let (far, owner) = (far.clone(), owner.clone());
         let (recorder, flag) = (seen.clone(), allowed.clone());
         let task = tokio::spawn(async move {
-            let approve = async |_| answered.await.unwrap_or(false);
+            let approve = async |_| answered.await.unwrap_or_default();
             let stop = async {
                 let _ = stopped.await;
                 STOPPED.to_owned()
@@ -863,7 +940,11 @@ mod tests {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
                 Turn::Back { height } => came.send(height).unwrap(),
-                Turn::Displays(..) | Turn::Picture(..) | Turn::Sound(_) => {
+                Turn::Watching
+                | Turn::Displays(..)
+                | Turn::Picture(..)
+                | Turn::Sound(_)
+                | Turn::Pointer(_) => {
                     panic!("nobody asked for pictures")
                 }
             })
@@ -892,7 +973,7 @@ mod tests {
         guest.events.send(key(4, true)).await?;
         sleep(Duration::from_millis(100)).await;
         assert!(host.seen.log().is_empty() && guest.granted.try_recv().is_err());
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         guest.granted.await?;
         for _ in 0..500 {
             guest.events.send(Event::Move { x: 1., y: -1. }).await?;
@@ -925,7 +1006,7 @@ mod tests {
     async fn the_pointer_goes_back_and_forth_on_one_approval() -> Result<()> {
         let pair = pair().await?;
         let mut host = serve(&pair.far, &Owner::default());
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         let mut guest = control(&pair.near);
         (&mut guest.granted).await?;
         for round in 0..3 {
@@ -994,6 +1075,7 @@ mod tests {
                     extra: true,
                     quality: Box::new(move |share| better.send(share).unwrap()),
                     sound,
+                    pointer: Box::new(|_| None),
                 })
             }),
         );
@@ -1010,7 +1092,7 @@ mod tests {
         sleep(Duration::from_millis(100)).await;
         // Nothing of the screen is even captured before the yes.
         assert!(shown.try_recv().is_err());
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         assert_eq!(shown.recv().await, Some(Turn::Granted));
         let (give, mut rooms, play, mut shares) = asked_for.await?;
         assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
@@ -1101,6 +1183,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_who_only_watches_sees_the_pointer_and_does_nothing() -> Result<()> {
+        let pair = pair().await?;
+        let (tell, mut opened) = mpsc::unbounded_channel();
+        let mut host = serve_screen(&pair.far, &Owner::default(), move || {
+            let (give, frames) = mpsc::channel(1);
+            let (resize, rooms) = mpsc::unbounded_channel();
+            tell.send((give, rooms)).unwrap();
+            Ok(Pictures {
+                frames,
+                resize: Box::new(move |room| resize.send(room).unwrap()),
+                displays: 2,
+                extra: true,
+                quality: Box::new(|_| {}),
+                sound: mpsc::channel(1).1,
+                pointer: Box::new(|display| (display == 0).then_some((1., 0.))),
+            })
+        });
+        let (events, inbox) = mpsc::channel(10);
+        let (seen, mut shown) = mpsc::unbounded_channel();
+        let (window, room) = watch::channel(auto((1920, 1080, 0)));
+        let near = pair.near.clone();
+        let guest = tokio::spawn(async move {
+            drive(&near, Way::Screen(room), inbox, |turn| {
+                let _ = seen.send(turn);
+            })
+            .await
+        });
+        host.answer.take().unwrap().send(Leave::Watch).unwrap();
+        assert_eq!(shown.recv().await, Some(Turn::Granted));
+        assert_eq!(shown.recv().await, Some(Turn::Watching));
+        assert_eq!(shown.recv().await, Some(Turn::Displays(2, false)));
+        let (_give, mut rooms) = opened.recv().await.unwrap();
+        assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
+        let corner = Turn::Pointer(vec![255, 255, 0, 0]);
+        assert_eq!(shown.recv().await, Some(corner));
+        window.send(auto((1920, 1080, 1)))?;
+        assert_eq!(rooms.recv().await, Some((1920, 1080, 1)));
+        assert_eq!(shown.recv().await, Some(Turn::Pointer(Vec::new())));
+        // A display cannot be added from there.
+        window.send(auto((1920, 1080, EXTRA)))?;
+        assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
+        events.send(key(4, true)).await?;
+        // Also not by a program that sends input all the same.
+        let mut sender = Sender::new(1);
+        sender.moved(5., 5.);
+        let motion = sender.motion().encode_to_vec().into();
+        pair.near.send_datagram(motion)?;
+        sleep(SILENCE + BEAT).await;
+        assert!(host.seen.log().is_empty() && !guest.is_finished());
+        drop(events);
+        timeout(Duration::from_secs(5), guest).await???;
+        timeout(Duration::from_secs(5), host.task).await???;
+        assert!(host.seen.log().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn watching_is_no_answer_to_one_who_wants_no_screen() -> Result<()> {
+        let pair = pair().await?;
+        let mut host = serve(&pair.far, &Owner::default());
+        let guest = control(&pair.near);
+        host.answer.take().unwrap().send(Leave::Watch).unwrap();
+        assert!(reason(guest.task).await?.contains("declined"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_second_display_comes_and_goes_while_the_first_goes_on() -> Result<()> {
         let pair = pair().await?;
         let (tell, mut opened) = mpsc::unbounded_channel();
@@ -1118,9 +1267,10 @@ mod tests {
                 extra: false,
                 quality: Box::new(|_| {}),
                 sound,
+                pointer: Box::new(|_| None),
             })
         });
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         let (events, inbox) = mpsc::channel(10);
         let (seen, mut shown) = mpsc::unbounded_channel();
         let (_window, room) = watch::channel(auto((1920, 1080, 0)));
@@ -1142,9 +1292,11 @@ mod tests {
             let (more, mut seen_too) = mpsc::unbounded_channel();
             let near = pair.near.clone();
             let look = tokio::spawn(async move {
-                look_too(&near, room, |frame, taken| {
-                    taken.tell();
-                    let _ = more.send(frame);
+                look_too(&near, room, |turn| {
+                    if let Turn::Picture(frame, taken) = turn {
+                        taken.tell();
+                        let _ = more.send(frame);
+                    }
                 })
                 .await
             });
@@ -1293,12 +1445,13 @@ mod tests {
                         extra: false,
                         quality: Box::new(|_| {}),
                         sound: mpsc::channel(1).1,
+                        pointer: Box::new(|_| None),
                     })
                 } else {
                     Err("only a Mac can show its screen yet".into())
                 }
             });
-            host.answer.take().unwrap().send(true).unwrap();
+            host.answer.take().unwrap().send(Leave::Control).unwrap();
             let (_events, inbox) = mpsc::channel(1);
             let near = pair.near.clone();
             let room = watch::channel(auto((800, 600, 0))).1;
@@ -1323,7 +1476,7 @@ mod tests {
         sleep(Duration::from_millis(100)).await;
         guest.task.abort();
         assert!(reason(host.task).await?.contains("declined"));
-        assert!(host.answer.unwrap().send(true).is_err());
+        assert!(host.answer.unwrap().send(Leave::Control).is_err());
         assert!(owner.claim().is_some());
         Ok(())
     }
@@ -1333,14 +1486,14 @@ mod tests {
         let owner = Owner::default();
         let (first, second) = (pair().await?, pair().await?);
         let mut host = serve(&first.far, &owner);
-        host.answer.take().unwrap().send(false).unwrap();
+        host.answer.take().unwrap().send(Leave::Nothing).unwrap();
         assert!(reason(control(&first.near).task)
             .await?
             .contains("declined"));
         reason(host.task).await?;
 
         let mut host = serve(&first.far, &owner);
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         let guest = control(&first.near);
         guest.granted.await?;
         let _busy = serve(&second.far, &owner);
@@ -1365,7 +1518,7 @@ mod tests {
             let owner = Owner::default();
             let pair = pair().await?;
             let mut host = serve(&pair.far, &owner);
-            host.answer.take().unwrap().send(true).unwrap();
+            host.answer.take().unwrap().send(Leave::Control).unwrap();
             let guest = control(&pair.near);
             guest.granted.await?;
             guest.events.send(key(0xE3, true)).await?;
@@ -1408,10 +1561,11 @@ mod tests {
         };
         let pair = pair().await?;
         let mut host = serve(&pair.far, &Owner::default());
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         let (mut tx, mut rx) = pair.near.open_bi().await?;
         let request = Request {
             sound: false,
+            pointer: false,
             version: VERSION,
             back: 0,
             screen: false,
@@ -1442,11 +1596,12 @@ mod tests {
     async fn a_silent_computer_loses_control() -> Result<()> {
         let pair = pair().await?;
         let mut host = serve(&pair.far, &Owner::default());
-        host.answer.take().unwrap().send(true).unwrap();
+        host.answer.take().unwrap().send(Leave::Control).unwrap();
         // Connected and well behaved, except that it never sends a beat.
         let (mut tx, mut rx) = pair.near.open_bi().await?;
         let request = Request {
             sound: false,
+            pointer: false,
             version: VERSION,
             back: 0,
             screen: false,

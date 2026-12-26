@@ -30,6 +30,7 @@ enum Shown {
     Island {
         name: String,
         screen: bool,
+        only: bool,
         arrivals: u64,
     },
     Away {
@@ -103,10 +104,12 @@ fn current(handle: &AppHandle) -> Option<Shown> {
         Over::Hosted {
             peer,
             screen,
+            only,
             arrivals,
         } => Shown::Island {
             name: name(&peer),
             screen,
+            only,
             arrivals,
         },
         Over::Away { peer, place } => Shown::Away {

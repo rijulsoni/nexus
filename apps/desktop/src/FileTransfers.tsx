@@ -83,7 +83,7 @@ export function FilesBar(props: { files?: Files; nameOf: (peer: string) => strin
               : ended.incoming
                 ? ended.copied
                   ? `Paste ${count(ended.count)} from ${nameOf(ended.peer)} where you want ${ended.count === 1 ? "it" : "them"}.`
-                  : `${count(ended.count)} from ${nameOf(ended.peer)} saved in Downloads.`
+                  : `${count(ended.count)} from ${nameOf(ended.peer)} saved in ${ended.folder ?? "Downloads"}.`
                 : `${nameOf(ended.peer)} has ${count(ended.count)}.`}
           </span>
           {ended.incoming && !ended.copied && !ended.error && <button onClick={() => void api.filesShow()}>Show</button>}

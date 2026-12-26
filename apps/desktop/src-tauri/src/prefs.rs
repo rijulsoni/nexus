@@ -56,6 +56,7 @@ fn file() -> Reply<PathBuf> {
 pub enum News {
     Connected,
     Watching,
+    Seeing,
     Controlling,
     Wrote,
     /// Files in the folder that both keep wait for an answer here.
@@ -66,6 +67,7 @@ impl News {
         match self {
             Self::Connected => "Connected to this computer",
             Self::Watching => "Sees the screen of this computer and can use it",
+            Self::Seeing => "Sees the screen of this computer",
             Self::Controlling => "Uses the keyboard and mouse of this computer",
             // Not what, because anyone may stand in front of a locked screen.
             Self::Wrote => "Wrote you a message",

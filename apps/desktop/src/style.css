@@ -338,6 +338,9 @@ dialog .flow.moving { background-image: repeating-linear-gradient(90deg, var(--a
 .viewer .view > * { grid-area: 1 / 1; }
 .viewer .hint { align-self: start; z-index: 1; max-width: 460px; margin: 12px; padding: 10px 16px; border-radius: 10px; background: #2b3a44; }
 .viewer .unseen { opacity: 0; }
+/* The tip is at the top left corner. */
+.viewer .pointer { position: absolute; width: 14px; pointer-events: none; }
+.viewer .pointer path { fill: #000; stroke: #fff; stroke-width: 1.2; stroke-linejoin: round; }
 /* It has a title bar of the system above it. */
 .viewer.second header { padding-left: 14px; }
 /* A small tab at the top, because the other screen may have a menu there. */

@@ -6,7 +6,7 @@ use crate::show;
 use crate::{split_permission, text, App, Reply};
 use nexus_control::{Button, Event, Frame};
 use nexus_transport::{
-    control::{Connection, Quality, Room, Taken, View as Look},
+    control::{Connection, Leave, Quality, Room, Taken, Turn, View as Look},
     trust,
 };
 use serde::{Deserialize, Serialize};
@@ -41,13 +41,15 @@ struct Asked {
     id: u64,
     peer: String,
     screen: bool,
-    answer: oneshot::Sender<bool>,
+    answer: oneshot::Sender<Leave>,
 }
 struct Hosted {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     id: u64,
     peer: String,
     screen: bool,
+    /// It sees the screen, and what it does there is left out.
+    only: bool,
     presence: Arc<Presence>,
     /// Hides the screen from whoever is here, and ends with control.
     #[cfg(any(target_os = "macos", windows))]
@@ -78,6 +80,11 @@ impl Presence {
     #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     fn arrive(&self) {
         self.touch();
+        self.appear();
+    }
+    /// It is here to watch. Nothing is ever done, which is no reason to end it.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn appear(&self) {
         self.arrivals.fetch_add(1, Ordering::SeqCst);
         self.here.store(true, Ordering::SeqCst);
     }
@@ -100,6 +107,8 @@ pub enum Over {
     Hosted {
         peer: String,
         screen: bool,
+        /// It only watches.
+        only: bool,
         arrivals: u64,
     },
     /// The pointer of this computer is on another one, which lies on that side.
@@ -121,6 +130,8 @@ struct Outgoing {
     input: Option<mpsc::Sender<Event>>,
     /// How many displays it has, and whether it can add one.
     displays: (u32, bool),
+    /// It lets this computer only watch.
+    watching: bool,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
     view: Option<watch::Sender<Look>>,
@@ -178,6 +189,8 @@ struct Target {
     screen: bool,
     displays: u32,
     extra: bool,
+    /// This computer sees it, but cannot use it.
+    watching: bool,
     /// There is a second window.
     second: bool,
 }
@@ -190,6 +203,8 @@ pub struct View {
     hosted: Option<String>,
     /// That computer sees the screen too.
     watched: bool,
+    /// And that is all it does.
+    only: bool,
     outgoing: Option<Target>,
     note: Option<Note>,
 }
@@ -205,6 +220,7 @@ impl Control {
             }),
             hosted: self.hosted.as_ref().map(|hosted| hosted.peer.clone()),
             watched: self.hosted.as_ref().is_some_and(|hosted| hosted.screen),
+            only: self.only_watched(),
             outgoing: self.outgoing.as_ref().map(|outgoing| Target {
                 peer: outgoing.peer.clone(),
                 granted: outgoing.granted,
@@ -212,6 +228,7 @@ impl Control {
                 screen: outgoing.input.is_some(),
                 displays: outgoing.displays.0,
                 extra: outgoing.displays.1,
+                watching: outgoing.watching,
                 second: outgoing.second.is_some(),
             }),
             note: self.note.clone(),
@@ -226,12 +243,17 @@ impl Control {
             outgoing.map(|outgoing| (outgoing.peer.clone(), outgoing.driving)),
         )
     }
+    /// The computer that is here sees the screen, and cannot use this computer.
+    pub fn only_watched(&self) -> bool {
+        self.hosted.as_ref().is_some_and(|hosted| hosted.only)
+    }
     pub fn over(&self) -> Option<Over> {
         if let Some(hosted) = &self.hosted {
             let presence = &hosted.presence;
             return presence.here.load(Ordering::SeqCst).then(|| Over::Hosted {
                 peer: hosted.peer.clone(),
                 screen: hosted.screen,
+                only: hosted.only,
                 arrivals: presence.arrivals.load(Ordering::SeqCst),
             });
         }
@@ -251,9 +273,9 @@ impl Control {
         self.asked.as_ref().filter(|asked| asked.id == id)
     }
     /// False when that question is gone.
-    fn answer(&mut self, id: u64, allow: bool) -> bool {
+    fn answer(&mut self, id: u64, leave: Leave) -> bool {
         match self.asked.take_if(|asked| asked.id == id) {
-            Some(asked) => asked.answer.send(allow).is_ok(),
+            Some(asked) => asked.answer.send(leave).is_ok(),
             None => false,
         }
     }
@@ -381,7 +403,7 @@ pub async fn screen_more(app: State<'_, App>, room: Room, quality: u8) -> Reply<
         _stop: stop,
     });
     tauri::async_runtime::spawn(async move {
-        let show = move |frame, taken| give.picture(frame, taken);
+        let show = move |turn| give.turn(turn);
         tokio::select! {
             // Without it, the page finds that there are no more pictures.
             _ = nexus_transport::control::look_too(&connection, view, show) => {}
@@ -461,17 +483,23 @@ pub fn screen_input(app: State<'_, App>, inputs: Vec<Input>) {
 enum Piece {
     Picture(Frame, Taken),
     Sound(Vec<u8>),
+    /// There is a new place in `Give::pointer`.
+    Pointer,
 }
 
 /// How much sound may wait for the page, in bytes: one second. A page that is out of sight may not
 /// ask for any, and then the sound is left out. Pictures are limited where they arrive.
 const MOST_SOUND: usize = 48_000 * 4;
 
+/// Where the pointer of the other computer is, until the page takes it. Only the last place counts.
+type Pointer = Arc<Mutex<Option<Vec<u8>>>>;
+
 /// The way to the page.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 struct Give {
     to: mpsc::UnboundedSender<Piece>,
     sound: Arc<AtomicUsize>,
+    pointer: Pointer,
 }
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 impl Give {
@@ -486,6 +514,20 @@ impl Give {
             let _ = self.to.send(Piece::Sound(sound));
         }
     }
+    fn pointer(&self, place: Vec<u8>) {
+        if self.pointer.lock().unwrap().replace(place).is_none() {
+            let _ = self.to.send(Piece::Pointer);
+        }
+    }
+    /// Hands on what the page shows. The rest is not for it.
+    fn turn(&self, turn: Turn) {
+        match turn {
+            Turn::Picture(frame, taken) => self.picture(frame, taken),
+            Turn::Sound(sound) => self.sound(sound),
+            Turn::Pointer(place) => self.pointer(place),
+            _ => {}
+        }
+    }
 }
 
 /// Pictures and sound on their way to the page.
@@ -494,6 +536,7 @@ struct Pictures {
     next: mpsc::UnboundedReceiver<Piece>,
     /// How much sound waits in `next`.
     sound: Arc<AtomicUsize>,
+    pointer: Pointer,
     /// Those that the page has now.
     handed: Vec<Taken>,
 }
@@ -502,16 +545,19 @@ struct Pictures {
 fn way() -> (Give, Pictures) {
     let (to, next) = mpsc::unbounded_channel();
     let sound = Arc::<AtomicUsize>::default();
+    let pointer = Pointer::default();
     let pictures = Pictures {
         next,
         sound: sound.clone(),
+        pointer: pointer.clone(),
         handed: Vec::new(),
     };
-    (Give { to, sound }, pictures)
+    let give = Give { to, sound, pointer };
+    (give, pictures)
 }
 
 /// All pictures that are there, or the next one: for each a byte, 1 if it needs none before it,
-/// four for its length, and H.264. Sound comes among them, with 2 for the byte. Asking again says that the page has dealt with the last ones.
+/// four for its length, and H.264. Sound comes among them, with 2 for the byte, and the place of the pointer over there, with 3. Asking again says that the page has dealt with the last ones.
 /// Nothing at all means that it is over.
 #[tauri::command]
 pub async fn screen_next(window: WebviewWindow, app: State<'_, App>) -> Reply<Response> {
@@ -538,6 +584,10 @@ pub async fn screen_next(window: WebviewWindow, app: State<'_, App>) -> Reply<Re
                 pictures.sound.fetch_sub(sound.len(), Ordering::SeqCst);
                 (2, sound)
             }
+            Piece::Pointer => (
+                3,
+                pictures.pointer.lock().unwrap().take().unwrap_or_default(),
+            ),
             Piece::Picture(frame, taken) => {
                 pictures.handed.push(taken);
                 (frame.key.into(), frame.data)
@@ -590,13 +640,14 @@ pub fn control_leave(app: State<'_, App>) {
     }
 }
 
-/// Answer a computer that asked. A yes without the permission leaves the question open and
+/// Answer a computer that asked. With `watch` it may only see the screen. A yes without the permission leaves the question open and
 /// returns what is missing.
 #[tauri::command]
 pub async fn control_answer(
     app: State<'_, App>,
     id: u64,
     allow: bool,
+    watch: bool,
     prompt: bool,
 ) -> Reply<Option<Permission>> {
     let asked = app
@@ -606,14 +657,21 @@ pub async fn control_answer(
         .asking(id)
         .map(|asked| asked.screen);
     if let (true, Some(screen)) = (allow, asked) {
-        if let Some(permission) = missing(prompt)? {
+        // Watching takes no more than the screen.
+        let missing = if watch { None } else { missing(prompt)? };
+        if let Some(permission) = missing {
             return Ok(Some(permission));
         }
         if let Some(permission) = screen.then(|| missing_screen(prompt)).flatten() {
             return Ok(Some(permission));
         }
     }
-    if app.control.lock().unwrap().answer(id, allow) || !allow {
+    let leave = match (allow, watch) {
+        (false, _) => Leave::Nothing,
+        (true, true) => Leave::Watch,
+        (true, false) => Leave::Control,
+    };
+    if app.control.lock().unwrap().answer(id, leave) || !allow {
         Ok(None)
     } else {
         Err("The other computer is no longer asking.".into())
@@ -640,6 +698,9 @@ pub fn hide(handle: &AppHandle, peer: &str, on: bool) -> Reply<()> {
         .as_mut()
         .filter(|hosted| hosted.peer == peer && hosted.screen)
         .ok_or("look at its screen first")?;
+    if hosted.only {
+        return Err("this computer may only watch".into());
+    }
     if !on {
         hosted.hidden = None;
     } else if hosted.hidden.is_none() {
@@ -718,7 +779,7 @@ mod live {
     use nexus_control::Side;
     use nexus_core::history::What;
     use nexus_platform::{come_back, screen_locked, Capture, EdgeWatch, SystemInjector};
-    use nexus_transport::control::{self, Pictures, Turn, Way};
+    use nexus_transport::control::{self, Pictures, Way};
     use tauri::{async_runtime::spawn, Manager};
     /// About a second of the fastest mice. More than this waiting means the other side hangs.
     const QUEUE: usize = 1024;
@@ -782,9 +843,13 @@ mod live {
                         now.displays = (count, extra);
                     };
                 }
-                Turn::Picture(frame, taken) => give.picture(frame, taken),
-                Turn::Sound(sound) => give.sound(sound),
-                Turn::Back { .. } => {}
+                Turn::Watching => {
+                    let app = handle.state::<App>();
+                    if let Some(now) = &mut app.control.lock().unwrap().outgoing {
+                        now.watching = true;
+                    };
+                }
+                turn => give.turn(turn),
             };
             let work = async {
                 match control::drive(&connection, Way::Screen(view), inbox, show).await {
@@ -823,6 +888,7 @@ mod live {
             place,
             input,
             displays: (0, false),
+            watching: false,
             pictures: None,
             view: None,
             second: None,
@@ -959,7 +1025,7 @@ mod live {
                         Err(_) => watching = Some(watch()),
                     }
                 }
-                News::Turn(Turn::Displays(..) | Turn::Picture(..) | Turn::Sound(_)) => {}
+                News::Turn(_) => {}
                 News::Ended(why) => return why,
             }
             mark(handle, id, captured.is_some());
@@ -997,6 +1063,7 @@ mod live {
             extra: nexus_platform::can_add_display(),
             quality: Box::new(move |part| same.quality(part)),
             sound,
+            pointer: Box::new(nexus_platform::pointer_on),
         })
     }
 
@@ -1007,6 +1074,8 @@ mod live {
         peer: &'a str,
         /// The other computer was let in.
         began: AtomicBool,
+        /// But only to watch.
+        only: AtomicBool,
     }
     impl Drop for Tidy<'_> {
         fn drop(&mut self) {
@@ -1017,7 +1086,12 @@ mod live {
                 state.hosted.take_if(|hosted| hosted.id == self.id);
             }
             if self.began.load(Ordering::SeqCst) {
-                history::note(self.handle, self.peer, What::Ended);
+                let what = if self.only.load(Ordering::SeqCst) {
+                    What::Unwatched
+                } else {
+                    What::Ended
+                };
+                history::note(self.handle, self.peer, what);
             }
         }
     }
@@ -1084,6 +1158,7 @@ mod live {
             id,
             peer,
             began: AtomicBool::new(false),
+            only: AtomicBool::new(false),
         };
         let (stop, stopped) = oneshot::channel::<()>();
         // Runs only once the other computer has asked.
@@ -1094,7 +1169,7 @@ mod live {
             let ready = matches!(missing(false), Ok(None))
                 && (!wish.screen || missing_screen(false).is_none());
             if ready && trust::unattended(peer) && !app.control.lock().unwrap().was_stopped(peer) {
-                return true;
+                return Leave::Control;
             }
             let (answer, answered) = oneshot::channel();
             let peer = peer.to_owned();
@@ -1105,7 +1180,9 @@ mod live {
                 answer,
             });
             show(handle);
-            answered.await.unwrap_or(false)
+            let leave = answered.await.unwrap_or_default();
+            tidy.only.store(leave == Leave::Watch, Ordering::SeqCst);
+            leave
         };
         let allowed = || {
             trust::get(peer).is_ok()
@@ -1122,7 +1199,10 @@ mod live {
         let injector = || {
             let screen = watched.load(Ordering::SeqCst);
             tidy.began.store(true, Ordering::SeqCst);
-            let what = if screen {
+            let only = tidy.only.load(Ordering::SeqCst);
+            let what = if only {
+                What::Seeing
+            } else if screen {
                 What::Watching
             } else {
                 What::Controlling
@@ -1130,11 +1210,16 @@ mod live {
             history::note(handle, peer, what);
             let peer = peer.to_owned();
             // The pointer is here from the start.
-            presence.arrive();
+            if only {
+                presence.appear();
+            } else {
+                presence.arrive();
+            }
             app.control.lock().unwrap().hosted = Some(Hosted {
                 id,
                 peer,
                 screen,
+                only,
                 presence: presence.clone(),
                 hidden: None,
                 stop,
@@ -1206,10 +1291,10 @@ mod tests {
             screen: false,
             answer,
         });
-        assert!(!state.answer(1, true));
+        assert!(!state.answer(1, Leave::Watch));
         assert!(state.asking(2).is_some() && answered.try_recv().is_err());
-        assert!(state.answer(2, true));
-        assert_eq!(answered.try_recv(), Ok(true));
-        assert!(!state.answer(2, true));
+        assert!(state.answer(2, Leave::Watch));
+        assert_eq!(answered.try_recv(), Ok(Leave::Watch));
+        assert!(!state.answer(2, Leave::Control));
     }
 }

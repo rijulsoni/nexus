@@ -46,7 +46,7 @@ const LONGEST_SEARCH: usize = 200;
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6")]
+    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -64,6 +64,9 @@ enum Question {
     /// For whoever is there.
     #[prost(string, tag = "6")]
     Message(String),
+    /// Files that will be offered with a key belong into this folder.
+    #[prost(message, tag = "7")]
+    Place(Place),
 }
 /// Files and folders whose names have all these words, in any order.
 #[derive(Clone, PartialEq, Message)]
@@ -73,6 +76,13 @@ struct Sought {
     folder: String,
     #[prost(string, tag = "2")]
     words: String,
+}
+#[derive(Clone, PartialEq, Message)]
+struct Place {
+    #[prost(bytes = "vec", tag = "1")]
+    key: Vec<u8>,
+    #[prost(string, tag = "2")]
+    folder: String,
 }
 /// Files and folders that should be offered with this key.
 #[derive(Clone, PartialEq, Message)]
@@ -86,10 +96,17 @@ pub struct Wanted {
 impl Wanted {
     /// With a new key.
     pub fn new(paths: Vec<String>) -> Said<Self> {
-        let mut key = vec![0; 16];
-        getrandom::fill(&mut key).map_err(|error| error.to_string())?;
-        Ok(Self { key, paths })
+        Ok(Self {
+            key: new_key()?,
+            paths,
+        })
     }
+}
+/// For files that both sides have to recognise.
+pub fn new_key() -> Said<Vec<u8>> {
+    let mut key = vec![0; 16];
+    getrandom::fill(&mut key).map_err(|error| error.to_string())?;
+    Ok(key)
 }
 
 /// What is in a folder.
@@ -174,7 +191,7 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, L, S, G, P, M> {
+pub struct Answers<A, L, S, G, F, P, M> {
     /// Says why the other computer may not ask.
     pub allowed: A,
     /// It looks into a folder now.
@@ -183,6 +200,8 @@ pub struct Answers<A, L, S, G, P, M> {
     pub start: S,
     /// Offers it the files that it wants.
     pub give: G,
+    /// Files with this key belong into this folder, which exists.
+    pub place: F,
     pub obey: P,
     /// Shows a message. It decides itself who may write.
     pub message: M,
@@ -332,6 +351,16 @@ impl Browsing {
             .map(drop)
     }
 
+    /// Says that the files which are offered next with this key belong into this folder.
+    pub async fn place(&self, connection: &Connection, folder: &str, key: Vec<u8>) -> Said<()> {
+        let place = Place {
+            key,
+            folder: folder.into(),
+        };
+        let placed = self.ask(connection, Question::Place(place)).await;
+        placed.map(drop).map_err(newer)
+    }
+
     /// Tells the other computer to do this.
     pub async fn order(&self, connection: &Connection, order: Order) -> Said<()> {
         let done = self.ask(connection, Question::Order(order.number())).await;
@@ -349,6 +378,7 @@ impl Browsing {
             impl FnOnce(),
             impl FnOnce() -> Vec<(String, PathBuf)> + Send + 'static,
             impl FnOnce(Vec<PathBuf>, Vec<u8>) -> G,
+            impl FnOnce(PathBuf, Vec<u8>),
             impl FnOnce(Order) -> Said<()>,
             impl FnOnce(String) -> Said<()>,
         >,
@@ -358,6 +388,7 @@ impl Browsing {
             looked,
             start,
             give,
+            place,
             obey,
             message,
         } = answers;
@@ -421,6 +452,22 @@ impl Browsing {
                     let paths: Said<Vec<_>> =
                         wanted.paths.iter().map(|path| absolute(path)).collect();
                     give(paths?, wanted.key).await.map(|()| None)
+                }
+                Some(Question::Place(wanted)) => {
+                    if wanted.key.len() != 16 {
+                        return Err(UNKNOWN.into());
+                    }
+                    let folder = absolute(&wanted.folder)?;
+                    let there = folder.clone();
+                    let looking = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        there.is_dir()
+                    });
+                    if !looking.await.map_err(|error| error.to_string())? {
+                        return Err("there is no such folder".into());
+                    }
+                    place(folder, wanted.key);
+                    Ok(None)
                 }
                 Some(Question::Order(number)) => {
                     obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
@@ -754,11 +801,12 @@ mod tests {
         let given = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(Mutex::new(Vec::new()));
         let written = Arc::new(Mutex::new(Vec::new()));
+        let placed = Arc::new(Mutex::new(Vec::new()));
         let here = Browsing::default();
         for (connection, browsing) in [(near.clone(), here.clone()), (far, Browsing::default())] {
             let (open, given, did) = (open.clone(), given.clone(), done.clone());
             let start = folder.0.clone();
-            let texts = written.clone();
+            let (texts, places) = (written.clone(), placed.clone());
             tokio::spawn(async move {
                 while let Ok(mut rx) = connection.accept_uni().await {
                     let mut kind = [0];
@@ -789,6 +837,7 @@ mod tests {
                         looked: || {},
                         start,
                         give,
+                        place: |folder, key| places.lock().unwrap().push((folder, key)),
                         obey,
                         message,
                     };
@@ -813,6 +862,10 @@ mod tests {
             .is_err());
         assert!(done.lock().unwrap().is_empty());
 
+        let inbox = folder.0.join("Trip");
+        let inbox = inbox.to_str().unwrap();
+        assert!(here.place(&near, inbox, vec![8; 16]).await.is_err());
+        assert!(placed.lock().unwrap().is_empty());
         assert!(here.search(&near, "", "b").await.is_err());
         // Writing is no question about this computer, so it has its own rules.
         let text = here.write(&near, " two\n\u{202e}lines\u{7} ").await;
@@ -845,6 +898,15 @@ mod tests {
         here.want(&near, wanted(&[file])).await.unwrap();
         let expected = (vec![PathBuf::from(file)], vec![7; 16]);
         assert_eq!(*given.lock().unwrap(), [expected]);
+        // Only a folder that is there, by its whole name.
+        for wrong in ["Trip", file, "", &format!("{inbox}/none")] {
+            assert!(here.place(&near, wrong, vec![8; 16]).await.is_err());
+        }
+        assert!(here.place(&near, inbox, vec![8; 3]).await.is_err());
+        assert!(placed.lock().unwrap().is_empty());
+        here.place(&near, inbox, vec![8; 16]).await.unwrap();
+        let expected = (PathBuf::from(inbox), vec![8; 16]);
+        assert_eq!(*placed.lock().unwrap(), [expected]);
         for order in Order::ALL {
             let expected = match order {
                 Order::Power(Power::Sleep) => Err("it cannot sleep".into()),

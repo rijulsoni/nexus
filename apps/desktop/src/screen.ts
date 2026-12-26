@@ -73,6 +73,27 @@ export function place(canvas: HTMLCanvasElement) {
     left: from(width - w, w, part.x),
     top: from(height - h, h, part.y),
   });
+  mark(canvas);
+}
+
+/** What shows the pointer of the other computer, and where it is there, both from 0 to 1. */
+const marks = new WeakMap<HTMLCanvasElement, { drawn: HTMLElement; x: number; y: number }>();
+function mark(canvas: HTMLCanvasElement) {
+  const at = marks.get(canvas);
+  if (!at) return;
+  const { left, top, width, height } = canvas.style;
+  Object.assign(at.drawn.style, {
+    left: `calc(${left} + ${width} * ${at.x})`,
+    top: `calc(${top} + ${height} * ${at.y})`,
+  });
+}
+/** Shows it where `place` says, as it comes with `POINTER`. Nothing hides it. */
+export function pointAt(canvas: HTMLCanvasElement, drawn: HTMLElement, place: Uint8Array) {
+  drawn.hidden = place.length !== 4;
+  if (drawn.hidden) return;
+  const parts = new DataView(place.buffer, place.byteOffset, 4);
+  marks.set(canvas, { drawn, x: parts.getUint16(0) / 65535, y: parts.getUint16(2) / 65535 });
+  mark(canvas);
 }
 
 /** How near to an edge the pointer moves an enlarged picture, as a part of the window. */

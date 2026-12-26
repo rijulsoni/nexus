@@ -327,6 +327,20 @@ pub(crate) fn pointer_now() -> (Option<(f64, f64)>, bool) {
     (location().ok().map(|at| (at.x, at.y)), down)
 }
 
+/// Where the pointer is on the display that a viewer means with this number, both from 0 to 1.
+pub fn pointer_on(number: u8) -> Option<(f64, f64)> {
+    let area = bounds(numbered(number)?);
+    let at = location().ok()?;
+    share_of(at, area)
+}
+fn share_of(at: Point, area: Rect) -> Option<(f64, f64)> {
+    let (x, y) = (
+        (at.x - area.origin.x) / area.width,
+        (at.y - area.origin.y) / area.height,
+    );
+    ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
+}
+
 pub(crate) fn place_pointer(x: f64, y: f64) {
     // SAFETY: plain values. macOS ignores the mouse for a moment after the first call, unless
     // the second one follows.
@@ -503,6 +517,19 @@ mod tests {
             assert_eq!(mac.pointer().unwrap(), Point { x, y });
             assert_eq!(mac.edge(side), None);
         }
+    }
+
+    #[test]
+    fn the_pointer_is_told_only_for_its_display() {
+        let area = Rect {
+            origin: Point { x: 100., y: -50. },
+            width: 200.,
+            height: 100.,
+        };
+        let told = |x, y| share_of(Point { x, y }, area);
+        assert_eq!(told(150., 0.), Some((0.25, 0.5)));
+        assert_eq!(told(99., 0.), None);
+        assert_eq!(told(150., 51.), None);
     }
 
     #[test]

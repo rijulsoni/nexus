@@ -21,7 +21,7 @@ NEXUS remembers both and goes on by itself the next time it starts. **Disconnect
 
 ## See and use its screen
 
-Press **View screen**, and **Allow** on the other computer. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
+Press **View screen**, and **Allow** on the other computer. **Only watch** there lets this computer see the screen and the pointer but do nothing, for showing something to somebody. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
 
 - **Full screen** or F11 fills your screen. At the top edge a small bar leads back.
 - **Next display** shows the next display of that computer.
@@ -38,6 +38,8 @@ Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and m
 ## Files and copied things
 
 **Files** sends files or shows the folders of the other computer. What arrives is in Downloads, marked as coming from elsewhere, so the system may warn before it opens a program. **Share clipboard**, on at both, passes on what you copy. It is off again after each start.
+
+With a folder of the other computer open in **Files**, **Send files here** puts files into that folder instead of Downloads. Nothing there is replaced. Both computers need a version that knows this.
 
 **Search by name** in **Files** looks in the folder that is shown and all inside it, or in all the usual folders at the beginning. Hidden files are left out.
 

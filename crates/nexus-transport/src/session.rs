@@ -586,7 +586,7 @@ mod tests {
             let served = serve_control(
                 to,
                 &owner,
-                async |_| true,
+                async |_| crate::control::Leave::Control,
                 || true,
                 forever,
                 deny,

@@ -39,10 +39,18 @@ struct Now {
     saved: Option<PathBuf>,
     /// Files that someone here asked another computer for: the key, whose, and when.
     wanted: Vec<(Vec<u8>, String, Instant)>,
+    /// Files that another computer is about to send, and the folder that it chose for them.
+    placed: Vec<Placed>,
     /// Counts what was copied here, so that only the latest is sent on.
     copies: u64,
     /// The computer whose screen fills the window, so files dropped there are for it.
     aim: Option<String>,
+}
+struct Placed {
+    key: Vec<u8>,
+    peer: String,
+    folder: PathBuf,
+    at: Instant,
 }
 struct Asked {
     id: u64,
@@ -54,6 +62,8 @@ struct Moving {
     peer: String,
     /// For the clipboard.
     copied: bool,
+    /// What the folder is called that they arrive in, if it is not Downloads.
+    folder: Option<String>,
     /// Absent until the other side agreed.
     progress: Option<Progress>,
     /// The connection broke, and they go on over the next one.
@@ -69,6 +79,7 @@ impl Moving {
         Self {
             peer: peer.to_owned(),
             copied,
+            folder: None,
             progress: None,
             paused: false,
             key: Vec::new(),
@@ -84,6 +95,8 @@ struct Ended {
     /// They are not in Downloads but can be pasted.
     copied: bool,
     count: usize,
+    /// What the folder is called that they arrived in, if it is not Downloads.
+    folder: Option<String>,
     error: Option<String>,
 }
 
@@ -139,6 +152,28 @@ impl Files {
         };
         let found = now.wanted.iter().position(ours);
         found.map(|at| now.wanted.remove(at)).is_some()
+    }
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn place(&self, peer: &str, folder: PathBuf, key: Vec<u8>) {
+        let mut now = self.now();
+        now.placed.retain(|one| one.at.elapsed() < ON_ITS_WAY);
+        // One computer sends one lot at a time.
+        now.placed.retain(|one| one.peer != peer);
+        now.placed.push(Placed {
+            key,
+            peer: peer.to_owned(),
+            folder,
+            at: Instant::now(),
+        });
+    }
+    /// The folder that this computer chose for files with that key, if it did. Holds only once.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+    fn placed(&self, peer: &str, key: &[u8]) -> Option<PathBuf> {
+        let mut now = self.now();
+        let ours =
+            |one: &Placed| one.key == key && one.peer == peer && one.at.elapsed() < ON_ITS_WAY;
+        let at = now.placed.iter().position(ours)?;
+        Some(now.placed.remove(at).folder)
     }
 }
 
@@ -309,6 +344,7 @@ pub fn asked(
             looked: || history::looked(&handle, &peer),
             start,
             give,
+            place: |folder, key| app.files.place(&peer, folder, key),
             obey: |order| {
                 use nexus_phone::Power;
                 let (done, what) = match order {
@@ -399,23 +435,56 @@ pub async fn files_send(
 ) -> Reply<()> {
     app.connection(&fingerprint)
         .ok_or("Connect the computers first.")?;
+    match choose(&window).await? {
+        Some(paths) => send(window.app_handle(), fingerprint, paths),
+        None => Ok(()),
+    }
+}
+/// The same, but into a folder of that computer, which has to let this one look there. False if
+/// nothing was chosen.
+#[tauri::command]
+pub async fn files_put(
+    window: tauri::WebviewWindow,
+    app: State<'_, App>,
+    fingerprint: String,
+    folder: String,
+) -> Reply<bool> {
+    let Some(paths) = choose(&window).await? else {
+        return Ok(false);
+    };
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    if app.files.now().outgoing.is_some() {
+        return Err("Wait until the other files are sent.".into());
+    }
+    let sent = names_of(&paths);
+    let key = nexus_transport::browse::new_key()?;
+    let mut parcel = Parcel::wanted(paths, key.clone());
+    // First, because the other computer does not wait long for them.
+    parcel.find().await?;
+    app.files.browsing.place(&connection, &folder, key).await?;
+    send_parcel(window.app_handle(), fingerprint, parcel, Some(sent))?;
+    Ok(true)
+}
+async fn choose(window: &tauri::WebviewWindow) -> Reply<Option<Vec<PathBuf>>> {
     let (done, chosen) = oneshot::channel();
     window
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(window)
         .set_title("Send files")
         .pick_files(move |files| {
             let _ = done.send(files);
         });
     let Ok(Some(files)) = chosen.await else {
-        return Ok(());
+        return Ok(None);
     };
-    let paths = files
+    files
         .into_iter()
         .map(|file| file.into_path().map_err(text))
-        .collect::<Reply<Vec<_>>>()?;
-    send(window.app_handle(), fingerprint, paths)
+        .collect::<Reply<Vec<_>>>()
+        .map(Some)
 }
 
 /// Files that are dropped on the window from now on are for that computer, or nobody in particular.
@@ -537,6 +606,7 @@ async fn move_out(
         peer,
         incoming: false,
         copied,
+        folder: None,
         count: result.as_ref().map_or(0, |count| *count),
         error: result.err(),
     });
@@ -688,9 +758,10 @@ pub fn arrived(
         if offer.copied {
             return arrived_copied(&handle, peer, offer).await;
         }
-        let folder = handle.path().download_dir();
         let files = offer.files.clone();
         let (key, again) = (offer.key.clone(), offer.again);
+        let placed = app.files.placed(&peer, &key);
+        // What goes on was begun by a task that knows the folder, and nobody else does.
         let (stop, stopped) = oneshot::channel();
         // One at a time, so that nobody is flooded with questions.
         let turn = if again {
@@ -731,11 +802,19 @@ pub fn arrived(
                 moving.progress = Some(progress);
             }
         };
-        let folder = folder.unwrap_or_else(|_| std::env::temp_dir());
+        let downloads = || handle.path().download_dir();
+        let folder = placed
+            .clone()
+            .or_else(|| downloads().ok())
+            .unwrap_or_else(std::env::temp_dir);
         let stop = until(stopped);
         tokio::pin!(stop);
         let mut result = offer.receive(&folder, decide, tell, &mut stop).await;
         let Some(id) = turn else { return };
+        if let (Some(folder), Some(moving)) = (&placed, &mut app.files.now().incoming) {
+            let name = folder.file_name().unwrap_or(folder.as_os_str());
+            moving.folder = Some(name.to_string_lossy().into_owned());
+        }
         if result.is_err() && app.files.transfers.waits(&key) {
             match wait_for_more(&app.files, &key, id, stop).await {
                 Some(reason) => result = Err(reason),
@@ -746,11 +825,8 @@ pub fn arrived(
         let mut now = app.files.now();
         now.asked.take_if(|asked| asked.id == id);
         // Without progress it never began, and who said no here knows that.
-        let began = now
-            .incoming
-            .take()
-            .is_some_and(|moving| moving.progress.is_some());
-        if began {
+        let moving = now.incoming.take();
+        if let Some(moving) = moving.filter(|moving| moving.progress.is_some()) {
             if let Ok(paths) = &result {
                 now.saved = paths.last().cloned();
                 let got = Names::new(names(&files));
@@ -760,6 +836,7 @@ pub fn arrived(
                 peer,
                 incoming: true,
                 copied: false,
+                folder: moving.folder,
                 count: files.len(),
                 error: result.err(),
             });
@@ -922,6 +999,7 @@ async fn arrived_copied(handle: &AppHandle, peer: String, offer: Offered) {
             peer,
             incoming: true,
             copied: true,
+            folder: None,
             count,
             error: result.err(),
         });
@@ -957,6 +1035,22 @@ mod tests {
         files.want("a", b"two");
         files.now().wanted[0].2 -= ON_ITS_WAY;
         assert!(!files.is_wanted("a", b"two"));
+    }
+
+    #[test]
+    fn files_go_into_the_folder_that_their_sender_chose() {
+        let files = Files::default();
+        let folder = |name: &str| PathBuf::from(name);
+        files.place("a", folder("/one"), b"one".to_vec());
+        files.place("b", folder("/two"), b"two".to_vec());
+        assert_eq!(files.placed("b", b"one"), None);
+        assert_eq!(files.placed("a", b"one"), Some(folder("/one")));
+        assert_eq!(files.placed("a", b"one"), None);
+        // A new choice takes the place of one that was never used.
+        files.place("b", folder("/three"), b"three".to_vec());
+        assert_eq!(files.placed("b", b"two"), None);
+        files.now().placed[0].at -= ON_ITS_WAY;
+        assert_eq!(files.placed("b", b"three"), None);
     }
 
     #[test]

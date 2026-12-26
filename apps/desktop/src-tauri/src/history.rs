@@ -89,6 +89,7 @@ fn now() -> u64 {
 pub fn note(handle: &AppHandle, peer: &str, what: What) {
     match what {
         What::Watching => prefs::tell(handle, peer, prefs::News::Watching),
+        What::Seeing => prefs::tell(handle, peer, prefs::News::Seeing),
         What::Controlling => prefs::tell(handle, peer, prefs::News::Controlling),
         _ => {}
     }

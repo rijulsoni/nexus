@@ -23,12 +23,12 @@ const battery = { percent: Number(there.get("battery") ?? 82), plugged: !there.h
 // Sample history, from now back to two days ago.
 const ago = (minutes: number, kind: string, names?: string[], count = names?.length) => ({ at: Math.floor(Date.now() / 1000) - minutes * 60, peer: hex(11), name: "Old name", kind, names, count });
 const byPhone = (minutes: number, kind: string, names?: string[]) => ({ ...ago(minutes, kind, names), peer: "phone:Pixel 9", name: "Pixel 9" });
-let past = empty ? [] : [byPhone(0, "unwatched"), byPhone(0, "got", ["IMG_2041.jpg"]), byPhone(0, "watching"), byPhone(1, "connected"), ago(1, "ended"), ago(9, "took", ["Invoices 2026", "A very long name of a presentation that does not fit into one line of this window at all, really.pptx"], 7), ago(12, "looked"), ago(20, "watching"), ago(21, "connected"), ago(1500, "disconnected"), ago(1510, "got", ["Plan.pdf"]), ago(2900, "restarted")];
+let past = empty ? [] : [byPhone(0, "unwatched"), byPhone(0, "got", ["IMG_2041.jpg"]), byPhone(0, "watching"), byPhone(1, "connected"), ago(1, "seeing"), ago(1, "ended"), ago(9, "took", ["Invoices 2026", "A very long name of a presentation that does not fit into one line of this window at all, really.pptx"], 7), ago(12, "looked"), ago(20, "watching"), ago(21, "connected"), ago(1500, "disconnected"), ago(1510, "got", ["Plan.pdf"]), ago(2900, "restarted")];
 const about = { battery, version: there.get("version"), system: there.get("version") === "silent" ? null : (there.get("there") ?? "windows") };
 let allowed = 0;
 let phone: { kind: string; limited?: boolean; split?: boolean; link?: string; phone?: string | null; watching?: boolean; received?: string | null; sending?: object | null; sent?: object | null } = { kind: "off" };
 // Sample control: the other computer agrees after a moment. ?asked opens with its question.
-let control: { supported: boolean; asked: object | null; hosted: string | null; watched: boolean; outgoing: object | null; note: object | null } = {
+let control: { supported: boolean; asked: object | null; hosted: string | null; watched: boolean; only?: boolean; outgoing: object | null; note: object | null } = {
   supported: true, asked: new URLSearchParams(location.search).has("asked") ? { id: 1, peer: hex(11), screen: new URLSearchParams(location.search).get("asked") === "screen" } : null, hosted: null, watched: false, outgoing: null, note: null,
 };
 // Sample copied text: macOS asks until settings were opened, the other computer joins later.
@@ -81,7 +81,18 @@ export async function screen(peer: string, room: Room, quality: Quality, quiet: 
   control = { ...control, note: null, outgoing: { peer, granted: false, driving: false, screen: true } };
   await wait(1500);
   if (!control.outgoing) return;
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: new URLSearchParams(location.search).has("single") ? 1 : 2, extra: driver !== false } };
+  const only = new URLSearchParams(location.search).has("watching");
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: new URLSearchParams(location.search).has("single") ? 1 : 2, extra: driver !== false && !only, watching: only } };
+  // ?watching is a computer that only lets itself be seen. Its pointer goes round.
+  let turn = 0;
+  const round = only ? setInterval(() => {
+    const message = new Uint8Array(5);
+    message[0] = 3;
+    const place = new DataView(message.buffer, 1);
+    place.setUint16(0, 32767 + Math.cos((turn += 0.05)) * 9000);
+    place.setUint16(2, 32767 + Math.sin(turn) * 15000);
+    void onPicture(message);
+  }, 20) : undefined;
   // A quiet hum, ten milliseconds at a time.
   const hum = setInterval(() => {
     const message = new Uint8Array(1 + 480 * 4);
@@ -98,6 +109,7 @@ export async function screen(peer: string, room: Room, quality: Quality, quiet: 
   };
   await draw(onPicture, 800, () => control.outgoing !== null);
   clearInterval(hum);
+  clearInterval(round);
 }
 async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height: number, on: () => boolean) {
   const canvas = new OffscreenCanvas(1280, height);
@@ -281,7 +293,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return;
     case "control_answer":
       if (args.allow && (!allowed || Date.now() < allowed)) return { limited: false, split: true };
-      control = { ...control, asked: null, hosted: args.allow ? hex(11) : null };
+      control = { ...control, asked: null, hosted: args.allow ? hex(11) : null, watched: true, only: Boolean(args.watch) };
       return null;
     case "control_stop":
       control = { ...control, hosted: null };
@@ -309,6 +321,11 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       return;
     case "files_send":
       return moveFiles("outgoing", args.fingerprint);
+    case "files_put":
+      ((window as unknown as { put?: unknown[] }).put ??= []).push(args.folder);
+      await new Promise((done) => setTimeout(done, 150));
+      moveFiles("outgoing", args.fingerprint);
+      return true;
     case "screenshot_save":
     case "recording_add":
       ((window as unknown as { saved?: unknown[] }).saved ??= []).push(args.bytes);

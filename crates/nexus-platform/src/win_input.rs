@@ -132,6 +132,18 @@ pub(crate) fn pointer_now() -> (Option<(f64, f64)>, bool) {
     (pointer().ok(), down)
 }
 
+/// Where the pointer is on the display that a viewer means with this number, both from 0 to 1.
+pub fn pointer_on(number: u8) -> Option<(f64, f64)> {
+    let (left, top) = numbered(number)?;
+    let Area([_, _, right, bottom]) = display_at(left, top)?;
+    let (x, y) = pointer().ok()?;
+    let (x, y) = (
+        (x - left) / (f64::from(right) - left),
+        (y - top) / (f64::from(bottom) - top),
+    );
+    ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
+}
+
 pub(crate) fn place_pointer(x: f64, y: f64) {
     // SAFETY: plain values.
     unsafe { SetCursorPos(x as i32, y as i32) };

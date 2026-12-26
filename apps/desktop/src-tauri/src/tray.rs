@@ -21,12 +21,18 @@ struct Use {
     id: &'static str,
 }
 
-/// What is in use, by the names people gave. `outgoing` also says whether the pointer is there.
-fn uses(hosted: Option<&str>, outgoing: Option<(&str, bool)>, phone: Option<&str>) -> Vec<Use> {
+/// What is in use, by the names people gave. `hosted` also says whether it only watches, and
+/// `outgoing` whether the pointer is there.
+fn uses(
+    hosted: Option<(&str, bool)>,
+    outgoing: Option<(&str, bool)>,
+    phone: Option<&str>,
+) -> Vec<Use> {
     let mut uses = Vec::new();
-    if let Some(name) = hosted {
+    if let Some((name, only)) = hosted {
+        let does = if only { "sees" } else { "is controlling" };
         uses.push(Use {
-            text: format!("{} is controlling this computer", clean(name)),
+            text: format!("{} {does} this computer", clean(name)),
             stop: "Stop",
             id: "stop-hosted",
         });
@@ -135,7 +141,11 @@ async fn current(handle: &AppHandle) -> Vec<Use> {
         .await
         .as_ref()
         .and_then(|remote| remote.phone());
-    let (hosted, outgoing) = app.control.lock().unwrap().in_use();
+    let (hosted, outgoing, only) = {
+        let state = app.control.lock().unwrap();
+        let (hosted, outgoing) = state.in_use();
+        (hosted, outgoing, state.only_watched())
+    };
     let names = app.names.lock().unwrap();
     let name = |peer: &String| names.get(peer).cloned().unwrap_or_default();
     let (hosted, outgoing) = (
@@ -145,7 +155,7 @@ async fn current(handle: &AppHandle) -> Vec<Use> {
             .map(|(peer, driving)| (name(peer), *driving)),
     );
     uses(
-        hosted.as_deref(),
+        hosted.as_deref().map(|name| (name, only)),
         outgoing.as_ref().map(|(name, driving)| (&**name, *driving)),
         phone.as_deref(),
     )
@@ -194,7 +204,7 @@ mod tests {
     #[test]
     fn everything_in_use_is_named_and_can_be_stopped() {
         assert!(uses(None, None, None).is_empty());
-        let all = uses(Some("Studio"), None, Some("Tom & Ann\u{7}\n"));
+        let all = uses(Some(("Studio", false)), None, Some("Tom & Ann\u{7}\n"));
         let shown: Vec<_> = all.iter().map(|one| (&*one.text, one.id)).collect();
         assert_eq!(
             shown,
@@ -203,6 +213,8 @@ mod tests {
                 ("Tom && Ann is controlling this computer", "stop-phone"),
             ]
         );
+        let watched = uses(Some(("Studio", true)), None, None);
+        assert_eq!(watched[0].text, "Studio sees this computer");
         let text = |driving| uses(None, Some(("Studio", driving)), None)[0].text.clone();
         assert_eq!(text(true), "You are using Studio");
         assert_eq!(text(false), "Studio is ready at the edge");

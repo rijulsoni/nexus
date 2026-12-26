@@ -8,9 +8,9 @@ NEXUS connects your own computers and phone directly, without a server, an accou
 
 | | |
 | --- | --- |
-| Use another computer | Its screen in a window, with sound, mouse and keyboard. A second window for a second display, screenshots, recording, a black screen for whoever is there |
+| Use another computer | Its screen in a window, with sound, mouse and keyboard. A second window for a second display, screenshots, recording, a black screen for whoever is there. Or only watching |
 | One keyboard and mouse | The pointer goes over the edge of the screen to the other computer and back |
-| Files | Send, browse, search and fetch files and folders. A broken transfer goes on where it stopped |
+| Files | Send, browse, search and fetch files and folders, also into a folder you choose. A broken transfer goes on where it stopped |
 | One folder on both | What changes in it on one computer changes on the other. Old versions stay |
 | Messages | Write to whoever is at the other computer, or send a link to open there |
 | Clipboard | Copied text, pictures and files, while it is on at both |
@@ -22,7 +22,7 @@ The [guide](docs/guide.md) explains how to use all of it.
 ## Safety in short
 
 - Two computers are paired once by comparing a code. After that, only the paired certificates open a connection, over QUIC with TLS 1.3.
-- Someone at the other computer presses **Allow** for control and for the screen, unless that computer was told to let this one in without asking.
+- Someone at the other computer presses **Allow** for control and for the screen, or **Only watch**, unless that computer was told to let this one in without asking.
 - Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and mouse back at any time.
 - NEXUS has no telemetry and no server. Nobody outside has reviewed its security. The [threat model](docs/threat-model.md) names what is open, and [SECURITY.md](SECURITY.md) how to report a problem.
 

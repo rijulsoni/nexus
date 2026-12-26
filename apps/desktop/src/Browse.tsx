@@ -67,6 +67,19 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
     }
   }
 
+  /** The folder that is open, as a place for files from here. */
+  const into = from === undefined ? shown?.folder : undefined;
+  async function put(folder: string) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (await api.filesPut(peer, folder)) return onClose();
+    } catch (reason) {
+      setError(String(reason));
+    }
+    setBusy(false);
+  }
+
   const forbidden = error === NOT_ALLOWED;
   const searched = from !== undefined;
   const beginning = !shown?.folder && !searched;
@@ -139,14 +152,21 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
         </>
       )}
       <footer>
-        <button
-          onClick={() => {
-            onClose();
-            props.onSend();
-          }}
-        >
-          Send files there
-        </button>
+        {into && !forbidden ? (
+          <button disabled={busy} title={`They arrive in ${into}`} onClick={() => void put(into)}>
+            Send files here
+          </button>
+        ) : (
+          <button
+            title="They arrive in Downloads"
+            onClick={() => {
+              onClose();
+              props.onSend();
+            }}
+          >
+            Send files there
+          </button>
+        )}
         <span className="grow" />
         {!forbidden && (
           <button className="primary" disabled={!chosen.size || busy} title="They arrive in Downloads" onClick={() => void get()}>

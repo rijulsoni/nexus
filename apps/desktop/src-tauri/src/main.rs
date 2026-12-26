@@ -1105,6 +1105,7 @@ fn main() {
             control::screen_room,
             files::files_status,
             files::files_send,
+            files::files_put,
             files::files_aim,
             files::files_look,
             files::files_search,

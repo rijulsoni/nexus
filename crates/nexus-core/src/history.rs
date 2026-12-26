@@ -23,11 +23,14 @@ pub enum What {
     Disconnected,
     /// It sees the screen and can use it.
     Watching,
+    /// It sees the screen, and that is all.
+    Seeing,
     /// It uses the keyboard and mouse here.
     Controlling,
     /// The end of either.
     Ended,
-    /// A phone no longer sees the screen, but may still control this computer.
+    /// The end of `Seeing`. Or a phone no longer sees the screen, but may still control this
+    /// computer.
     Unwatched,
     /// It looked into folders.
     Looked,
