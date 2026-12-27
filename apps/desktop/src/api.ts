@@ -70,7 +70,7 @@ export type Control = {
   /** It would like to use this computer too. */
   wants?: boolean;
   /** `watching` if the other computer lets this one see it but not use it. `driving` while the pointer is there. Otherwise it waits here for the edge. */
-  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean; watching?: boolean; /** Someone here asked it for more. */ wishing?: boolean } | null;
+  outgoing: { peer: string; granted: boolean; driving: boolean; screen: boolean; displays?: number; extra?: boolean; second?: boolean; /** Text can be typed there, and is being typed. */ letters?: boolean; typing?: boolean; watching?: boolean; /** Someone here asked it for more. */ wishing?: boolean } | null;
   /** `passing` is set if nobody wanted the end, so that asking again may help. */
   note: { peer: string; text: string; passing?: Passing | null } | null;
 };
@@ -78,6 +78,8 @@ export type Passing = "lost" | "busy";
 export type Clip = {
   supported: boolean;
   on: boolean;
+  /** The last copies are kept here. */
+  keeping?: boolean;
   /** Why macOS keeps NEXUS from reading what is copied here. Text still arrives. */
   blocked: "asks" | "denied" | null;
   /** Connected computers that share too. */
@@ -144,8 +146,21 @@ export type Same = {
   skipped: number;
   problem: string | null;
 };
-/** `idle` is in minutes, or 0 for never. */
-export type Prefs = { notify: boolean; idle: number };
+/** `idle` is in minutes, or 0 for never. `shortcut` is a place in `KEYS`. */
+export type Prefs = { notify: boolean; idle: number; copies: boolean; shortcut: number };
+/** What opens the screen of the other computer from anywhere, on a Mac and on a PC. */
+export const KEYS = [
+  ["None", "None"],
+  ["Control + Option + N", "Ctrl + Alt + N"],
+  ["Control + Option + Space", "Ctrl + Alt + Space"],
+  ["Control + Shift + Space", "Ctrl + Shift + Space"],
+] as const;
+/** In bytes apart from the first, which is a percentage. What is not known is 0. */
+export type Health = { processor: number; memory_used: number; memory: number; disk_free: number; disk: number };
+/** `text` is how it begins, and there may be more of it. */
+export type Copy = { id: number; text: string; more: boolean };
+/** Something that a computer does later. `peer` is null for this one, and `left`, in seconds, when it waits for files. */
+export type Later = { id: number; peer: string | null; what: Power; left: number | null; failed: string | null };
 export const IDLE = [0, 5, 15, 30, 60, 120];
 export type Timing = { samples: number; p50: number; p95: number };
 
@@ -270,6 +285,28 @@ export const api = {
   screenHide: (fingerprint: string, on: boolean) => call<void>("screen_hide", { fingerprint, on }),
   /** Lock a connected computer, put it to sleep or restart it. */
   powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
+  /** How busy a connected computer is. Takes about a second. */
+  health: (fingerprint: string) => call<Health>("health", { fingerprint }),
+  laterStatus: () => call<Later[]>("later_status"),
+  /** In so many seconds, or null for when the files that are on their way have arrived. */
+  laterSet: (fingerprint: string | null, what: Power, seconds: number | null) => call<void>("later_set", { fingerprint, what, seconds }),
+  laterCancel: (id: number) => call<void>("later_cancel", { id }),
+  /** Newest first. */
+  copies: () => call<Copy[]>("copies"),
+  copiesUse: (id: number) => call<void>("copies_use", { id }),
+  copiesClear: () => call<void>("copies_clear"),
+  /** Types what is copied here on the computer whose screen is shown. False if it was stopped. */
+  screenType: () => call<boolean>("screen_type"),
+  screenTypeStop: () => call<void>("screen_type_stop"),
+  /** Someone pressed the keys from the settings, and the window is in front now. */
+  onShortcut(act: () => void): () => void {
+    if (isPreview) {
+      window.addEventListener("shortcut", act);
+      return () => window.removeEventListener("shortcut", act);
+    }
+    const stop = listen("shortcut", act);
+    return () => void stop.then((unlisten) => unlisten());
+  },
   /** What is in a folder there, or where to begin if it is empty. */
   filesLook: (fingerprint: string, folder: string) => call<Folder>("files_look", { fingerprint, folder }),
   /** Files with these words in their names, in that folder or everywhere. */
@@ -385,6 +422,11 @@ async function pictures(onPicture: (message: Uint8Array) => Promise<boolean>) {
     for (const picture of split(all)) if (!(await onPicture(picture))) return;
   }
 }
+
+/** The computer whose screen was opened last. */
+const VIEWED = "nexus.viewed";
+export const readViewed = () => localStorage.getItem(VIEWED);
+export const writeViewed = (peer: string) => localStorage.setItem(VIEWED, peer);
 
 /** The display that the second window begins with. */
 const SECOND = "nexus.second";

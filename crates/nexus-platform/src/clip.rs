@@ -116,6 +116,11 @@ mod system {
     pub fn read() -> Option<String> {
         autoreleasepool(|_| read_from(&NSPasteboard::generalPasteboard()))
     }
+    /// Also what a password manager keeps from programs that watch. Only for when the user just
+    /// asked for it.
+    pub fn read_as_asked() -> Option<String> {
+        autoreleasepool(|_| text_of(&NSPasteboard::generalPasteboard()))
+    }
 
     pub fn write(text: &str) -> Result<(), String> {
         autoreleasepool(|_| write_to(&NSPasteboard::generalPasteboard(), text))
@@ -225,6 +230,9 @@ mod system {
         if is_private(board) {
             return None;
         }
+        text_of(board)
+    }
+    pub(super) fn text_of(board: &NSPasteboard) -> Option<String> {
         // SAFETY: a constant string that AppKit sets before any of our code runs.
         let text = board.stringForType(unsafe { NSPasteboardTypeString })?;
         Some(text.to_string())
@@ -321,6 +329,11 @@ mod system {
         if is_private() {
             return None;
         }
+        read_as_asked()
+    }
+    /// Also what a password manager keeps from programs that watch. Only for when the user just
+    /// asked for it.
+    pub fn read_as_asked() -> Option<String> {
         arboard::Clipboard::new().ok()?.get_text().ok()
     }
 
@@ -331,14 +344,14 @@ mod system {
     }
 }
 
-pub use system::{access, read, write};
+pub use system::{access, read, read_as_asked, write};
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     //! On a clipboard of their own. The real one is neither read nor changed.
     use super::{
         fits,
-        system::{files_from, files_to, picture_from, picture_to, read_from, write_to},
+        system::{files_from, files_to, picture_from, picture_to, read_from, text_of, write_to},
     };
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeTIFF};
     use objc2_foundation::{ns_string, NSArray};
@@ -434,6 +447,7 @@ mod tests {
             // SAFETY: no owner is given.
             unsafe { board.addTypes_owner(&NSArray::from_slice(&[private]), None) };
             assert_eq!(read_from(&board), None);
+            assert_eq!(text_of(&board).as_deref(), Some("secret"));
         }
         write_to(&board, "plain again").unwrap();
         assert!(read_from(&board).is_some());

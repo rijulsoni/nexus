@@ -100,6 +100,8 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - Only text up to 1 MiB and pictures up to 32 MiB are shared. They are never logged, stored or shown. A picture that arrives must be a PNG of at most 50 million pixels, and is unpacked by macOS or by the `image` library before it goes on the clipboard. A picture may carry notes of the program it was copied from. The latest copy stays in memory until the next one or until sharing is turned off.
 - Copied files up to 100 MiB in all follow the same rules, and they are read from the disk and sent without a question. At the other computer they wait in the cache folder of NEXUS and never open or replace anything by themselves. Only the latest ones are kept, until the next start. So a trusted computer that shares can put files on this disk, one lot at a time.
 - On macOS, NEXUS reads the clipboard only after the user has always allowed it, apart from one read when sharing is turned on, which lets macOS ask. That text is dropped.
+- **Keep what you copy** is off at first. When it is on, the last 20 texts up to 256 KiB each stay in memory, and are never written to the disk or sent. Anyone who uses this computer, also from afar, can see them there. Texts marked as secret are left out, but not every program marks them.
+- **Type the copied text there** reads the clipboard once, when it is pressed, also a text that is marked as secret. It goes to the other computer as keys, into whatever is in front there.
 
 ### History
 
@@ -115,10 +117,11 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - The QR code carries a random 256-bit secret. It is held in memory, never written to disk, and replaced each time the feature starts. Anyone who sees the code while the feature is on can take control.
 - The connection uses `Noise_NNpsk0_25519_ChaChaPoly_SHA256` over a WebSocket on TCP port 49050. The computer uses the `snow` library. The phone uses a small handshake written for this project on top of the noble cryptography libraries. It is tested against `snow` but has had no independent review.
 - The phone can lock, sleep or restart the computer, each after a second tap. All three end its control.
-- Messages are a fixed list with size limits. A phone can open an installed app by its listed name, without arguments, but cannot name a path or run a command. It cannot ask for a file or list any.
+- Messages are a fixed list with size limits. A phone can open an installed app by its listed name, without arguments, but cannot run a command.
+- The phone can look through the folders of the signed-in user and get files from there without a question at the computer, because it can already open them with the pointer. Hidden files are not listed and paths to other computers are refused. History notes it.
 - The phone can look at the main display whenever it is connected, without another question, because it can already do everything there. The dashboard says so while it does. macOS must allow NEXUS to record the screen. Pictures have a random key of their own, sent through the Noise connection and used for one viewing. They are opened in a web view that loads nothing from the network and gets nothing else, and any piece that is changed, repeated or missing ends the viewing. Nothing is stored.
 - Files from the phone go only into Downloads, as new files. Names lose any folder, leading dot and hidden or reordering characters, an existing file is never replaced, and an unfinished file is deleted. NEXUS never opens a received file. A phone can still fill the disk, at up to 4 GB per file.
-- Files go to the phone only when someone at the computer picks them in the system dialog or drops them on the window. The WebView never sees their paths. The phone keeps them inside the app until its user opens or saves them, and cleans their names in the same way.
+- Files also go to the phone when someone at the computer picks them in the system dialog or drops them on the window. The WebView never sees their paths. The phone keeps them inside the app until its user opens or saves them, and cleans their names in the same way.
 - One phone is connected at a time, and the dashboard names it and offers Stop. A new phone with the same code replaces the old one.
 - Locking the computer disconnects the phone. The Windows check has not been tried yet, and Linux has none.
 - Held buttons are released when the phone disconnects or goes silent for six seconds.

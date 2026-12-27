@@ -7,12 +7,15 @@ mod apps;
 mod input;
 mod outbox;
 mod server;
+mod shelf;
 mod view;
 
 pub use input::{system_control, Control, ControlError};
 pub use nexus_core::Power;
 pub use outbox::{Sending, Sent};
 pub use server::{start, Computer, Did, Remote};
+use shelf::Item;
+pub use shelf::{Entry, Folder};
 pub use view::{Picture, View};
 
 use serde::{Deserialize, Serialize};
@@ -159,6 +162,18 @@ pub enum FromPhone {
     Seen,
     /// Stop showing the display.
     ScreenOff,
+    /// What is in the folder `n` of `p`, or in `p` itself without a name, or where one can begin
+    /// if both are empty. The first `from` entries are left out.
+    Look {
+        p: String,
+        n: String,
+        from: u32,
+    },
+    /// Send the file `n` of the folder `p`.
+    Take {
+        p: String,
+        n: String,
+    },
 }
 
 impl FromPhone {
@@ -171,6 +186,7 @@ impl FromPhone {
             Self::Hello { name } => name.len() <= 256,
             Self::Launch { name } => name.len() <= 512,
             Self::File { name, .. } => name.len() <= 1024,
+            Self::Look { p, n, .. } | Self::Take { p, n } => p.len() + n.len() <= MAX_TEXT,
             _ => true,
         }
     }
@@ -185,6 +201,8 @@ enum ToPhone {
         screen: bool,
         /// It knows `Power`.
         power: bool,
+        /// It knows `Look` and `Take`.
+        files: bool,
     },
     Pong,
     Clip {
@@ -224,6 +242,17 @@ enum ToPhone {
     },
     /// There are no more pictures, for this reason.
     ScreenOff {
+        s: String,
+    },
+    /// The answer to `Look`. `more` if it did not all fit into one message.
+    Folder {
+        folder: String,
+        parent: String,
+        from: u32,
+        entries: Vec<Item>,
+        more: bool,
+    },
+    NoFolder {
         s: String,
     },
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Label, type Permission, type Same, type Timing } from "./api";
+import { HealthLine } from "./Health";
 import { ControlPermission } from "./ControlDialogs";
 import { PowerLine } from "./PowerLine";
 import { SameLine } from "./SameFolder";
@@ -103,6 +104,7 @@ export function DeviceDialog(props: {
           />
         </label>
       </div>
+      {props.controllable && props.connected && <HealthLine peer={fingerprint} />}
       {props.controllable && props.connected ? <SpeedTest peer={fingerprint} /> : <div className="line">
         <span className="stack">
           <strong>Connection speed</strong>

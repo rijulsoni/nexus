@@ -14,12 +14,19 @@ pub struct Prefs {
     pub notify: bool,
     /// One of `IDLE`, or 0 for never.
     pub idle: u32,
+    /// Keep the last texts that were copied, until NEXUS ends.
+    pub copies: bool,
+    /// Which keys open the screen of another computer from anywhere, or 0 for none.
+    pub shortcut: u32,
 }
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             notify: true,
             idle: 0,
+            // Passwords may be among them.
+            copies: false,
+            shortcut: 0,
         }
     }
 }
@@ -53,6 +60,8 @@ mod tests {
         let chosen = Prefs {
             notify: false,
             idle: 15,
+            copies: true,
+            shortcut: 2,
         };
         chosen.save(&path)?;
         assert_eq!(Prefs::load(&path), chosen);
@@ -61,6 +70,7 @@ mod tests {
         std::fs::write(&path, r#"{"idle":7,"more":1}"#)?;
         let read = Prefs::load(&path);
         assert!(read.notify && read.idle().is_none());
+        assert!(!read.copies && read.shortcut == 0);
         std::fs::write(&path, "nonsense")?;
         assert_eq!(Prefs::load(&path), Prefs::default());
         std::fs::remove_dir_all(folder)

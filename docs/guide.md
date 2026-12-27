@@ -28,6 +28,9 @@ Press **View screen**, and **Allow** on the other computer. **Only watch** there
 - **More** has the rest: a screenshot, a recording, a second window for another display, an extra display, **Hide it there**, shortcuts such as the Start menu, and the quality. **Data saver** is for slow or paid connections.
 - **Zoom** in **More** enlarges the picture up to three times. Move the pointer to an edge to see the rest. **Zoom … ×** at the top shows the whole screen again. The other computer then sends more pixels, so it uses more data.
 - Drop files on the picture to send them.
+- **Type the copied text there** in **More** types what you copied here, up to 5,000 characters, for places that refuse to paste. First click where it should go. **Stop** ends it.
+
+In **Settings**, **Open the other screen from anywhere** sets keys that bring up the screen you saw last, whatever is in front. It is off at first.
 
 ## One keyboard and mouse for both
 
@@ -62,6 +65,10 @@ In the details of the other computer, press **Choose folder…** next to **Same 
 
 It is no backup. Keep one of what matters.
 
+## What you copied before
+
+Turn on **Keep what you copy** in **Settings**. **Copied texts** under **This computer** then shows the last 20, and a press copies one again. They stay in memory and are gone once NEXUS is closed. Texts that a password manager marks as secret are left out, but a password that you copy elsewhere is not.
+
 ## Messages and links
 
 **Message** writes to whoever is at the other computer. If you send a link, a button there opens it in the browser. Messages are gone once NEXUS is closed.
@@ -86,7 +93,11 @@ On that computer:
 
 From another network, such as from the office, install a private network like [Tailscale](https://tailscale.com) on both and enter the Tailscale address in the details of the computer in NEXUS. Nobody has confirmed this way with NEXUS yet.
 
-**Lock**, **Sleep** and **Restart** are in its details. After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
+**Lock**, **Sleep** and **Restart** are in its details, for now, for a time, or for when the files have arrived. For a later one, NEXUS has to stay open and connected. The main page shows what is planned and can cancel it. **Settings** has the same for locking this computer or putting it to sleep.
+
+After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
+
+**How busy it is** in the details of a connected computer shows its processor, its memory and the free space on its disk.
 
 The list of computers shows the battery of a connected laptop. While you look at its screen, a warning appears at 20% and below if it is not plugged in.
 
@@ -101,6 +112,8 @@ The list of computers shows the battery of a connected laptop. While you look at
 ## Phone
 
 Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.
+
+**More**, then **Files on the computer** shows its folders. Tap a file to get it. Then **Open** or **Save** it.
 
 ## When something does not work
 

@@ -3,8 +3,10 @@
 mod camera;
 mod clip;
 mod control;
+mod copies;
 mod files;
 mod history;
+mod later;
 mod mic;
 mod overlay;
 mod prefs;
@@ -12,6 +14,7 @@ mod record;
 mod same;
 mod talk;
 mod tray;
+mod typing;
 mod versions;
 
 use nexus_core::config::{self, Config};
@@ -67,6 +70,8 @@ struct App {
     chosen: prefs::Chosen,
     talk: talk::Talk,
     folders: same::Folders,
+    copies: copies::Copies,
+    later: later::Later,
     /// While another computer may come without being asked about.
     #[cfg(any(target_os = "macos", windows))]
     awake: Mutex<Option<nexus_platform::Awake>>,
@@ -776,6 +781,10 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
         locked: nexus_platform::screen_locked,
         show: Box::new(phone_sees),
         power,
+        look: {
+            let handle = handle.clone();
+            Arc::new(move |folder| files::for_phone(&handle, folder))
+        },
         tell: {
             let handle = handle.clone();
             Box::new(move |name, did| history::phone(&handle, name, did))
@@ -1127,6 +1136,15 @@ fn main() {
             files::files_search,
             files::files_get,
             files::power_ask,
+            files::health,
+            later::later_status,
+            later::later_set,
+            later::later_cancel,
+            copies::copies,
+            copies::copies_use,
+            copies::copies_clear,
+            typing::screen_type,
+            typing::screen_type_stop,
             files::screen_hide,
             files::files_answer,
             files::files_stop,

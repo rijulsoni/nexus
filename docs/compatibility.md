@@ -23,6 +23,8 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | Connection test | Tested on one computer | Compiled |
 | Looking for new versions | Tested with sample data | Tested with sample data |
 | Clipboard | Tested | Compiled |
+| Copied texts, typing a copied text, keys that open the screen | Tested in parts | Compiled |
+| How busy the other computer is | Tested | Compiled |
 | Camera and microphone | Tested without a real device | Tested with a camera made for the test |
 | As a webcam in other programs | Needs OBS. Not tried | Windows 11 only. Its parts are tested |
 | As a microphone in other programs | Needs a virtual cable. Not tried | Needs a virtual cable. Not tried |
@@ -31,11 +33,11 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | Search, messages, links, ending unused control | Tested | Compiled |
 | The same folder on both | Its rules are tested. Not tried between two computers | Compiled. Not tried between two computers |
 | Notifications | Not tried | Not tried |
-| Lock, sleep, restart | Not tried | Not tried |
+| Lock, sleep, restart, now or later | Not tried | Not tried |
 | Between two networks, with Tailscale or similar | Not tried | Not tried |
 
 Linux: the CLI and the shared crates build and pass their tests there. There is no keychain, control or screen. The desktop app is not built for it.
 
-Phone: used on Android with Expo Go. An iPhone has not been tried.
+Phone: used on Android with Expo Go. Its look into the computer’s folders has been tested in a browser only. An iPhone has not been tried.
 
 Not measured yet: the delay from one real screen to the other, long use for hours, and the load on slow laptops. NEXUS makes no promise about any of them. [One local measurement](../benchmarks/local-phase1.md) of the network part exists.

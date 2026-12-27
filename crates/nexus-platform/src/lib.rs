@@ -12,6 +12,10 @@ mod cards;
 pub mod clip;
 #[cfg(any(target_os = "macos", windows))]
 mod edge;
+#[cfg(any(target_os = "macos", windows))]
+mod health;
+#[cfg(any(target_os = "macos", windows))]
+pub mod hotkey;
 pub mod keys;
 #[cfg(any(target_os = "macos", windows))]
 pub mod link;
@@ -103,6 +107,8 @@ pub use awake::Awake;
 pub use battery::battery;
 #[cfg(any(target_os = "macos", windows))]
 pub use cards::cards;
+#[cfg(any(target_os = "macos", windows))]
+pub use health::{health, Health};
 
 /// How many displays are on, without one that is only for a viewer.
 #[cfg(target_os = "macos")]

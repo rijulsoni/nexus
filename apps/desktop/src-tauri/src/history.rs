@@ -133,6 +133,8 @@ pub fn phone(handle: &AppHandle, name: &str, did: Did) {
         Did::LookAway => What::Unwatched,
         Did::Send(file) => What::Got(one(file)),
         Did::Get(file) => What::Sent(one(file)),
+        Did::Take(file) => What::Took(one(file)),
+        Did::Browse => return looked(handle, &peer),
         Did::Power(Power::Lock) => What::Locked,
         Did::Power(Power::Sleep) => What::Slept,
         Did::Power(Power::Restart) => What::Restarted,

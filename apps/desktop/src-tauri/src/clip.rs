@@ -9,12 +9,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 #[derive(Default)]
 pub struct Clip {
     sharing: Sharing,
-    /// Present while sharing is on. Cleared to end the thread that watches.
+    /// Present while sharing is on or copies are kept. Cleared to end the thread that watches.
     watching: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -29,6 +29,8 @@ impl Clip {
 pub struct View {
     supported: bool,
     on: bool,
+    /// The last copies are kept here.
+    keeping: bool,
     /// Why macOS keeps this program from reading copied text: "asks" or "denied".
     blocked: Option<&'static str>,
     partners: Vec<String>,
@@ -37,10 +39,12 @@ pub struct View {
 #[tauri::command]
 pub fn clip_status(app: State<'_, App>) -> View {
     let on = app.clip.sharing.is_on();
+    let keeping = app.chosen.now().copies;
     View {
         supported: cfg!(any(target_os = "macos", windows)),
         on,
-        blocked: if on { live::blocked() } else { None },
+        keeping,
+        blocked: if on || keeping { live::blocked() } else { None },
         partners: app.clip.sharing.partners(),
     }
 }
@@ -50,22 +54,34 @@ pub fn clip_set(handle: AppHandle, app: State<'_, App>, on: bool) -> Reply<()> {
     if on && !cfg!(any(target_os = "macos", windows)) {
         return Err("Sharing the clipboard works only on macOS and Windows.".into());
     }
-    let mut watching = app.clip.watching.lock().unwrap();
-    if watching.is_some() == on {
+    if app.clip.sharing.is_on() == on {
         return Ok(());
+    }
+    app.clip.sharing.set(on);
+    if !on {
+        crate::files::forget_copy(&handle);
+    }
+    settle(&handle);
+    Ok(())
+}
+/// Watches what is copied for as long as it is shared or kept.
+pub fn settle(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let wanted = app.clip.sharing.is_on() || app.chosen.now().copies;
+    let mut watching = app.clip.watching.lock().unwrap();
+    if watching.is_some() == wanted {
+        return;
     }
     if let Some(running) = watching.take() {
         running.store(false, Ordering::SeqCst);
-        crate::files::forget_copy(&handle);
     }
-    app.clip.sharing.set(on);
-    if on {
+    if wanted {
         let run = Arc::new(AtomicBool::new(true));
         *watching = Some(run.clone());
         let sharing = app.clip.sharing.clone();
+        let handle = handle.clone();
         std::thread::spawn(move || live::watch(&handle, &sharing, &run));
     }
-    Ok(())
 }
 
 /// Open the macOS settings page where reading copied text is allowed.
@@ -105,7 +121,7 @@ mod live {
     };
     use nexus_transport::{about, clip::Copied, trust};
     use std::time::Duration;
-    use tauri::{async_runtime::spawn, Manager};
+    use tauri::async_runtime::spawn;
 
     const LOOK: Duration = Duration::from_millis(250);
 
@@ -136,17 +152,21 @@ mod live {
             if board::is_ours(version) || blocked().is_some() {
                 continue;
             }
-            files::forget_copy(handle);
+            let app = handle.state::<App>();
+            let shared = sharing.is_on();
+            if shared {
+                files::forget_copy(handle);
+            }
             // With files come their names as text and a picture of what they look like.
             if let Some(paths) = board::read_files() {
-                if run.load(Ordering::SeqCst) {
+                if shared && sharing.is_on() {
                     files::copied(handle, sharing.partners(), paths);
                 }
                 continue;
             }
             // Programs often add a picture of the text, which is not what people mean.
             let text = board::read().filter(|text| !text.is_empty());
-            let picture = if text.is_none() {
+            let picture = if text.is_none() && shared {
                 board::read_picture()
             } else {
                 None
@@ -155,8 +175,14 @@ mod live {
                 return;
             }
             if let Some(text) = text {
-                sharing.copied(&text);
-            } else if let Some(picture) = picture {
+                if app.chosen.now().copies {
+                    app.copies.add(&text);
+                }
+                // Not if it was turned on or off while macOS asked.
+                if shared && sharing.is_on() {
+                    sharing.copied(&text);
+                }
+            } else if let Some(picture) = picture.filter(|_| sharing.is_on()) {
                 sharing.copied_picture(picture);
             }
         }

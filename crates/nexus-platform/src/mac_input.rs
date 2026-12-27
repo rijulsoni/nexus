@@ -38,6 +38,7 @@ extern "C" {
         x: i32,
         z: i32,
     ) -> Event;
+    fn CGEventKeyboardSetUnicodeString(event: Event, count: usize, text: *const u16);
     fn CGEventSetType(event: Event, kind: u32);
     fn CGEventSetFlags(event: Event, flags: u64);
     fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
@@ -250,6 +251,21 @@ impl MacInjector {
         Ok(Some(event))
     }
 
+    /// The key itself is A, but programs read the text that comes with it. Without modifiers, or
+    /// it would be a shortcut.
+    fn make_letter(letter: char, down: bool) -> Result<Made, String> {
+        let mut units = [0; 2];
+        let units = letter.encode_utf16(&mut units);
+        // SAFETY: plain values; the result is checked before it is used.
+        let event = Made::new(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, down) })?;
+        // SAFETY: the event is valid, and so are that many units, which are copied.
+        unsafe {
+            CGEventSetFlags(event.0, 0);
+            CGEventKeyboardSetUnicodeString(event.0, units.len(), units.as_ptr());
+        }
+        Ok(event)
+    }
+
     pub(crate) fn make_wheel(&mut self, x: f64, y: f64) -> Result<Option<Made>, String> {
         let (x, y) = (self.rest.x + x, self.rest.y + y);
         self.rest = Point {
@@ -278,6 +294,12 @@ impl Injector for MacInjector {
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         if let Some(event) = self.make_key(usage, press)? {
             self.send(&event);
+        }
+        Ok(())
+    }
+    fn letter(&mut self, letter: char) -> Result<(), String> {
+        for down in [true, false] {
+            self.send(&Self::make_letter(letter, down)?);
         }
         Ok(())
     }
@@ -417,6 +439,12 @@ mod tests {
         fn CGEventGetType(event: Event) -> u32;
         fn CGEventGetFlags(event: Event) -> u64;
         fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
+        fn CGEventKeyboardGetUnicodeString(
+            event: Event,
+            most: usize,
+            count: *mut usize,
+            text: *mut u16,
+        );
     }
     const CODE: u32 = 9;
     const PIXELS_Y: u32 = 96;
@@ -452,6 +480,23 @@ mod tests {
         let left = mac.make_key(0xE1, Press::Up).unwrap().unwrap();
         assert_eq!(flags(&left) & 0x2_0006, 0x2_0004);
         assert!(mac.make_key(0x66, Press::Down).unwrap().is_none());
+    }
+
+    #[test]
+    fn letters_carry_their_text_and_no_modifiers() {
+        for letter in ['a', 'é', 'न', '👋'] {
+            let event = MacInjector::make_letter(letter, true).unwrap();
+            let (mut units, mut count) = ([0; 4], 0);
+            // SAFETY: the event is valid, and so are four places for units.
+            unsafe {
+                CGEventKeyboardGetUnicodeString(event.0, 4, &mut count, units.as_mut_ptr());
+            }
+            assert_eq!(
+                String::from_utf16_lossy(&units[..count]),
+                letter.to_string()
+            );
+            assert_eq!((kind(&event), flags(&event) & 0x1F_0000), (10, 0));
+        }
     }
 
     #[test]

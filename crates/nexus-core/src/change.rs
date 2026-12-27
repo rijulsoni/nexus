@@ -4,7 +4,7 @@ use crate::files::safe_name;
 use std::{
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// How much of a text is shown, in bytes.
@@ -16,6 +16,23 @@ fn text(error: io::Error) -> String {
         io::ErrorKind::PermissionDenied => "that computer does not let NEXUS change this".into(),
         io::ErrorKind::NotFound => "it is not there any more".into(),
         _ => error.to_string(),
+    }
+}
+
+/// A path on a disk of this computer. A path on Windows can also name another computer, which
+/// would then be told who the user here is.
+pub fn on_a_disk(path: &str) -> Said<PathBuf> {
+    let path = PathBuf::from(path);
+    let here = match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            matches!(prefix.kind(), std::path::Prefix::Disk(_))
+        }
+        first => cfg!(not(windows)) && first == Some(Component::RootDir),
+    };
+    if here && path.is_absolute() {
+        Ok(path)
+    } else {
+        Err("there is no such folder".into())
     }
 }
 

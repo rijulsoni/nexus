@@ -14,10 +14,10 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE,
-            MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-            MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-            MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
+            MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
         },
         WindowsAndMessaging::{
             GetCursorPos, GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
@@ -58,6 +58,22 @@ fn mouse(flags: u32, x: i32, y: i32, data: i32) -> INPUT {
                 dy: y,
                 mouseData: data as u32,
                 dwFlags: flags,
+                time: 0,
+                dwExtraInfo: OURS,
+            },
+        },
+    }
+}
+
+/// Half a character, for some of them. Windows puts the halves together.
+fn letter_unit(unit: u16, down: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0,
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE | if down { 0 } else { KEYEVENTF_KEYUP },
                 time: 0,
                 dwExtraInfo: OURS,
             },
@@ -257,6 +273,13 @@ impl Injector for WindowsInjector {
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String> {
         keyboard(usage, press != Press::Up).map_or(Ok(()), send)
     }
+    fn letter(&mut self, letter: char) -> Result<(), String> {
+        for unit in letter.encode_utf16(&mut [0; 2]) {
+            send(letter_unit(*unit, true))?;
+            send(letter_unit(*unit, false))?;
+        }
+        Ok(())
+    }
     fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
         let flags = match (button, down) {
             (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
@@ -309,5 +332,10 @@ mod tests {
             assert_eq!(key.dwExtraInfo, OURS);
         }
         assert!(keyboard(0x66, true).is_none());
+        // SAFETY: `letter_unit` fills in this member.
+        let key = unsafe { letter_unit(0xE9, false).Anonymous.ki };
+        let flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        assert_eq!((key.wVk, key.wScan, key.dwFlags), (0, 0xE9, flags));
+        assert_eq!(key.dwExtraInfo, OURS);
     }
 }

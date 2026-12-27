@@ -101,7 +101,7 @@ export function Dock(props: {
   );
 }
 
-export type Choice = "screen" | "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
+export type Choice = "screen" | "files" | "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
 
 /** The things used now and then, shown only when asked for. */
 export function MoreSheet(props: {
@@ -111,6 +111,7 @@ export function MoreSheet(props: {
 }) {
   const items = [
     ["screen", "screen", "Computer screen", "see it and touch it"],
+    ["files", "files", "Files on the computer", "look and get them here"],
     ["media", "media", "Media control", "play, skip and volume"],
     ["slides", "slides", "Slides", "next, back, timer"],
     ["photo", "photo", "Photo or video", "to computer"],
@@ -139,7 +140,7 @@ export function MoreSheet(props: {
               onPress={() => props.onPick(what)}
               style={({ pressed }) => [
                 styles.tile,
-                what === "screen" && styles.first,
+                (what === "screen" || what === "files") && styles.first,
                 pressed && styles.pressed,
               ]}
             >

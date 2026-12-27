@@ -231,6 +231,9 @@ impl<I: Injector> Injector for Habits<I> {
         }
         self.inner.button(button, down)
     }
+    fn letter(&mut self, letter: char) -> Result<(), String> {
+        self.inner.letter(letter)
+    }
     fn motion(&mut self, x: f64, y: f64) -> Result<(), String> {
         self.inner.motion(x, y)
     }
@@ -267,6 +270,9 @@ mod tests {
             Ok(())
         }
         fn button(&mut self, _: Button, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn letter(&mut self, _: char) -> Result<(), String> {
             Ok(())
         }
         fn motion(&mut self, _: f64, _: f64) -> Result<(), String> {

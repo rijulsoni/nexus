@@ -115,6 +115,8 @@ pub enum Turn {
     /// Whether the other user lets this computer only see the screen, so that input is left out.
     /// It may change, also after an `Event::Ask`, and comes again if the answer to that is no.
     Watching(bool),
+    /// The other computer knows `Event::Letter`, which would end control with an earlier version.
+    Letters,
     /// So many displays can be seen there, and whether it can add an `EXTRA` one. Only when its
     /// screen is shown.
     Displays(u32, bool),
@@ -257,6 +259,9 @@ pub async fn drive(
     // Whatever happened while waiting was not meant for the other computer.
     while events.try_recv().is_ok() {}
     turn(Turn::Granted);
+    if answer.letters {
+        turn(Turn::Letters);
+    }
     if matches!(way, Way::Screen(_)) {
         if answer.watching {
             turn(Turn::Watching(true));
@@ -675,6 +680,7 @@ pub async fn host<I: Injector>(
         extra: false,
         watching: false,
         changed: false,
+        letters: false,
     };
     let watching = Arc::new(AtomicBool::new(false));
     let screen = || {
@@ -742,6 +748,7 @@ pub async fn host<I: Injector>(
         extra: extra && !watching.load(Ordering::SeqCst),
         watching: watching.load(Ordering::SeqCst),
         changed: false,
+        letters: true,
     };
     write(&mut tx, &granted).await?;
 
@@ -881,6 +888,9 @@ mod tests {
         fn key(&mut self, usage: u32, press: Press) -> std::result::Result<(), String> {
             self.add(format!("key {usage} {press:?}"))
         }
+        fn letter(&mut self, letter: char) -> std::result::Result<(), String> {
+            self.add(format!("letter {letter}"))
+        }
         fn button(&mut self, button: Button, down: bool) -> std::result::Result<(), String> {
             self.add(format!("{button:?} {down}"))
         }
@@ -1005,6 +1015,7 @@ mod tests {
         let task = tokio::spawn(async move {
             drive(&near, Way::Beside(Side::Right), inbox, |turn| match turn {
                 Turn::Granted => tell.take().unwrap().send(()).unwrap(),
+                Turn::Letters => {}
                 Turn::Back { height } => came.send(height).unwrap(),
                 Turn::Watching(_)
                 | Turn::Displays(..)
@@ -1160,6 +1171,7 @@ mod tests {
         assert!(shown.try_recv().is_err());
         host.answer.take().unwrap().send(Leave::Control).unwrap();
         assert_eq!(shown.recv().await, Some(Turn::Granted));
+        assert_eq!(shown.recv().await, Some(Turn::Letters));
         let (give, mut rooms, play, mut shares) = asked_for.await?;
         assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
         assert_eq!(shown.recv().await, Some(Turn::Displays(2, true)));
@@ -1230,6 +1242,8 @@ mod tests {
         assert_eq!(shown.recv().await, Some(Turn::Sound(vec![7; 4])));
         late.unwrap().tell();
         assert!(matches!(shown.recv().await, Some(Turn::Picture(..))));
+        events.send(Event::Letter('é')).await?;
+        host.seen.until("letter é").await;
         for step in 1..=100 {
             let x = f64::from(step) / 100.;
             let display = 1;
@@ -1278,6 +1292,7 @@ mod tests {
         });
         host.answer.take().unwrap().send(Leave::Watch).unwrap();
         assert_eq!(shown.recv().await, Some(Turn::Granted));
+        assert_eq!(shown.recv().await, Some(Turn::Letters));
         assert_eq!(shown.recv().await, Some(Turn::Watching(true)));
         assert_eq!(shown.recv().await, Some(Turn::Displays(2, false)));
         let (_give, mut rooms) = opened.recv().await.unwrap();
@@ -1388,9 +1403,10 @@ mod tests {
         });
         let (first, mut rooms, _play) = opened.recv().await.unwrap();
         assert_eq!(rooms.recv().await, Some((1920, 1080, 0)));
-        // The word that it was allowed, and the displays.
-        shown.recv().await.unwrap();
-        shown.recv().await.unwrap();
+        // The word that it was allowed, that it can type, and the displays.
+        for _ in 0..3 {
+            shown.recv().await.unwrap();
+        }
 
         for turn in 0..2 {
             let (_window, room) = watch::channel(auto((800, 600, 1)));

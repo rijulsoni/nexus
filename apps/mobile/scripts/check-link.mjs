@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createDecipheriv, randomBytes } from "node:crypto";
 import { connect, createServer } from "node:net";
-import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -282,7 +282,7 @@ const phone = open(target, (answer) => (replied(answer), answered(answer)), asyn
     cancel: () => (file.end = "cancelled"),
   };
 }, (text) => sealed.push(text));
-assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true });
+assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true, files: true });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
@@ -376,6 +376,40 @@ await new Promise((done) => setTimeout(done, 50));
 assert.equal(inbox[6].end, "finished");
 atFinish = undefined;
 
+// Looking through the folders, and bringing a file from there.
+const ask = async (message) => {
+  const come = new Promise((done) => (answered = done));
+  assert.ok(phone.link.send(message));
+  return come;
+};
+const start = await ask({ t: "look", p: "", n: "", from: 0 });
+assert.deepEqual([start.t, start.folder, start.more, start.entries.length], ["folder", "", false, 1]);
+assert.deepEqual([start.entries[0].n, start.entries[0].s], ["Downloads", undefined]);
+const home = await ask({ t: "look", p: start.entries[0].p, n: "", from: 0 });
+assert.deepEqual([home.parent, home.entries.map((item) => item.n)], ["", ["clip 2.mov", "clip.mov", "empty.txt", "last"]]);
+assert.deepEqual([home.entries[1].s, home.entries[1].p], [body.length, undefined]);
+assert.equal((await ask({ t: "look", p: home.folder, n: "nowhere", from: 0 })).t, "nofolder");
+const many = join(folder, "many");
+mkdirSync(many);
+for (let i = 0; i < 1500; i++) writeFileSync(join(many, `${String(i).padStart(4, "0")} a rather long name for a file.txt`), "");
+let entries = [];
+for (let more = true, pages = 0; more; pages++) {
+  const page = await ask({ t: "look", p: home.folder, n: "many", from: entries.length });
+  assert.equal(page.parent, home.folder);
+  entries = [...entries, ...page.entries];
+  more = page.more;
+  assert.equal(more, pages === 0 || entries.length < 1500);
+}
+assert.deepEqual([entries.length, new Set(entries.map((item) => item.n)).size], [1500, 1500]);
+rmSync(many, { recursive: true });
+assert.ok(phone.link.send({ t: "take", p: home.folder, n: "clip.mov" }));
+assert.equal(await line(), "sent clip.mov: None");
+assert.ok(Buffer.concat(inbox.at(-1).pieces).equals(Buffer.from(body)));
+const missing = await ask({ t: "take", p: home.folder, n: "nowhere.txt" });
+console.log("missing file:", missing);
+assert.equal(missing.t, "error");
+assert.match(await line(), /^sent nowhere.txt: Some/);
+
 // The screen: pictures arrive whole and in order, no more than three without an answer, and
 // input goes on meanwhile.
 const begun = new Promise((done) => (answered = done));
@@ -425,5 +459,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, screen, idle, disconnect");
+console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, folders, screen, idle, disconnect");
 process.exit(0);

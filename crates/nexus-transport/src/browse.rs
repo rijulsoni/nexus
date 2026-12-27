@@ -3,13 +3,13 @@
 //! that is allowed is up to the computer that is asked. The files then come as
 //! an offer (`transfer`) with the key that the question named, so nobody has to agree again.
 use super::{Error, Result};
-use nexus_core::Power;
+use nexus_core::{change::on_a_disk as absolute, Power};
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -46,7 +46,7 @@ const LONGEST_SEARCH: usize = 200;
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -72,6 +72,9 @@ enum Question {
     Peek(String),
     #[prost(message, tag = "9")]
     Change(Edit),
+    /// How busy it is. Always true.
+    #[prost(bool, tag = "10")]
+    Health(bool),
 }
 #[derive(Clone, PartialEq, Message)]
 struct Edit {
@@ -135,6 +138,21 @@ impl Peek {
             && self.height <= most
             && self.pixels.len() as u64 == size
     }
+}
+/// How busy a computer is, in bytes apart from the first. What it does not know is 0.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct Health {
+    /// In percent, of all its processors.
+    #[prost(uint32, tag = "1")]
+    pub processor: u32,
+    #[prost(uint64, tag = "2")]
+    pub memory_used: u64,
+    #[prost(uint64, tag = "3")]
+    pub memory: u64,
+    #[prost(uint64, tag = "4")]
+    pub disk_free: u64,
+    #[prost(uint64, tag = "5")]
+    pub disk: u64,
 }
 /// Files and folders whose names have all these words, in any order.
 #[derive(Clone, PartialEq, Message)]
@@ -230,6 +248,8 @@ struct Tell {
     listing: Option<Listing>,
     #[prost(message, optional, tag = "3")]
     peek: Option<Peek>,
+    #[prost(message, optional, tag = "4")]
+    health: Option<Health>,
 }
 
 /// What one computer can tell another to do.
@@ -261,7 +281,7 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, L, S, G, F, K, C, P, M> {
+pub struct Answers<A, L, S, G, F, K, C, P, M, H> {
     /// Says why the other computer may not ask.
     pub allowed: A,
     /// It looks into a folder now.
@@ -278,6 +298,8 @@ pub struct Answers<A, L, S, G, F, K, C, P, M> {
     pub obey: P,
     /// Shows a message. It decides itself who may write.
     pub message: M,
+    /// How busy this computer is. It decides itself who may know, and may take a moment.
+    pub health: H,
 }
 /// What someone wrote, as it can be shown. Nothing if nothing is left of it.
 fn readable(text: &str) -> Option<String> {
@@ -421,6 +443,21 @@ impl Browsing {
         })
     }
 
+    /// How busy the other computer is.
+    pub async fn health(&self, connection: &Connection) -> Said<Health> {
+        let told = self.ask_all(connection, Question::Health(true)).await;
+        // As with messages, earlier versions may just say no.
+        let told = told.map_err(|reason| match &*reason {
+            NOT_ALLOWED => OLD.into(),
+            _ => newer(reason),
+        })?;
+        let mut health = told.health.ok_or("that computer did not say")?;
+        health.processor = health.processor.min(100);
+        health.memory_used = health.memory_used.min(health.memory);
+        health.disk_free = health.disk_free.min(health.disk);
+        Ok(health)
+    }
+
     /// Asks for files. They come as an offer with this key.
     pub async fn want(&self, connection: &Connection, wanted: Wanted) -> Said<()> {
         self.ask(connection, Question::Files(wanted))
@@ -494,6 +531,7 @@ impl Browsing {
             impl FnOnce(Change) -> Said<()> + Send + 'static,
             impl FnOnce(Order) -> Said<()>,
             impl FnOnce(String) -> Said<()>,
+            impl FnOnce() -> Said<Health> + Send + 'static,
         >,
     ) -> Result<()> {
         let Answers {
@@ -506,6 +544,7 @@ impl Browsing {
             change,
             obey,
             message,
+            health,
         } = answers;
         if kind == TELLS {
             let mut id = vec![0; 16];
@@ -528,6 +567,25 @@ impl Browsing {
             };
             return timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?;
         }
+        if let Some(Question::Health(_)) = ask.question {
+            let turn = self.0.looking.clone().try_acquire_owned();
+            let found = match turn {
+                Ok(turn) => {
+                    let looking = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        health()
+                    });
+                    looking.await.unwrap_or_else(|error| Err(error.to_string()))
+                }
+                Err(_) => Err("the other computer is still busy with earlier questions".into()),
+            };
+            let tell = Tell {
+                health: found.as_ref().ok().copied(),
+                failed: found.err().unwrap_or_default(),
+                ..Tell::default()
+            };
+            return timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?;
+        }
         let mut seen = None;
         let work = async {
             allowed()?;
@@ -541,10 +599,11 @@ impl Browsing {
                     let looking = tokio::task::spawn_blocking(move || {
                         // Kept until the disk answers, however long that takes.
                         let _turn = turn;
-                        match folder.as_str() {
-                            "" => Ok(beginning(start())),
-                            folder => look(&absolute(folder)?),
-                        }
+                        let folder = match folder.as_str() {
+                            "" => None,
+                            folder => Some(absolute(folder)?),
+                        };
+                        look_here(folder.as_deref(), start)
                     });
                     looking.await.map_err(|error| error.to_string())?.map(Some)
                 }
@@ -607,7 +666,7 @@ impl Browsing {
                 Some(Question::Order(number)) => {
                     obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
                 }
-                Some(Question::Message(_)) | None => Err(UNKNOWN.into()),
+                Some(Question::Message(_) | Question::Health(_)) | None => Err(UNKNOWN.into()),
             }
         };
         let found = timeout(PATIENCE, work).await.unwrap_or_else(|_| {
@@ -620,6 +679,7 @@ impl Browsing {
                     failed: String::new(),
                     listing,
                     peek: seen,
+                    health: None,
                 },
                 Err(failed) => Tell {
                     failed,
@@ -655,20 +715,14 @@ fn turns(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// A path on a disk of this computer. A path on Windows can also name another computer, which
-/// would then be told who the user here is.
-fn absolute(path: &str) -> Said<PathBuf> {
-    let path = PathBuf::from(path);
-    let here = match path.components().next() {
-        Some(Component::Prefix(prefix)) => {
-            matches!(prefix.kind(), std::path::Prefix::Disk(_))
-        }
-        first => cfg!(not(windows)) && first == Some(Component::RootDir),
-    };
-    if here && path.is_absolute() {
-        Ok(path)
-    } else {
-        Err("there is no such folder".into())
+/// What is in a folder here, or where to begin. Disks make it wait.
+pub fn look_here(
+    folder: Option<&Path>,
+    start: impl FnOnce() -> Vec<(String, PathBuf)>,
+) -> Said<Listing> {
+    match folder {
+        None => Ok(beginning(start())),
+        Some(folder) => look(folder),
     }
 }
 
@@ -993,6 +1047,14 @@ mod tests {
                         },
                         obey,
                         message,
+                        health: || {
+                            Ok(Health {
+                                processor: 140,
+                                memory_used: 3,
+                                memory: 8,
+                                ..Health::default()
+                            })
+                        },
                     };
                     let done = browsing.arrived(&connection, kind[0], rx, answers);
                     done.await.unwrap();
@@ -1028,6 +1090,9 @@ mod tests {
         assert_eq!(text.as_deref(), Ok("two\nlines"));
         assert_eq!(*written.lock().unwrap(), ["two\nlines"]);
         assert!(here.write(&near, " \u{7}\n").await.is_err());
+        // Neither is how busy it is, and nonsense is put right.
+        let health = here.health(&near).await.unwrap();
+        assert_eq!((health.processor, health.memory_used), (100, 3));
         let long = "x".repeat(LONGEST_MESSAGE + 1);
         assert!(here.write(&near, &long).await.is_err());
         assert_eq!(written.lock().unwrap().len(), 1);

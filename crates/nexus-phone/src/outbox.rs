@@ -1,4 +1,5 @@
-//! Files this computer sends to the phone. Only paths the user picked here get in.
+//! Files this computer sends to the phone: those that the user picked here, and those that someone
+//! asked for on the phone, which can do everything else here too.
 use std::{
     collections::VecDeque,
     fs::File,
@@ -32,6 +33,8 @@ pub struct Sent {
 #[derive(Default)]
 pub(crate) struct Queue {
     pub(crate) paths: VecDeque<PathBuf>,
+    /// Those of them that the phone asked for.
+    pub(crate) wanted: Vec<PathBuf>,
     pub(crate) sending: Option<Sending>,
     pub(crate) sent: Option<Sent>,
     pub(crate) stop: bool,
@@ -45,6 +48,7 @@ impl Queue {
     /// Give up on everything, such as when the phone leaves.
     pub(crate) fn clear(&mut self, reason: &str) {
         self.paths.clear();
+        self.wanted.clear();
         self.stop = false;
         self.end(Some(reason.into()));
     }
@@ -59,6 +63,8 @@ pub(crate) fn name_of(path: &Path) -> String {
 pub(crate) struct Outgoing {
     pub(crate) id: u32,
     pub(crate) size: u64,
+    /// The phone asked for it.
+    pub(crate) wanted: bool,
     file: Option<File>,
     sent: u64,
     taken: u64,
@@ -79,6 +85,7 @@ impl Outgoing {
         Ok(Self {
             id,
             size: about.len(),
+            wanted: false,
             file: Some(File::open(path)?),
             sent: 0,
             taken: 0,

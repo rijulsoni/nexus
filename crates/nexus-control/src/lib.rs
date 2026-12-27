@@ -13,6 +13,8 @@ use wire::{action::What, Action, Motion, Position};
 /// Keys are USB HID usages, which name the physical key and not what a layout prints on it.
 pub const KEYS: std::ops::RangeInclusive<u32> = 0x04..=0xE7;
 const MOST_HELD: usize = 32;
+const ENTER: u32 = 0x28;
+const TAB: u32 = 0x2B;
 /// Far beyond any real desk, but small enough for exact arithmetic.
 const FARTHEST: f64 = 1e9;
 const LONGEST_WHEEL: f64 = 10_000.;
@@ -115,6 +117,8 @@ pub enum Event {
     },
     /// Whoever only watches would like to use the other computer.
     Ask,
+    /// Write this character, whatever keys it would take there.
+    Letter(char),
 }
 
 /// A piece of H.264 video, with start codes.
@@ -129,6 +133,8 @@ pub struct Frame {
 pub trait Injector: Send {
     fn motion(&mut self, x: f64, y: f64) -> Result<(), String>;
     fn key(&mut self, usage: u32, press: Press) -> Result<(), String>;
+    /// Write a character that is no control character.
+    fn letter(&mut self, letter: char) -> Result<(), String>;
     fn button(&mut self, button: Button, down: bool) -> Result<(), String>;
     fn wheel(&mut self, x: f64, y: f64) -> Result<(), String>;
     /// How high the pointer is, from 0 to 1, if it touches the outer edge on that side. Above
@@ -207,6 +213,9 @@ impl Sender {
             Event::Wheel { x, y } => What::Wheel(wire::Wheel { x, y }),
             Event::Enter { height } => What::Enter(wire::Enter { height }),
             Event::Ask => What::Ask(wire::Beat {}),
+            Event::Letter(letter) => What::Letter(wire::Letter {
+                code: letter.into(),
+            }),
             Event::Point { display, x, y } => return Some(self.place(display, x, y)),
         };
         Some(self.number(what))
@@ -338,6 +347,7 @@ impl<I: Injector> Lease<I> {
                 self.injector.point(display, x, y)
             }
             What::Key(key) => self.key(key),
+            What::Letter(letter) => self.letter(letter),
             What::Button(button) => self.button(button),
             What::Wheel(wheel) => {
                 let fine = |v: f64| v.is_finite() && v.abs() <= LONGEST_WHEEL;
@@ -447,6 +457,22 @@ impl<I: Injector> Lease<I> {
         Ok(())
     }
 
+    fn letter(&mut self, wire::Letter { code }: wire::Letter) -> Result<(), String> {
+        let key = match char::from_u32(code).ok_or("unknown character")? {
+            '\n' => ENTER,
+            '\t' => TAB,
+            // Escape and others would do something instead.
+            letter if letter.is_control() => return Ok(()),
+            letter => return self.injector.letter(letter),
+        };
+        // One that is held already stays so.
+        if self.held.keys.contains(&key) {
+            return Ok(());
+        }
+        self.injector.key(key, Press::Down)?;
+        self.injector.key(key, Press::Up)
+    }
+
     fn button(&mut self, wire::Button { number, down }: wire::Button) -> Result<(), String> {
         let button = Button::from_number(number).ok_or("unknown button")?;
         if self.held.buttons.contains(&button) == down {
@@ -521,6 +547,9 @@ mod tests {
         fn wheel(&mut self, x: f64, y: f64) -> Result<(), String> {
             self.add(format!("wheel {x} {y}"))
         }
+        fn letter(&mut self, letter: char) -> Result<(), String> {
+            self.add(format!("letter {letter}"))
+        }
         fn edge(&mut self, side: Side) -> Option<f64> {
             assert!(matches!(side, Side::Left | Side::Above));
             *self.at_edge.lock().unwrap()
@@ -546,6 +575,32 @@ mod tests {
         button: Button::Left,
         down: true,
     };
+
+    #[test]
+    fn text_is_written_and_cannot_press_other_keys() {
+        let (mut sender, mut lease, seen) = pair();
+        for letter in "é👋\n\t\u{1b}\u{8}".chars() {
+            let action = sender.action(Event::Letter(letter)).unwrap();
+            lease.apply(action).unwrap();
+        }
+        let wanted = [
+            "letter é",
+            "letter 👋",
+            "key 40 Down",
+            "key 40 Up",
+            "key 43 Down",
+            "key 43 Up",
+        ];
+        assert_eq!(seen.take(), wanted);
+        lease.mute(true);
+        let unseen = sender.action(Event::Letter('a')).unwrap();
+        lease.apply(unseen).unwrap();
+        assert!(seen.take().is_empty());
+        lease.mute(false);
+        let mut odd = sender.action(Event::Letter('a')).unwrap();
+        odd.what = Some(What::Letter(wire::Letter { code: 0xD800 }));
+        assert!(lease.apply(odd).is_err());
+    }
 
     /// The same nonsense in every run.
     fn random() -> impl FnMut(u32) -> u32 {

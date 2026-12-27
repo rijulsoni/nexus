@@ -4,7 +4,7 @@
 use crate::{history, show, text, App, Reply};
 use nexus_core::history::{Names, What};
 use nexus_transport::{
-    browse::{Answers, Browsing, Change, Listing, Order, Peek, Wanted, NOT_ALLOWED},
+    browse::{Answers, Browsing, Change, Health, Listing, Order, Peek, Wanted, NOT_ALLOWED},
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -133,6 +133,21 @@ const NAMES: usize = 5;
 impl Files {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+impl Files {
+    /// Whether files are on their way between this computer and another one, or wait to be.
+    pub fn are_moving(&self) -> bool {
+        let now = self.now();
+        now.incoming.is_some() || now.outgoing.is_some() || now.asked.is_some()
+    }
+    /// Whether the last ones did not all arrive.
+    pub fn went_wrong(&self) -> bool {
+        let now = self.now();
+        now.ended
+            .as_ref()
+            .is_some_and(|ended| ended.error.is_some())
     }
 }
 /// How long files that were asked for may take to be offered.
@@ -305,6 +320,50 @@ pub async fn speed_test(app: State<'_, App>, fingerprint: String) -> Reply<Found
     })
 }
 
+/// How busy another computer is, in bytes apart from the first. What it does not know is 0.
+#[derive(Serialize)]
+pub struct Busy {
+    processor: u32,
+    memory_used: u64,
+    memory: u64,
+    disk_free: u64,
+    disk: u64,
+}
+#[tauri::command]
+pub async fn health(app: State<'_, App>, fingerprint: String) -> Reply<Busy> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let found = app.files.browsing.health(&connection).await?;
+    Ok(Busy {
+        processor: found.processor,
+        memory_used: found.memory_used,
+        memory: found.memory,
+        disk_free: found.disk_free,
+        disk: found.disk,
+    })
+}
+/// Tells another computer that is trusted how busy this one is.
+#[cfg(any(target_os = "macos", windows))]
+fn health_here(peer: &str) -> Reply<Health> {
+    if trust::get(peer).is_err() {
+        return Err("that computer is not paired any more".into());
+    }
+    let now = nexus_platform::health();
+    Ok(Health {
+        processor: now.processor.into(),
+        memory_used: now.memory_used,
+        memory: now.memory,
+        disk_free: now.disk_free,
+        disk: now.disk,
+    })
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+#[allow(dead_code)]
+fn health_here(_: &str) -> Reply<Health> {
+    Err("this system does not say".into())
+}
+
 impl From<Listing> for Folder {
     fn from(found: Listing) -> Self {
         let entries = found.entries.into_iter().map(|entry| Entry {
@@ -384,6 +443,22 @@ fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
     .into_iter()
     .filter_map(|(name, path)| Some((name.to_owned(), path.ok()?)))
     .collect()
+}
+
+/// The same for a phone, or what is in one of the folders.
+pub fn for_phone(handle: &AppHandle, folder: Option<&Path>) -> Reply<nexus_phone::Folder> {
+    let found = nexus_transport::browse::look_here(folder, || beginning(handle))?;
+    let entry = |entry: nexus_transport::browse::Entry| nexus_phone::Entry {
+        name: entry.name,
+        path: entry.path,
+        folder: entry.folder,
+        size: entry.size,
+    };
+    Ok(nexus_phone::Folder {
+        folder: found.folder,
+        parent: found.parent,
+        entries: found.entries.into_iter().map(entry).collect(),
+    })
 }
 
 /// Shows another computer what is in a file here: a text, or else a small picture.
@@ -525,6 +600,10 @@ pub fn asked(
                 done
             },
             message: |text| crate::talk::arrived(&handle, &peer, text),
+            health: {
+                let peer = peer.clone();
+                move || health_here(&peer)
+            },
         };
         let _ = browsing.arrived(&connection, kind, stream, answers).await;
     });

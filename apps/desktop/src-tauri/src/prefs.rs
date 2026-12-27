@@ -12,7 +12,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::{async_runtime::spawn, AppHandle, Manager, State};
+use tauri::{async_runtime::spawn, AppHandle, Emitter, Manager, State};
 
 /// The same news about the same computer is left out for this long.
 const QUIET: Duration = Duration::from_secs(300);
@@ -78,11 +78,13 @@ impl News {
 
 /// Clicking a note opens the window.
 pub fn start(handle: &AppHandle) {
-    let handle = handle.clone();
+    let (handle, for_keys) = (handle.clone(), handle.clone());
     notify::start(move || {
         let there = handle.clone();
         let _ = handle.run_on_main_thread(move || crate::show(&there));
     });
+    start_shortcut(&for_keys);
+    crate::clip::settle(&for_keys);
 }
 
 /// Says so, unless the user does not want that or has NEXUS in front of them.
@@ -107,13 +109,60 @@ pub async fn prefs(app: State<'_, App>) -> Reply<Prefs> {
 }
 
 #[tauri::command]
-pub async fn prefs_set(app: State<'_, App>, prefs: Prefs) -> Reply<()> {
+pub async fn prefs_set(handle: AppHandle, app: State<'_, App>, prefs: Prefs) -> Reply<()> {
     if prefs.idle != 0 && !IDLE.contains(&prefs.idle) {
         return Err("this is no time to choose".into());
     }
+    let before = app.chosen.now();
+    let (keys, copies) = (prefs.shortcut, prefs.copies);
+    // First, because other programs may have these keys.
+    if before.shortcut != keys {
+        if let Err(reason) = choose_shortcut(&handle, keys).await {
+            let _ = choose_shortcut(&handle, before.shortcut).await;
+            return Err(reason);
+        }
+    }
     prefs.save(&file()?).map_err(text)?;
     *app.chosen.prefs.lock().unwrap() = Some(prefs);
+    if !copies {
+        app.copies.clear();
+    }
+    crate::clip::settle(&handle);
     Ok(())
+}
+
+/// Takes these keys from the system. macOS wants that from the main thread.
+async fn choose_shortcut(handle: &AppHandle, number: u32) -> Reply<()> {
+    let (done, chosen) = tokio::sync::oneshot::channel();
+    let choose = move || {
+        #[cfg(any(target_os = "macos", windows))]
+        let _ = done.send(nexus_platform::hotkey::choose(number));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = done.send(Ok::<_, String>(drop(number)));
+    };
+    handle.run_on_main_thread(choose).map_err(text)?;
+    chosen.await.map_err(text)?
+}
+/// The shortcut opens the window, and the page then the screen of the other computer.
+fn start_shortcut(handle: &AppHandle) {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let there = handle.clone();
+        nexus_platform::hotkey::on_press(move || {
+            let handle = there.clone();
+            let _ = there.run_on_main_thread(move || {
+                crate::show(&handle);
+                let _ = handle.emit("shortcut", ());
+            });
+        });
+    }
+    let handle = handle.clone();
+    spawn(async move {
+        let keys = handle.state::<App>().chosen.now().shortcut;
+        if let Err(reason) = choose_shortcut(&handle, keys).await {
+            eprintln!("no shortcut: {reason}");
+        }
+    });
 }
 
 #[cfg(test)]

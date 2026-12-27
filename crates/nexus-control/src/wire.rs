@@ -52,6 +52,14 @@ pub struct Wheel {
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Beat {}
 
+/// One character to write, whatever keys it would take.
+#[derive(Clone, Copy, PartialEq, Message)]
+pub struct Letter {
+    /// Its number in Unicode.
+    #[prost(uint32, tag = "1")]
+    pub code: u32,
+}
+
 /// The pointer comes over from the controlling computer.
 #[derive(Clone, Copy, PartialEq, Message)]
 pub struct Enter {
@@ -82,7 +90,7 @@ pub struct Action {
     /// Where the pointer was at that moment.
     #[prost(message, optional, tag = "3")]
     pub at: Option<Position>,
-    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8, 9, 10")]
+    #[prost(oneof = "action::What", tags = "4, 5, 6, 7, 8, 9, 10, 11")]
     pub what: Option<action::What>,
 }
 pub mod action {
@@ -104,6 +112,9 @@ pub mod action {
         /// It only watches, and would like to use this computer.
         #[prost(message, tag = "10")]
         Ask(Beat),
+        /// Only for a computer that said `Answer::letters`.
+        #[prost(message, tag = "11")]
+        Letter(Letter),
     }
 }
 
@@ -158,4 +169,7 @@ pub struct Answer {
     /// Only says what it may do from now on. The pointer has not left.
     #[prost(bool, tag = "7")]
     pub changed: bool,
+    /// It knows `Letter`.
+    #[prost(bool, tag = "8")]
+    pub letters: bool,
 }

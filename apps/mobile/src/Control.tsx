@@ -19,13 +19,14 @@ import { openFile, pick } from "./files";
 import { AirMouse } from "./AirMouse";
 import { Apps } from "./Apps";
 import { Dock, MoreSheet, type Choice } from "./Dock";
+import { Folders } from "./Folders";
 import { Trackpad } from "./gestures";
 import { Icon } from "./icons";
 import { Media } from "./Media";
 import { Screen, type ScreenHandle } from "./Screen";
 import { Slides } from "./Slides";
 import { felt, Pad } from "./Pad";
-import { Link, type Key, type Message, type State, type Target } from "./link";
+import { Link, type Item, type Key, type Listing, type Message, type State, type Target } from "./link";
 import { randomSecret } from "./random";
 import { Button, color } from "./theme";
 import { edits } from "./typing";
@@ -61,6 +62,11 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   /** The computer's apps, once they were asked for. */
   const [apps, setApps] = useState<string[]>();
   const [choosing, setChoosing] = useState(false);
+  /** The computer's folders. They stay as they were when closed and opened again. */
+  const [browsing, setBrowsing] = useState(false);
+  const [listing, setListing] = useState<Listing>();
+  const [looking, setLooking] = useState(false);
+  const [refused, setTrouble] = useState<string>();
   const [panel, setPanel] = useState<"media" | "slides" | "air">();
   /** The computer's screen instead of the trackpad. */
   const [watching, setWatching] = useState(false);
@@ -112,6 +118,19 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       (reply) => {
         if (reply.t === "error") return setNote(reply.s);
         if (reply.t === "apps") return setApps(reply.names);
+        if (reply.t === "folder") {
+          setLooking(false);
+          setTrouble(undefined);
+          return setListing((now) =>
+            reply.from && now?.folder === reply.folder && now.entries.length === reply.from
+              ? { ...reply, entries: [...now.entries, ...reply.entries] }
+              : reply,
+          );
+        }
+        if (reply.t === "nofolder") {
+          setLooking(false);
+          return setTrouble(`${reply.s[0].toUpperCase()}${reply.s.slice(1).replace(/\.$/, "")}.`);
+        }
         if (reply.t === "screen") return screen.current?.begin(reply.k);
         if (reply.t === "screenoff") return look(false, reply.s);
         Clipboard.setStringAsync(reply.s).then(
@@ -173,9 +192,10 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   // The phone's back gesture closes what is open instead of leaving the app.
   useEffect(() => {
-    if (!more && !typing && !panel && !choosing && !watching) return;
+    if (!more && !typing && !panel && !choosing && !browsing && !watching) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (choosing) setChoosing(false);
+      else if (browsing) up();
       else if (more) setMore(false);
       else if (typing || panel) {
         setTyping(false);
@@ -185,11 +205,13 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       return true;
     });
     return () => back.remove();
-  }, [more, typing, panel, choosing, watching, wide]);
+  }, [more, typing, panel, choosing, browsing, listing, looking, watching, wide]);
 
   // Text from before a dropped connection may or may not have arrived.
   useEffect(() => {
     if (!ready) forget();
+    // The answer went with the connection.
+    setLooking(false);
   }, [ready]);
 
   useEffect(() => {
@@ -297,8 +319,32 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
     return link.current?.send(message) ?? false;
   }
 
+  /** Asks for a folder. The one that is shown stays until the answer. */
+  function lookInto(p: string, n = "", from = 0) {
+    if (looking) return;
+    setTrouble(undefined);
+    setLooking(send({ t: "look", p, n, from }));
+  }
+  function up() {
+    if (listing?.folder) lookInto(listing.parent);
+    else setBrowsing(false);
+  }
+  function take(folder: string, file: Item) {
+    if (receiving) return setTrouble("Wait for the last file to arrive.");
+    if (!send({ t: "take", p: file.p ?? folder, n: file.p ? "" : file.n })) return;
+    setBrowsing(false);
+    setNote(`Getting ${file.n}…`);
+  }
+
   function choose(what: Choice) {
     setMore(false);
+    if (what === "files") {
+      if (state.kind === "ready" && !state.files)
+        return setNote("Update NEXUS on the computer to see its files.");
+      setBrowsing(true);
+      // Again where it was, because files come and go.
+      return lookInto(listing?.folder ?? "");
+    }
     if (what === "screen") {
       if (state.kind === "ready" && !state.screen)
         return setNote("Update NEXUS on the computer to see its screen.");
@@ -566,6 +612,20 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           />
         )}
       </KeyboardAvoidingView>
+      {browsing && (
+        <Folders
+          shown={listing}
+          trouble={refused}
+          waiting={looking}
+          ready={ready}
+          insets={insets}
+          onLook={lookInto}
+          onMore={() => listing && lookInto(listing.folder, "", listing.entries.length)}
+          onTake={take}
+          onUp={up}
+          onClose={() => setBrowsing(false)}
+        />
+      )}
       {choosing && (
         <Apps
           names={apps}

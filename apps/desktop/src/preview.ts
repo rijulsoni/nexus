@@ -82,7 +82,7 @@ export async function screen(peer: string, room: Room, quality: Quality, quiet: 
   await wait(1500);
   if (!control.outgoing) return;
   const only = new URLSearchParams(location.search).has("watching");
-  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: new URLSearchParams(location.search).has("single") ? 1 : 2, extra: driver !== false && !only, watching: only } };
+  control = { ...control, outgoing: { peer, granted: true, driving: true, screen: true, displays: new URLSearchParams(location.search).has("single") ? 1 : 2, extra: driver !== false && !only, watching: only, letters: there.get("version") !== "silent" } };
   // ?watching is a computer that only lets itself be seen. Its pointer goes round.
   let turn = 0;
   const round = only ? setInterval(() => {
@@ -140,7 +140,11 @@ async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height
   encoder.close();
 }
 
-let prefs = { notify: true, idle: 0 };
+let prefs = { notify: true, idle: 0, copies: there.has("copies"), shortcut: 0 };
+let plans: { id: number; peer: unknown; what: unknown; left: number | null; failed: string | null }[] = [];
+// ?copies keeps them already.
+let copied = ["https://example.com/plan?id=7", "Flat 4, 12 Long Street\nSample Town", "x".repeat(300)].map((text, id) => ({ id, text, more: text.length === 300 }));
+let typing: ReturnType<typeof setTimeout> | undefined;
 // Sample messages. ?message opens with one, and the other side answers everything.
 let messages: { id: number; peer: string; mine: boolean; text: string; at: number }[] = [];
 const say = (peer: unknown, mine: boolean, text: string) => void (messages = [...messages, { id: messages.length + 1, peer: String(peer), mine, text, at: Math.floor(Date.now() / 1000) }]);
@@ -418,9 +422,48 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       const at = ["/Users/sam/Documents/Invoices 2026", "/Users/sam/Desktop"];
       return { folder: "", parent: "", more: words === "many", entries: [{ name: `${words} May`, path: `${at[0]}/${words} May`, folder: true, size: 0, changed: 1766400000 }, ...at.map((folder, index) => ({ name: `${words} ${index + 1}.pdf`, path: `${folder}/${words} ${index + 1}.pdf`, folder: false, size: 84_000, changed: 1766400000 }))] };
     }
+    case "health":
+      await wait(700);
+      if (there.get("version") === "silent") throw "that computer has an older version of NEXUS";
+      // ?slow is a busy one.
+      return { processor: there.has("slow") ? 97 : 12, memory_used: 6.4 * 1024 ** 3, memory: 16 * 1024 ** 3, disk_free: 214 * 1024 ** 3, disk: 477 * 1024 ** 3 };
+    case "later_status":
+      return [...plans];
+    case "later_set": {
+      if (there.has("forbidden")) await wait(100);
+      const failed = there.has("forbidden") ? "not allowed there" : null;
+      plans = [...plans.filter((plan) => plan.peer !== args.fingerprint), { id: Date.now(), peer: args.fingerprint, what: args.what, left: args.seconds as number | null, failed }];
+      return;
+    }
+    case "later_cancel":
+      plans = plans.filter((plan) => plan.id !== args.id);
+      return;
+    case "copies":
+      return [...copied];
+    case "copies_clear":
+      copied = [];
+      return;
+    case "copies_use":
+      copied = [...copied.filter((copy) => copy.id === args.id), ...copied.filter((copy) => copy.id !== args.id)];
+      return;
+    case "screen_type":
+      control = { ...control, outgoing: { ...control.outgoing, typing: true } };
+      return new Promise((done) => {
+        const end = (all: boolean) => {
+          clearTimeout(typing);
+          if (control.outgoing) control = { ...control, outgoing: { ...control.outgoing, typing: false } };
+          done(all);
+        };
+        typing = setTimeout(() => end(true), 3000);
+        Object.assign(window, { stopTyping: () => end(false) });
+      });
+    case "screen_type_stop":
+      (window as unknown as { stopTyping: () => void }).stopTyping();
+      return;
     case "prefs":
       return { ...prefs };
     case "prefs_set":
+      if ((args.prefs as typeof prefs).shortcut === 3) throw "another program uses these keys already. Choose others";
       prefs = args.prefs as typeof prefs;
       return;
     case "talk_send":
@@ -478,7 +521,7 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       setTimeout(() => (driver = true), 2000);
       return;
     case "clip_status":
-      return { ...clip, blocked: clip.on ? clip.blocked : null };
+      return { ...clip, keeping: prefs.copies, blocked: clip.on || prefs.copies ? clip.blocked : null };
     case "clip_set":
       clip = { ...clip, on: Boolean(args.on), partners: [] };
       if (args.on) setTimeout(() => (clip = { ...clip, partners: Object.keys(links) }), 4000);

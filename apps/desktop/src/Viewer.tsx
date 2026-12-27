@@ -36,6 +36,9 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   /** It was asked for more, and nobody there has answered yet. */
   const [wishing, setWishing] = useState(false);
   const wished = useRef(false);
+  /** Copied text can be typed there, and that is going on. */
+  const [letters, setLetters] = useState(false);
+  const [typing, setTyping] = useState(false);
   /** Another display is shown in a window of its own. */
   const [second, setSecond] = useState(false);
   const [shown, setShown] = useState(0);
@@ -181,6 +184,18 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
     setShown(number);
     fit();
     canvas.current?.focus();
+  }
+
+  /** For programs there into which nothing can be pasted. */
+  async function type() {
+    if (!letters) return tell(`${name} has an older version of NEXUS, so nothing can be typed there from here.`);
+    tell();
+    try {
+      if (!(await api.screenType())) tell("It stopped before all of it was typed.");
+    } catch (why) {
+      tell(`Nothing was typed: ${String(why).replace(/\.$/, "")}.`);
+    }
+    setTyping(false);
   }
 
   async function wish() {
@@ -332,6 +347,8 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
           setWatching(outgoing.watching ?? false);
           setWishing(outgoing.wishing ?? false);
           setSecond(outgoing.second ?? false);
+          setLetters(outgoing.letters ?? false);
+          setTyping(outgoing.typing ?? false);
           if (outgoing.granted) granted.current = true;
           if (outgoing.granted) setState((now) => (now === "asking" ? "starting" : now));
         } else {
@@ -456,6 +473,13 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
               <div className="menu" onClick={() => (setMenu(false), canvas.current?.focus())}>
                 <button onClick={props.onTalk}>Write a message</button>
                 <button onClick={() => void picture()}>Take a screenshot</button>
+                {!watching && <button
+                  disabled={typing}
+                  title="Click where it belongs first. For places that take no paste. A new line presses Enter"
+                  onClick={() => void type()}
+                >
+                  Type the copied text there
+                </button>}
                 {!recording && <button onClick={() => void record()}>Record the screen</button>}
                 <button title="Shows another display at the same time" onClick={() => void openSecond()}>
                   {second ? "Go to the second window" : "Open a second window"}
@@ -526,6 +550,11 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
               ? `Waiting for ${name} to accept the files`
               : `${moving.paused ? "Paused:" : "Sending"} ${moving.name}, ${moving.percent}%`}
             <button onClick={() => void api.filesStop(false).catch(() => {})}>Stop</button>
+          </p>
+        ) : typing ? (
+          <p className="hint" role="status">
+            Typing on {name}
+            <button onClick={() => void api.screenTypeStop().catch(() => {})}>Stop</button>
           </p>
         ) : dropped ? (
           <p className="hint" role="status">{dropped}</p>

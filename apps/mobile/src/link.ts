@@ -20,13 +20,23 @@ export type Message =
   | { t: "power"; w: "sleep" | "restart" }
   | { t: "media"; k: MediaKey }
   | { t: "getclip" | "apps" | "lock" }
-  | { t: "launch"; name: string };
+  | { t: "launch"; name: string }
+  /** What is in the folder `n` of `p`, without the first `from`. Where one begins if both are empty. */
+  | { t: "look"; p: string; n: string; from: number }
+  /** Brings the file `n` of the folder `p` here, like one that was sent. */
+  | { t: "take"; p: string; n: string };
+/** In a folder of the computer. `s` is its size, which folders lack, and `p` where it is if not simply in there. */
+export type Item = { n: string; p?: string; s?: number };
+/** `folder` is empty where one begins. */
+export type Listing = { folder: string; parent: string; from: number; entries: Item[]; more: boolean };
 /** Answers meant for the screen. */
 export type Answer =
   | { t: "clip" | "error"; s: string }
   /** Pictures follow, sealed with this key. */
   | { t: "screen"; k: string }
   | { t: "screenoff"; s: string }
+  | ({ t: "folder" } & Listing)
+  | { t: "nofolder"; s: string }
   | { t: "apps"; names: string[] };
 /** Something to send, read piece by piece. */
 export type Source = {
@@ -56,14 +66,14 @@ type Reply =
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
-  | { t: "hello"; name: string; screen?: boolean; power?: boolean }
+  | { t: "hello"; name: string; screen?: boolean; power?: boolean; files?: boolean }
   | { t: "pong" }
   | Answer;
 
 export type State =
   | { kind: "connecting" }
-  /** What older ones cannot do: show the screen, and sleep or restart. */
-  | { kind: "ready"; computer: string; screen: boolean; power: boolean }
+  /** What older ones cannot do: show the screen, sleep or restart, and show their files. */
+  | { kind: "ready"; computer: string; screen: boolean; power: boolean; files: boolean }
   | { kind: "retrying"; reason: string }
   /** The code no longer works, so retrying is pointless. */
   | { kind: "refused" };
@@ -372,7 +382,7 @@ export class Link {
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = this.refusals = 0;
-          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power });
+          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power, files: !!reply.files });
         } else if (reply.t === "file") {
           this.accept(reply.id, reply.name, reply.size);
         } else if (reply.t === "filestop") {

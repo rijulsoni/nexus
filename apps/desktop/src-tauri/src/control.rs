@@ -144,6 +144,9 @@ struct Outgoing {
     watching: bool,
     /// Someone here asked it for more, and waits for an answer.
     wishing: bool,
+    /// Text can be typed there, and this stops what is being typed.
+    letters: bool,
+    typing: Option<oneshot::Sender<()>>,
     pictures: Option<Arc<tokio::sync::Mutex<Pictures>>>,
     /// How many pixels the page has for them.
     view: Option<watch::Sender<Look>>,
@@ -207,6 +210,9 @@ struct Target {
     wishing: bool,
     /// There is a second window.
     second: bool,
+    /// Copied text can be typed there, and that is going on.
+    letters: bool,
+    typing: bool,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -248,8 +254,39 @@ impl Control {
                 watching: outgoing.watching,
                 wishing: outgoing.wishing,
                 second: outgoing.second.is_some(),
+                letters: outgoing.letters,
+                typing: outgoing.typing.is_some(),
             }),
             note: self.note.clone(),
+        }
+    }
+    /// Text begins to be typed on the computer whose screen is shown. `stop` ends that.
+    pub fn typing(&mut self, stop: oneshot::Sender<()>) -> Reply<&mpsc::Sender<Event>> {
+        let now = self.outgoing.as_mut().ok_or("no screen is shown now")?;
+        if now.watching {
+            return Err("that computer lets you only watch".into());
+        }
+        if !now.letters {
+            return Err("that computer has an older version of NEXUS".into());
+        }
+        if now.typing.is_some() {
+            return Err("it is still typing".into());
+        }
+        let input = now.input.as_ref().ok_or("no screen is shown now")?;
+        now.typing = Some(stop);
+        Ok(input)
+    }
+    /// It is done, unless the session is another one by now.
+    pub fn typed(&mut self, stopped: &mut oneshot::Receiver<()>) {
+        stopped.close();
+        if let Some(now) = &mut self.outgoing {
+            now.typing.take_if(|stop| stop.is_closed());
+        }
+    }
+    pub fn stop_typing(&mut self) {
+        let typing = self.outgoing.as_mut().and_then(|now| now.typing.take());
+        if let Some(stop) = typing {
+            let _ = stop.send(());
         }
     }
     /// Who controls this computer, and which one this computer may control right now, with
@@ -917,6 +954,12 @@ mod live {
         spawn(async move {
             let show = |turn| match turn {
                 Turn::Granted => mark(&handle, id, true),
+                Turn::Letters => {
+                    let app = handle.state::<App>();
+                    if let Some(now) = &mut app.control.lock().unwrap().outgoing {
+                        now.letters = true;
+                    };
+                }
                 Turn::Displays(count, extra) => {
                     let app = handle.state::<App>();
                     if let Some(now) = &mut app.control.lock().unwrap().outgoing {
@@ -971,6 +1014,8 @@ mod live {
             displays: (0, false),
             watching: false,
             wishing: false,
+            letters: false,
+            typing: None,
             pictures: None,
             view: None,
             second: None,
@@ -1191,6 +1236,10 @@ mod live {
         fn key(&mut self, usage: u32, press: nexus_control::Press) -> Result<(), String> {
             self.presence.touch();
             self.inner.key(usage, press)
+        }
+        fn letter(&mut self, letter: char) -> Result<(), String> {
+            self.presence.touch();
+            self.inner.letter(letter)
         }
         fn button(&mut self, button: Button, down: bool) -> Result<(), String> {
             self.presence.touch();

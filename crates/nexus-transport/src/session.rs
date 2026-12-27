@@ -619,6 +619,9 @@ mod tests {
         fn key(&mut self, _: u32, _: nexus_control::Press) -> std::result::Result<(), String> {
             Ok(())
         }
+        fn letter(&mut self, _: char) -> std::result::Result<(), String> {
+            Ok(())
+        }
         fn button(&mut self, _: nexus_control::Button, _: bool) -> std::result::Result<(), String> {
             Ok(())
         }

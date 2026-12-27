@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, IDLE, isPreview, readLabels, readStart, writeLabels, type Camera, type Clip, type Control, type Files, type Label, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
+import { api, IDLE, isPreview, KEYS, readLabels, readStart, readViewed, writeLabels, writeViewed, type Camera, type Clip, type Control, type Files, type Label, type Later, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion, Hosted } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
@@ -7,6 +7,7 @@ import { Devices, type IdentityState } from "./Devices";
 import { HistoryPage } from "./History";
 import { MicBar } from "./Mic";
 import { PairDialog, type PairTarget } from "./PairDialog";
+import { LaterBar, PowerLine } from "./PowerLine";
 import { PhonePage } from "./PhonePage";
 import { SameBar } from "./SameFolder";
 import { TalkBar, TalkDialog } from "./Talk";
@@ -36,6 +37,7 @@ export function App() {
   const [seen, setSeen] = useState(0);
   const [talking, setTalking] = useState<string>();
   const [same, setSame] = useState<Same[]>([]);
+  const [later, setLater] = useState<Later[]>([]);
   const [watching, setWatching] = useState<string>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
@@ -69,7 +71,7 @@ export function App() {
 
   const refreshLinks = useCallback(async () => {
     try {
-      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera, nextMic, nextNews, nextSame] = await Promise.all([
+      const [nextLinks, nextPhone, nextControl, nextClip, nextFiles, nextCamera, nextMic, nextNews, nextSame, nextLater] = await Promise.all([
         api.links(),
         api.phoneStatus(),
         api.controlStatus(),
@@ -79,9 +81,11 @@ export function App() {
         api.micStatus(),
         api.talkNews(),
         api.sameStatus(),
+        api.laterStatus(),
       ]);
       setNews(nextNews);
       setSame(nextSame);
+      setLater(nextLater);
       setFiles(nextFiles);
       setCamera(nextCamera);
       setMic(nextMic);
@@ -193,6 +197,28 @@ export function App() {
     return () => clearInterval(timer);
   }, [mine]);
 
+  function view(peer: string) {
+    writeViewed(peer);
+    setViewing(peer);
+  }
+  // The keys that work from anywhere. The window is in front by now.
+  useEffect(
+    () =>
+      api.onShortcut(() => {
+        if (viewing) return;
+        const usable = (peer: string | null): peer is string => {
+          const link = peer ? links[peer] : undefined;
+          return link?.kind === "connected" && link.version !== "older" && link.version !== "newer";
+        };
+        const last = readViewed();
+        const peer = usable(last) ? last : peers.find(usable);
+        setPage("Devices");
+        if (peer) view(peer);
+        else setError("No computer is connected, so there is no screen to open.");
+      }),
+    [viewing, links, peers],
+  );
+
   const nameOf = (peer: string) => labels[peer]?.name || "an unnamed computer";
 
   return (
@@ -238,6 +264,7 @@ export function App() {
         <MicBar mic={mic} nameOf={nameOf} refresh={refreshLinks} />
         <TalkBar news={news} seen={seen} nameOf={nameOf} onReply={setTalking} onClose={() => setSeen(news?.id ?? 0)} />
         <SameBar all={same} nameOf={nameOf} refresh={refreshLinks} />
+        <LaterBar all={later} nameOf={nameOf} refresh={refreshLinks} />
         <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
         {status && page === "Devices" && (
           <Devices
@@ -253,7 +280,7 @@ export function App() {
             refreshLinks={refreshLinks}
             same={same}
             onTalk={setTalking}
-            onView={setViewing}
+            onView={view}
             onLabel={saveLabel}
             onIdentity={(create) => void loadIdentity(create)}
             onPair={setPairing}
@@ -604,7 +631,24 @@ function Settings({ status, refresh, onUpdate }: { status: Status; refresh: () =
             ))}
           </select>
         </label>
+        <label className="line">
+          <span className="stack">
+            <strong>Open the other screen from anywhere</strong>
+            <small>These keys bring up the computer whose screen you saw last, whatever is in front</small>
+          </span>
+          <select value={prefs?.shortcut ?? 0} disabled={!prefs} onChange={(event) => prefs && void choose({ ...prefs, shortcut: Number(event.target.value) })}>
+            {KEYS.map((keys, number) => <option key={number} value={number}>{keys[status.platform.startsWith("windows") ? 1 : 0]}</option>)}
+          </select>
+        </label>
+        <Switch
+          label="Keep what you copy"
+          hint="The last 20 texts, until NEXUS closes. Secrets from most password managers are left out, but not a password that you copy elsewhere"
+          on={Boolean(prefs?.copies)}
+          disabled={!prefs}
+          onChange={(copies) => prefs && void choose({ ...prefs, copies })}
+        />
         <ErrorNote>{prefsError}</ErrorNote>
+        <PowerLine name="this computer" />
         <label className="line">
           <strong>Colours</strong>
           <select

@@ -246,6 +246,16 @@ main > .stage + .card, main > .card + .card { margin-top: 16px; }
 .numbers { display: grid; grid-template-columns: repeat(3, 1fr); margin: 6px 0 4px; padding-top: 14px; border-top: 1px solid var(--line); }
 .numbers dt { font-size: 12px; color: var(--soft); }
 .numbers dd { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.health { padding: 12px 0; }
+.health + .line { border-top: 1px solid var(--line); }
+.health .numbers { margin-bottom: 0; }
+.power-when { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.power-when + .line { border-top: 1px solid var(--line); }
+.power-when > strong { flex-basis: 100%; margin-bottom: -6px; font-weight: 550; }
+.power-when > small { flex-basis: 100%; }
+.power-when label { display: flex; align-items: center; gap: 10px; }
+.copies { display: grid; gap: 6px; max-height: 320px; margin: 10px 0; padding: 0; overflow-y: auto; list-style: none; }
+.copies button { display: -webkit-box; width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }
 .numbers small { font-size: 14px; letter-spacing: 0; }
 
 /* Dialogs */
@@ -297,7 +307,7 @@ dialog .talk + form textarea { font-family: inherit; }
 .talk button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .talk li.none { margin: auto; background: none; box-shadow: none; color: var(--soft); text-align: center; }
 .line > .brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.line select { flex-shrink: 0; min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); color: inherit; font: inherit; }
+.line select, .power-when select, .power-when input { flex-shrink: 0; min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--ground); color: inherit; font: inherit; }
 .where .pin { flex: none; }
 .filetools { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 10px; }
 .filetools button { min-height: 30px; padding: 3px 11px; }

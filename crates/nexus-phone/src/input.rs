@@ -312,6 +312,8 @@ impl Control for System {
             | FromPhone::Power { .. }
             | FromPhone::Seen
             | FromPhone::ScreenOff
+            | FromPhone::Look { .. }
+            | FromPhone::Take { .. }
             | FromPhone::File { .. }
             | FromPhone::FileStop
             | FromPhone::Got { .. }

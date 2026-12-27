@@ -3,7 +3,8 @@
 //! first argument, or the temporary folder. A path on standard input is sent to the phone,
 //! and an empty line stops sending. Its screen is made up, or comes from the file in `NEXUS_PICTURES`:
 //! pictures of H.264, each after its size in four bytes and a byte that is 1 when it is whole.
-use nexus_phone::{start, Computer, Control, FromPhone, Picture, View};
+use nexus_phone::{start, Computer, Control, Entry, Folder, FromPhone, Picture, View};
+use std::{path::Path, sync::Arc};
 use tokio::sync::mpsc;
 
 struct Print(String);
@@ -69,6 +70,39 @@ fn show() -> Result<View, String> {
     })
 }
 
+/// Only the folder for files, which is called Downloads where one begins.
+fn look(place: Option<&Path>, home: &Path) -> Result<Folder, String> {
+    let entry = |name: String, path: &Path, folder, size| Entry {
+        name,
+        path: path.to_string_lossy().into(),
+        folder,
+        size,
+    };
+    let Some(place) = place else {
+        return Ok(Folder {
+            folder: String::new(),
+            parent: String::new(),
+            entries: vec![entry("Downloads".into(), home, true, 0)],
+        });
+    };
+    let mut entries = Vec::new();
+    for file in std::fs::read_dir(place).map_err(|_| "there is no such folder")? {
+        let file = file.map_err(|error| error.to_string())?;
+        let about = file.metadata().map_err(|error| error.to_string())?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        entries.push(entry(name, &file.path(), about.is_dir(), about.len()));
+    }
+    entries.sort_by(|a, b| (!a.folder, &a.name).cmp(&(!b.folder, &b.name)));
+    Ok(Folder {
+        folder: place.to_string_lossy().into(),
+        parent: place
+            .parent()
+            .filter(|_| place != home)
+            .map_or(String::new(), |up| up.to_string_lossy().into()),
+        entries,
+    })
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
     let control = Print("text from the computer".into());
@@ -81,6 +115,10 @@ async fn main() {
         power: |what| {
             println!("{what:?}");
             Ok(())
+        },
+        look: {
+            let folder = folder.clone();
+            Arc::new(move |place| look(place, &folder))
         },
         tell: Box::new(|_, _| {}),
     };

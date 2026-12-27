@@ -3,6 +3,7 @@ import { api, type Camera, type Clip, type Control, type Label, type Link, type 
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
+import { CopiesDialog } from "./Copies";
 import { DeviceDialog } from "./DeviceDialog";
 import type { PairTarget } from "./PairDialog";
 import { CopyButton, ErrorNote, Fingerprint, Icon, Laptop, Modal, Switch, Thumb } from "./ui";
@@ -66,6 +67,7 @@ export function Devices(props: Props) {
   const [open, setOpen] = useState<string>();
   const [showCode, setShowCode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [copies, setCopies] = useState(false);
   const [error, setError] = useState<string>();
   const canPair = identity.kind === "ready";
   const code = identity.kind === "ready" ? identity.fingerprint : undefined;
@@ -175,6 +177,15 @@ export function Devices(props: Props) {
               }
             />
           )}
+          {clip?.keeping && (
+            <div className="line">
+              <span className="stack">
+                <strong>Copied texts</strong>
+                <small>The last 20 from this computer</small>
+              </span>
+              <button onClick={() => setCopies(true)}>Show</button>
+            </div>
+          )}
           {clip?.on && clip.blocked && (
             <div className="line fix" role="status">
               <small>
@@ -199,6 +210,7 @@ export function Devices(props: Props) {
         </section>
       </div>
 
+      {copies && <CopiesDialog blocked={Boolean(clip?.blocked)} onClose={() => setCopies(false)} />}
       {open && peers.includes(open) && (
         <DeviceDialog
           fingerprint={open}
