@@ -5,7 +5,6 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { tick } from "./feel";
 import { Icon, type IconName } from "./icons";
 import type { Message } from "./link";
-import { color } from "./theme";
 import { Viewer, type ViewerHandle } from "./Viewer";
 
 export type ScreenHandle = {
@@ -179,19 +178,17 @@ export function Screen(props: {
 }
 
 const styles = StyleSheet.create({
-  frame: { flex: 1, minHeight: 120, overflow: "hidden", borderRadius: 24, backgroundColor: "#0a1015" },
+  frame: { flex: 1, minHeight: 120, overflow: "hidden", borderRadius: 20, backgroundColor: "#000000" },
   whole: { borderRadius: 0 },
   buttons: { position: "absolute", right: 12, bottom: 12, flexDirection: "row", gap: 10 },
   beside: { top: 0, bottom: 0, flexDirection: "column", justifyContent: "center" },
   round: {
     width: 46,
     height: 46,
-    borderRadius: 23,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#263541cc",
-    borderWidth: 1,
-    borderColor: color.line,
+    backgroundColor: "#2b2b29d9",
   },
   pressed: { opacity: 0.6 },
 });

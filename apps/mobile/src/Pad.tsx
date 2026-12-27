@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useRef, type ComponentRef, type ReactNode } from "react";
 import {
   Animated,
   Platform,
@@ -7,6 +7,7 @@ import {
   View,
   type GestureResponderEvent,
 } from "react-native";
+import Svg, { Circle, Path } from "react-native-svg";
 import { tick } from "./feel";
 import { Trackpad, type Touch } from "./gestures";
 import type { Message } from "./link";
@@ -37,7 +38,6 @@ export function Pad(props: {
   const corner = useRef({ x: 0, y: 0 });
   const place = useRef(new Animated.ValueXY()).current;
   const light = useRef(new Animated.Value(0)).current;
-  const [down, setDown] = useState(false);
 
   const follow = (list: Touch[]) => {
     if (!list.length) return;
@@ -57,13 +57,12 @@ export function Pad(props: {
     pad.end(left, when(event), cancelled);
     if (left.length) return follow(left);
     fade(0);
-    setDown(false);
   };
 
   return (
     <View
       ref={view}
-      style={[styles.pad, props.ready && styles.ready, down && styles.down]}
+      style={[styles.pad, props.ready && styles.ready]}
       onLayout={() => view.current?.measureInWindow((x, y) => (corner.current = { x, y }))}
       accessible
       accessibilityLabel="Trackpad"
@@ -79,7 +78,6 @@ export function Pad(props: {
         pad.start(list, when(event));
         follow(list);
         fade(1);
-        setDown(true);
         props.onUsed();
       }}
       onTouchMove={(event) => {
@@ -90,6 +88,11 @@ export function Pad(props: {
       onTouchEnd={(event) => end(event)}
       onTouchCancel={(event) => end(event, true)}
     >
+      <Svg style={StyleSheet.absoluteFill} viewBox="0 0 366 500" preserveAspectRatio="xMidYMin slice" pointerEvents="none">
+        <Circle cx={236} cy={190} r={150} fill={props.ready ? "#1d49cc" : "#1a1a18"} />
+        <Circle cx={236} cy={190} r={92} fill={props.ready ? color.deep : color.ground} />
+        {props.hints && <Path d="M214 150v88l23-20 17 38 18-8-17-36h31z" fill={color.text} />}
+      </Svg>
       <Animated.View
         pointerEvents="none"
         style={[styles.glow, { opacity: light, transform: place.getTranslateTransform() }]}
@@ -99,18 +102,10 @@ export function Pad(props: {
       </Animated.View>
       {props.hints && (
         <View style={styles.hints} pointerEvents="none">
-          {[
-            ["Slide", "move"],
-            ["Tap", "click"],
-            ["Two-finger tap", "right-click"],
-            ["Two fingers", "scroll and pinch"],
-            ["Tap, then hold", "drag"],
-          ].map(([gesture, does]) => (
-            <View key={gesture} style={styles.hint}>
-              <Text style={styles.gesture}>{gesture}</Text>
-              <Text style={styles.does}>{does}</Text>
-            </View>
-          ))}
+          <Text style={styles.first}>Slide to move</Text>
+          <Text style={styles.then}>
+            Tap to click, two fingers to scroll and pinch. Tap with two fingers to right-click. Tap, then hold to drag.
+          </Text>
         </View>
       )}
       {props.children}
@@ -131,14 +126,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 120,
     overflow: "hidden",
-    borderRadius: 34,
-    borderWidth: 1,
-    borderColor: color.line,
-    backgroundColor: "#16212a",
+    borderRadius: 28,
+    backgroundColor: color.panel,
     ...(Platform.OS === "web" ? { touchAction: "none", userSelect: "none" } : null),
   } as object,
-  ready: { borderColor: "#5ff0be40" },
-  down: { borderColor: "#5ff0be99" },
+  ready: { backgroundColor: color.blue },
   glow: {
     position: "absolute",
     left: 0,
@@ -153,11 +145,10 @@ const styles = StyleSheet.create({
     width: GLOW,
     height: GLOW,
     borderRadius: GLOW / 2,
-    backgroundColor: "#5ff0be14",
+    backgroundColor: "#ffffff24",
   },
-  core: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#5ff0be33" },
-  hints: { flex: 1, justifyContent: "center", gap: 14 },
-  hint: { flexDirection: "row", gap: 14 },
-  gesture: { flex: 1, textAlign: "right", color: color.text, fontSize: 16, fontWeight: "600" },
-  does: { flex: 1, color: color.soft, fontSize: 16 },
+  core: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#ffffff59" },
+  hints: { flex: 1, justifyContent: "flex-end", gap: 8, padding: 24 },
+  first: { color: color.text, fontSize: 30, lineHeight: 34, fontWeight: "800", letterSpacing: -0.7 },
+  then: { color: color.text, fontSize: 16, lineHeight: 23 },
 });

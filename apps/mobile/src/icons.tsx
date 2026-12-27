@@ -4,6 +4,7 @@ import { color } from "./theme";
 const PATHS = {
   keyboard: "M3 6.5h18v11H3zM6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8",
   more: "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM16.5 14v5M14 16.5h5",
+  apps4: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   play: "M5 6.500v11l7.500-5.500zM15.500 7v10M19 7v10",
   previous: "M18 6.500v11L9 12zM6 6.500v11",
   next: "M6 6.500v11l9-5.500zM18 6.500v11",

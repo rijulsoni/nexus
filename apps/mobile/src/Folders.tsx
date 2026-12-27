@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
 import { tick } from "./feel";
 import { Icon } from "./icons";
 import type { Found, Item, Listing } from "./link";
-import { Button, color } from "./theme";
+import { Button, Close, Tile, color } from "./theme";
 
 function size(bytes: number) {
   const units = ["bytes", "KB", "MB", "GB"];
@@ -91,13 +91,13 @@ export function Folders(props: {
             }}
             style={({ pressed }) => [styles.round, pressed && styles.pressed]}
           >
-            <Icon name="left" size={22} tint={color.mint} />
+            <Icon name="left" size={22} tint={color.accent} />
           </Pressable>
         )}
         <Text style={[styles.title, !inside && styles.first]} numberOfLines={1}>
-          {found ? `“${found.words}”` : inside ? nameOf(folder) : "Files on the computer"}
+          {found ? `“${found.words}”` : inside ? nameOf(folder) : "Files"}
         </Text>
-        {waiting && ready && <ActivityIndicator color={color.mint} />}
+        {waiting && ready && <ActivityIndicator color={color.accent} />}
         {able && entries.length > 0 && (
           <Pressable
             accessibilityRole="button"
@@ -111,15 +111,7 @@ export function Folders(props: {
             <Text style={styles.more}>{chosen ? "Cancel" : "Select"}</Text>
           </Pressable>
         )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close files"
-          hitSlop={8}
-          onPress={props.onClose}
-          style={({ pressed }) => [styles.round, pressed && styles.pressed]}
-        >
-          <Icon name="close" size={20} tint={color.soft} />
-        </Pressable>
+        <Close label="Close files" onPress={props.onClose} />
       </View>
       {able && !chosen && (
         <TextInput
@@ -183,7 +175,7 @@ export function Folders(props: {
                   {on && <Icon name="check" size={18} tint={color.ground} />}
                 </View>
               )}
-              <Icon name={isFolder ? "files" : "file"} size={24} tint={isFolder ? color.mint : color.soft} />
+              <Tile icon={isFolder ? "files" : "file"} {...tile(item.n, isFolder)} />
               <View style={styles.words}>
                 <Text style={styles.name} numberOfLines={2}>
                   {item.n}
@@ -221,12 +213,23 @@ export function Folders(props: {
   );
 }
 
+/** A colour for each kind, so that a long list is easier to look through. The same as on the computer. */
+function tile(name: string, isFolder: boolean): { back: string; tint: string } {
+  const dark = color.onAccent;
+  if (isFolder) return { back: color.blue, tint: color.text };
+  if (/\.(jpe?g|png|gif|heic|webp|bmp|svg|tiff?|psd|raw)$/i.test(name)) return { back: color.yellow, tint: dark };
+  if (/\.(mp4|mov|mkv|avi|webm|mp3|wav|m4a|flac|aac)$/i.test(name)) return { back: "#b8325a", tint: color.text };
+  if (/\.(xlsx?|csv|numbers|ods)$/i.test(name)) return { back: "#bfe3cf", tint: dark };
+  if (/\.(pptx?|key|odp|pdf)$/i.test(name)) return { back: "#f26a3d", tint: dark };
+  return { back: "#c9d8ff", tint: dark };
+}
+
 const styles = StyleSheet.create({
   screen: { ...StyleSheet.absoluteFill, gap: 12, paddingHorizontal: 14, backgroundColor: color.ground },
   top: { flexDirection: "row", alignItems: "center", gap: 10 },
-  title: { flex: 1, color: color.text, fontSize: 22, fontWeight: "700" },
+  title: { flex: 1, color: color.text, fontSize: 28, fontWeight: "800", letterSpacing: -0.7 },
   first: { paddingLeft: 8 },
-  round: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  round: { width: 46, height: 46, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: color.raised },
   choose: { minHeight: 40, justifyContent: "center", paddingHorizontal: 6 },
   search: {
     minHeight: 48,
@@ -238,14 +241,14 @@ const styles = StyleSheet.create({
   },
   trouble: { padding: 14, borderRadius: 18, color: color.text, fontSize: 15, lineHeight: 21, backgroundColor: color.panel },
   list: { flex: 1 },
-  item: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 12, borderRadius: 14 },
+  item: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 12, borderRadius: 14 },
   itemPressed: { backgroundColor: color.panel },
   box: { width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 12, borderWidth: 2, borderColor: color.soft },
-  boxOn: { borderColor: color.mint, backgroundColor: color.mint },
+  boxOn: { borderColor: color.accent, backgroundColor: color.accent },
   words: { flex: 1 },
-  name: { color: color.text, fontSize: 17 },
+  name: { color: color.text, fontSize: 17, fontWeight: "600" },
   size: { color: color.soft, fontSize: 14, fontVariant: ["tabular-nums"] },
-  more: { color: color.mint, fontSize: 16, fontWeight: "600" },
+  more: { color: color.accent, fontSize: 16, fontWeight: "600" },
   empty: { padding: 12, color: color.soft, fontSize: 15 },
   pressed: { opacity: 0.6 },
 });

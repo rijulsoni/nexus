@@ -10,7 +10,7 @@ import {
 import { tick } from "./feel";
 import { Icon, type IconName } from "./icons";
 import type { MediaKey, Message } from "./link";
-import { color } from "./theme";
+import { Close, color } from "./theme";
 
 /** How far the thumb travels for one step of volume. */
 const STEP = 16;
@@ -67,7 +67,7 @@ export function Media(props: {
         !props.ready && styles.disabled,
       ]}
     >
-      <Icon name={icon} size={big ? 32 : 26} tint={big ? color.onMint : color.text} />
+      <Icon name={icon} size={big ? 32 : 26} tint={big ? color.onAccent : color.text} />
     </Pressable>
   );
 
@@ -75,15 +75,7 @@ export function Media(props: {
     <View style={styles.panel}>
       <View style={styles.top}>
         <Text style={styles.title}>Media</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close media"
-          hitSlop={8}
-          onPress={props.onClose}
-          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
-        >
-          <Icon name="close" size={20} tint={color.soft} />
-        </Pressable>
+        <Close label="Close media" onPress={props.onClose} />
       </View>
       <View style={styles.row}>
         {named("previous", "Previous", "Previous", () => media("previous"))}
@@ -139,10 +131,9 @@ export function Media(props: {
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: 14, padding: 16, borderRadius: 30, backgroundColor: color.panel },
+  panel: { gap: 14, padding: 16, borderRadius: 28, backgroundColor: color.panel },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { paddingLeft: 4, color: color.text, fontSize: 16, fontWeight: "600" },
-  close: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  title: { paddingLeft: 4, color: color.text, fontSize: 19, fontWeight: "700" },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   button: {
     width: 52,
@@ -154,7 +145,7 @@ const styles = StyleSheet.create({
   },
   named: { alignItems: "center", gap: 6 },
   caption: { color: color.soft, fontSize: 12 },
-  big: { width: 72, height: 72, borderRadius: 36, backgroundColor: color.mint },
+  big: { width: 72, height: 72, borderRadius: 36, backgroundColor: color.accent },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.4 },
   volume: {

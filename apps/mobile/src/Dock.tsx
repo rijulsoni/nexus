@@ -3,6 +3,7 @@ import {
   Animated,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -11,11 +12,11 @@ import {
 import { tick } from "./feel";
 import { Icon, type IconName } from "./icons";
 import type { Message } from "./link";
-import { color } from "./theme";
+import { Close, color } from "./theme";
 
 const THROW = 40;
 
-function Round(props: { icon: IconName; label: string; disabled?: boolean; onPress: () => void }) {
+function Item(props: { icon: IconName; word: string; label: string; on?: boolean; disabled?: boolean; onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -23,20 +24,26 @@ function Round(props: { icon: IconName; label: string; disabled?: boolean; onPre
       disabled={props.disabled}
       onPress={props.onPress}
       style={({ pressed }) => [
-        styles.round,
+        styles.item,
+        props.on && styles.on,
         pressed && styles.pressed,
         props.disabled && styles.disabled,
       ]}
     >
-      <Icon name={props.icon} />
+      <Icon name={props.icon} tint={props.on ? color.onAccent : color.text} />
+      <Text style={[styles.word, props.on && styles.onWord]} numberOfLines={1}>
+        {props.word}
+      </Text>
     </Pressable>
   );
 }
 
-/** One row: keyboard, a slider for desktops and windows, and everything else. */
+/** One row: keyboard, a slider for desktops and windows, the screen, and everything else. */
 export function Dock(props: {
   ready: boolean;
+  watching: boolean;
   send: (message: Message) => void;
+  onScreen: () => void;
   onKeyboard: () => void;
   onMore: () => void;
 }) {
@@ -67,9 +74,9 @@ export function Dock(props: {
 
   return (
     <View style={styles.dock}>
-      <Round icon="keyboard" label="Keyboard" disabled={!props.ready} onPress={props.onKeyboard} />
+      <Item icon="keyboard" word="Type" label="Type with the keyboard" disabled={!props.ready} onPress={props.onKeyboard} />
       <View
-        style={[styles.slider, !props.ready && styles.disabled]}
+        style={[styles.item, styles.slider, !props.ready && styles.disabled]}
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Windows and desktops"
@@ -90,127 +97,147 @@ export function Dock(props: {
         onResponderRelease={released}
         onResponderTerminate={settle}
       >
-        <Icon name="left" size={18} tint={color.soft} />
-        <Animated.View style={[styles.knob, { transform: [{ translateX: slide }] }]}>
-          <Icon name="windows" size={22} tint={color.onMint} />
+        <Animated.View style={[styles.arrows, { transform: [{ translateX: slide }] }]}>
+          <Icon name="left" size={14} tint={color.soft} />
+          <Icon name="windows" />
+          <Icon name="right" size={14} tint={color.soft} />
         </Animated.View>
-        <Icon name="right" size={18} tint={color.soft} />
+        <Text style={styles.word} numberOfLines={1}>
+          Windows
+        </Text>
       </View>
-      <Round icon="more" label="More" disabled={!props.ready} onPress={props.onMore} />
+      <Item
+        icon="screen"
+        word="Screen"
+        label={props.watching ? "Leave the screen" : "See the screen"}
+        disabled={!props.ready}
+        onPress={props.onScreen}
+      />
+      <Item on icon="apps4" word="More" label="More" disabled={!props.ready} onPress={props.onMore} />
     </View>
   );
 }
 
-export type Choice = "screen" | "files" | "apps" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
+export type Choice =
+  | "screen" | "files" | "apps" | "power" | "air" | "media" | "slides" | "photo" | "file" | "copy" | "fetch";
 
-/** The things used now and then, shown only when asked for. */
-export function MoreSheet(props: {
-  bottom: number;
+const SEND = [
+  ["photo", "photo", "Photo", "Photo or video to computer"],
+  ["file", "file", "File", "File to computer"],
+  ["copy", "toComputer", "Copied text", "Copied text to computer"],
+] as const;
+const REMOTE = [
+  ["media", "media", "Media", "Media control"],
+  ["slides", "slides", "Slides", "Slides"],
+  ["air", "air", "Air mouse", "Air mouse"],
+  ["apps", "apps", "Apps", "Apps"],
+  ["fetch", "toPhone", "Get its text", "Copied text to this phone"],
+  ["power", "power", "Power", "Lock, sleep or restart"],
+] as const;
+
+/** Everything else, on a page of its own. */
+export function MorePage(props: {
+  computer: string;
+  insets: { top: number; bottom: number };
   onClose: () => void;
   onPick: (what: Choice) => void;
 }) {
-  const items = [
-    ["screen", "screen", "Computer screen", "see it and touch it"],
-    ["files", "files", "Files on the computer", "look and get them here"],
-    ["media", "media", "Media control", "play, skip and volume"],
-    ["slides", "slides", "Slides", "next, back, timer"],
-    ["photo", "photo", "Photo or video", "to computer"],
-    ["file", "file", "File", "to computer"],
-    ["copy", "toComputer", "Copied text", "to computer"],
-    ["fetch", "toPhone", "Copied text", "to this phone"],
-    ["air", "air", "Air mouse", "point with the phone"],
-    ["apps", "apps", "Apps", "open, lock, restart"],
-  ] as const;
-  return (
-    <View style={styles.cover} accessibilityViewIsModal>
-      <Pressable
-        style={styles.shade}
-        accessibilityRole="button"
-        accessibilityLabel="Close menu"
-        onPress={props.onClose}
-      />
-      <View style={[styles.sheet, { paddingBottom: props.bottom + 18 }]}>
-        <View style={styles.grip} />
-        <View style={styles.tiles}>
-          {items.map(([what, icon, title, where]) => (
-            <Pressable
-              key={what}
-              accessibilityRole="button"
-              accessibilityLabel={where.startsWith("to ") ? `${title} ${where}` : title}
-              onPress={() => props.onPick(what)}
-              style={({ pressed }) => [
-                styles.tile,
-                (what === "screen" || what === "files") && styles.first,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon name={icon} size={28} tint={color.mint} />
-              <View>
-                <Text style={styles.title}>{title}</Text>
-                <Text style={styles.where}>{where}</Text>
-              </View>
-            </Pressable>
-          ))}
-        </View>
+  const small = (items: typeof SEND | typeof REMOTE) => (
+    <View style={styles.row}>
+      {items.map(([what, icon, word, label]) => (
+        <Pressable
+          key={what}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          onPress={() => props.onPick(what)}
+          style={({ pressed }) => [styles.small, pressed && styles.pressed]}
+        >
+          <Icon name={icon} />
+          <Text style={styles.word} numberOfLines={1}>
+            {word}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const big = (what: "screen" | "files", word: string, about: string, label: string, back: string, tint: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => props.onPick(what)}
+      style={({ pressed }) => [styles.big, { backgroundColor: back }, pressed && styles.pressed]}
+    >
+      <Icon name={what} size={30} tint={tint} />
+      <View>
+        <Text style={[styles.bigWord, { color: tint }]}>{word}</Text>
+        <Text style={[styles.about, { color: tint }]}>{about}</Text>
       </View>
+    </Pressable>
+  );
+  return (
+    <View style={[styles.page, { paddingTop: props.insets.top + 10 }]} accessibilityViewIsModal>
+      <View style={styles.top}>
+        <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+          {props.computer}
+        </Text>
+        <Close label="Close menu" onPress={props.onClose} />
+      </View>
+      <ScrollView contentContainerStyle={{ paddingBottom: props.insets.bottom + 20 }}>
+        <View style={styles.row}>
+          {big("screen", "Screen", "See it and touch it", "Computer screen", color.blue, color.text)}
+          {big("files", "Files", "Look and get them", "Files on the computer", color.yellow, color.onAccent)}
+        </View>
+        <Text style={styles.heading} accessibilityRole="header">
+          Send to the computer
+        </Text>
+        {small(SEND)}
+        <Text style={styles.heading} accessibilityRole="header">
+          Remote
+        </Text>
+        {small(REMOTE)}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  dock: { flexDirection: "row", alignItems: "center", gap: 12 },
-  round: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: color.panel,
-  },
-  slider: {
+  dock: { flexDirection: "row", gap: 8 },
+  item: {
     flex: 1,
-    height: 58,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    borderRadius: 29,
-    backgroundColor: color.panel,
-    ...(Platform.OS === "web" ? { touchAction: "none", userSelect: "none" } : null),
-  } as object,
-  knob: {
-    width: 76,
-    height: 42,
-    borderRadius: 21,
+    minWidth: 0,
+    height: 68,
+    gap: 5,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: color.mint,
-  },
-  pressed: { opacity: 0.6 },
-  disabled: { opacity: 0.4 },
-  cover: { ...StyleSheet.absoluteFill, justifyContent: "flex-end" },
-  shade: { ...StyleSheet.absoluteFill, backgroundColor: "#060b0fb3" },
-  sheet: {
-    gap: 10,
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    backgroundColor: color.panel,
-  },
-  grip: { alignSelf: "center", marginBottom: 6, width: 38, height: 5, borderRadius: 3, backgroundColor: color.line },
-  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  tile: {
-    flexGrow: 1,
-    flexBasis: "45%",
-    minHeight: 96,
-    justifyContent: "space-between",
-    gap: 14,
-    padding: 16,
-    borderRadius: 22,
+    borderRadius: 18,
     backgroundColor: color.raised,
   },
-  first: { flexBasis: "100%", minHeight: 0, flexDirection: "row", justifyContent: "flex-start", alignItems: "center" },
-  title: { color: color.text, fontSize: 17, fontWeight: "600" },
-  where: { color: color.soft, fontSize: 14, lineHeight: 19 },
+  on: { backgroundColor: color.accent },
+  word: { color: color.text, fontSize: 14, fontWeight: "600" },
+  onWord: { color: color.onAccent },
+  slider: {
+    overflow: "hidden",
+    ...(Platform.OS === "web" ? { touchAction: "none", userSelect: "none" } : null),
+  } as object,
+  arrows: { flexDirection: "row", alignItems: "center", gap: 2 },
+  pressed: { opacity: 0.6 },
+  disabled: { opacity: 0.4 },
+  page: { ...StyleSheet.absoluteFill, gap: 14, paddingHorizontal: 12, backgroundColor: color.ground },
+  top: { flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 6 },
+  title: { flex: 1, color: color.text, fontSize: 28, fontWeight: "800", letterSpacing: -0.7 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  big: { flexGrow: 1, flexBasis: "45%", minHeight: 148, justifyContent: "space-between", gap: 18, padding: 18, borderRadius: 22 },
+  bigWord: { fontSize: 19, fontWeight: "700" },
+  about: { fontSize: 14, lineHeight: 19 },
+  heading: { marginTop: 24, marginBottom: 10, marginLeft: 6, color: color.text, fontSize: 17, fontWeight: "700" },
+  small: {
+    flexGrow: 1,
+    flexBasis: "30%",
+    minHeight: 92,
+    gap: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 18,
+    backgroundColor: color.raised,
+  },
 });

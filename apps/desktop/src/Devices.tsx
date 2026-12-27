@@ -1,12 +1,16 @@
-import { useCallback, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { api, type Camera, type Clip, type Control, type Label, type Link, type Mic, type Nearby, type Permission, type Same, type Place, type Status, placeOf, isLow, keepConnected, keepListening, readClean } from "./api";
 import { Browse } from "./Browse";
 import { ShareChoice, type Shareable } from "./Camera";
 import { ControlPermission } from "./ControlDialogs";
 import { CopiesDialog } from "./Copies";
 import { DeviceDialog } from "./DeviceDialog";
+import { Lately } from "./History";
 import type { PairTarget } from "./PairDialog";
-import { CopyButton, ErrorNote, Fingerprint, Icon, Laptop, Modal, Switch, Thumb } from "./ui";
+import { PowerLine } from "./PowerLine";
+import { SameLine } from "./SameFolder";
+import { colours, CopyButton, Desk, ErrorNote, Fingerprint, Icon, Modal, Switch, Thumb, type IconName } from "./ui";
+import { Unattended } from "./Unattended";
 
 export type IdentityState =
   | { kind: "loading" }
@@ -31,13 +35,15 @@ type Props = {
   onView: (fingerprint: string) => void;
   onTalk: (fingerprint: string) => void;
   same: Same[];
+  /** The computer whose page is open. */
+  focus?: string;
   refresh: () => Promise<void>;
 };
 
 const NO_LABEL: Label = { name: "", address: "" };
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1).replace(/\.$/, "") + ".";
 
-function linkName(link?: Link) {
+export function linkName(link?: Link) {
   switch (link?.kind) {
     case "connected":
       return "Connected";
@@ -54,41 +60,26 @@ function Charge({ link }: { link?: Link }) {
   const battery = link?.kind === "connected" && link.battery;
   if (!battery) return null;
   return (
-    <span className={isLow(battery) ? "bad" : "muted"}>
-      {` · Battery ${battery.percent}%`}
-      {battery.plugged && ", plugged in"}
-    </span>
+    <p className={isLow(battery) ? "low" : undefined}>
+      Battery {battery.percent}%{battery.plugged && ", plugged in"}
+    </p>
   );
 }
 
+/** The page of one computer, or what to do before there is one. */
 export function Devices(props: Props) {
-  const { status, identity, peers, labels, links, clip } = props;
-  const [picked, setPicked] = useState<string>();
-  const [open, setOpen] = useState<string>();
+  const { kind } = props.identity;
+  if (!props.focus || kind === "none" || kind === "error") return <AddPage {...props} />;
+  return <Computer {...props} focus={props.focus} />;
+}
+
+/** How other computers find this one, and which may come in. */
+export function ThisComputer(props: Pick<Props, "status" | "identity" | "peers" | "refresh">) {
+  const { status, identity, peers } = props;
   const [showCode, setShowCode] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copies, setCopies] = useState(false);
   const [error, setError] = useState<string>();
-  const canPair = identity.kind === "ready";
   const code = identity.kind === "ready" ? identity.fingerprint : undefined;
-
-  // Without a choice, show whichever computer is connected.
-  const focus =
-    peers.find((peer) => peer === picked) ??
-    peers.find((peer) => links[peer]?.kind === "connected") ??
-    peers[0];
-
-  const names = (list: string[]) =>
-    list.map((peer) => labels[peer]?.name || "the unnamed computer").join(", ");
-  function clipHint() {
-    if (!clip?.on) return "Copy here, paste on your other computer";
-    const connected = peers.filter((peer) => links[peer]?.kind === "connected");
-    const waiting = connected.filter((peer) => !clip.partners.includes(peer));
-    if (connected.length === 0) return "Starts when a computer connects";
-    return waiting.length > 0
-      ? `Turn it on at ${names(waiting)} too`
-      : `Shared with ${names(connected)}`;
-  }
 
   async function change(action: () => Promise<void>) {
     setBusy(true);
@@ -103,137 +94,47 @@ export function Devices(props: Props) {
   }
 
   return (
-    <>
-      <header className="page-head">
-        <h1>Devices</h1>
-        {peers.length > 0 && (
-          <button disabled={!canPair} onClick={() => props.onPair(NO_LABEL)}>
-            <Icon name="plus" /> Pair a computer
-          </button>
-        )}
-      </header>
-
-      <Stage {...props} focus={focus} code={code} onOpen={() => setOpen(focus)} />
-
-      <div className="columns">
-        <section className="card">
-          <h2>Computers</h2>
-          {peers.map((peer) => (
-            <div className={peer === focus ? "device current" : "device"} key={peer}>
-              <button className="pick" onClick={() => setPicked(peer)}>
-                <Thumb fingerprint={peer} />
-                <span className="stack">
-                  <strong>{labels[peer]?.name || "Unnamed computer"}</strong>
-                  <small className={links[peer]?.kind === "connected" ? "good" : undefined}>
-                    {linkName(links[peer])}
-                    <Charge link={links[peer]} />
-                  </small>
-                </span>
-              </button>
-              <button
-                className="round"
-                aria-label={`Details for ${labels[peer]?.name || "unnamed computer"}`}
-                onClick={() => setOpen(peer)}
-              >
-                <Icon name="more" />
-              </button>
-            </div>
-          ))}
-          <NearbyList canPair={canPair} onPair={props.onPair} />
-        </section>
-
-        <section className="card">
-          <h2>This computer</h2>
-          <Switch
-            label="Visible nearby"
-            hint="Others on this network can find it"
-            on={status.visible}
-            disabled={busy}
-            onChange={(on) => void change(() => api.setVisible(on))}
-          />
-          <Switch
-            label="Accept connections"
-            hint={peers.length === 0 ? "Pair a computer first" : "From paired computers only"}
-            on={status.sessionPort !== null}
-            disabled={busy || (peers.length === 0 && status.sessionPort === null)}
-            onChange={(on) =>
-              void change(async () => {
-                await api.setListening(on);
-                keepListening(on);
-              })
-            }
-          />
-          {clip?.supported && (
-            <Switch
-              label="Share clipboard"
-              hint={clipHint()}
-              on={clip.on}
-              disabled={busy}
-              onChange={(on) =>
-                void change(async () => {
-                  await api.clipSet(on);
-                  await props.refreshLinks();
-                })
-              }
-            />
-          )}
-          {clip?.keeping && (
-            <div className="line">
-              <span className="stack">
-                <strong>Copied texts</strong>
-                <small>The last 20 from this computer</small>
-              </span>
-              <button onClick={() => setCopies(true)}>Show</button>
-            </div>
-          )}
-          {clip?.on && clip.blocked && (
-            <div className="line fix" role="status">
-              <small>
-                Copies can arrive, but macOS won’t let NEXUS send what you copy. In settings,
-                find NEXUS and always allow it.
-              </small>
-              <button onClick={() => void change(api.openPasteSettings)}>Open settings</button>
-            </div>
-          )}
-          <ErrorNote>{error}</ErrorNote>
-          {code && (
-            <div className="line">
-              <span className="stack">
-                <strong>Pairing code</strong>
-                <small className="mono">
-                  {code.slice(0, 4)} … {code.slice(-4)}
-                </small>
-              </span>
-              <button onClick={() => setShowCode(true)}>Show</button>
-            </div>
-          )}
-        </section>
+    <section className="card">
+      <h2>This computer</h2>
+      <Switch
+        label="Visible nearby"
+        hint="Others on this network can find it"
+        on={status.visible}
+        disabled={busy}
+        onChange={(on) => void change(() => api.setVisible(on))}
+      />
+      <Switch
+        label="Accept connections"
+        hint={peers.length === 0 ? "Pair a computer first" : "From paired computers only"}
+        on={status.sessionPort !== null}
+        disabled={busy || (peers.length === 0 && status.sessionPort === null)}
+        onChange={(on) =>
+          void change(async () => {
+            await api.setListening(on);
+            keepListening(on);
+          })
+        }
+      />
+      <ErrorNote>{error}</ErrorNote>
+      <div className="line">
+        <strong>Address</strong>
+        <span className="muted">{status.ip ?? "No network"}</span>
       </div>
-
-      {copies && <CopiesDialog blocked={Boolean(clip?.blocked)} onClose={() => setCopies(false)} />}
-      {open && peers.includes(open) && (
-        <DeviceDialog
-          fingerprint={open}
-          label={labels[open] ?? NO_LABEL}
-          controllable={Boolean(props.control?.supported)}
-          connected={links[open]?.kind === "connected"}
-          same={props.same.find((one) => one.peer === open)}
-          refresh={props.refreshLinks}
-          onLabel={(label) => props.onLabel(open, label)}
-          onClose={() => setOpen(undefined)}
-          onRevoke={async () => {
-            await api.revoke(open);
-            keepConnected(open, false);
-            setOpen(undefined);
-            await props.refresh();
-          }}
-        />
+      {code && (
+        <div className="line">
+          <span className="stack">
+            <strong>Pairing code</strong>
+            <small className="mono">
+              {code.slice(0, 4)} … {code.slice(-4)}
+            </small>
+          </span>
+          <button onClick={() => setShowCode(true)}>Show</button>
+        </div>
       )}
       {showCode && code && (
         <Modal title="This computer’s pairing code" onClose={() => setShowCode(false)}>
           <p className="muted">
-            It identifies this computer and is safe to share. The private key stays in
-            this computer’s password store.
+            It identifies this computer and is safe to share. The private key stays in this computer’s password store.
           </p>
           <div className="code">
             <Fingerprint value={code} />
@@ -243,11 +144,106 @@ export function Devices(props: Props) {
           </footer>
         </Modal>
       )}
+    </section>
+  );
+}
+
+/** What is copied here can be pasted on every connected computer. */
+export function Copying(props: Pick<Props, "clip" | "peers" | "links" | "labels" | "refreshLinks">) {
+  const { clip, peers, links, labels } = props;
+  const [copies, setCopies] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  if (!clip) return null;
+
+  const names = (list: string[]) => list.map((peer) => labels[peer]?.name || "the unnamed computer").join(", ");
+  function hint() {
+    if (!clip?.on) return "Copy here, paste on your other computer";
+    const connected = peers.filter((peer) => links[peer]?.kind === "connected");
+    const waiting = connected.filter((peer) => !clip.partners.includes(peer));
+    if (connected.length === 0) return "Starts when a computer connects";
+    return waiting.length > 0 ? `Turn it on at ${names(waiting)} too` : `Shared with ${names(connected)}`;
+  }
+  async function change(action: () => Promise<void>) {
+    setBusy(true);
+    setError(undefined);
+    await action().catch((reason) => setError(sentence(String(reason))));
+    await props.refreshLinks();
+    setBusy(false);
+  }
+
+  return (
+    <>
+      {clip.supported && (
+        <Switch label="Copy and paste" hint={hint()} on={clip.on} disabled={busy} onChange={(on) => void change(() => api.clipSet(on))} />
+      )}
+      {clip.on && clip.blocked && (
+        <div className="line fix" role="status">
+          <small>
+            Copies can arrive, but macOS won’t let NEXUS send what you copy. In settings, find NEXUS and always allow it.
+          </small>
+          <button onClick={() => void change(api.openPasteSettings)}>Open settings</button>
+        </div>
+      )}
+      <ErrorNote>{error}</ErrorNote>
+      {clip.keeping && (
+        <div className="line">
+          <span className="stack">
+            <strong>Copied texts</strong>
+            <small>The last 20 from this computer</small>
+          </span>
+          <button onClick={() => setCopies(true)}>Show</button>
+        </div>
+      )}
+      {copies && <CopiesDialog blocked={Boolean(clip.blocked)} onClose={() => setCopies(false)} />}
     </>
   );
 }
 
-/** Both computers and the link between them. */
+/** How a computer gets into the list. */
+export function AddPage(props: Props) {
+  const { identity } = props;
+  const canPair = identity.kind === "ready";
+  const [title, detail] =
+    identity.kind === "loading"
+      ? ["Opening your identity", "Your system may ask for permission."]
+      : identity.kind === "none"
+        ? ["Set up this computer", "Create an identity so your other computers can recognize it."]
+        : identity.kind === "error"
+          ? ["Couldn’t open your identity", sentence(identity.message)]
+          : ["Add a computer", "Pair once, and the two can connect whenever they’re on the same network."];
+  return (
+    <>
+      <section className="hero add" aria-label="Add a computer">
+        <div className="hero-text">
+          <h1>{title}</h1>
+          <p role="status">{detail}</p>
+          <div className="hero-actions">
+            {identity.kind === "ready" && (
+              <button className="primary" onClick={() => props.onPair(NO_LABEL)}>
+                <Icon name="plus" /> Pair a computer
+              </button>
+            )}
+            {(identity.kind === "none" || identity.kind === "error") && (
+              <button className="primary" onClick={() => props.onIdentity(identity.kind === "none")}>
+                {identity.kind === "none" ? "Create identity" : "Try again"}
+              </button>
+            )}
+          </div>
+        </div>
+        <Desk on={false} />
+      </section>
+      <div className="columns">
+        <section className="card">
+          <h2>Nearby</h2>
+          <NearbyList canPair={canPair} onPair={props.onPair} />
+        </section>
+        <ThisComputer {...props} />
+      </div>
+    </>
+  );
+}
+
 const OPPOSITE: Record<Place, Place> = { left: "right", right: "left", above: "below", below: "above" };
 const EDGE: Record<Place, string> = { left: "left", right: "right", above: "top", below: "bottom" };
 
@@ -267,12 +263,26 @@ function Placing(props: { name: string; place: Place; onChoose: (place: Place) =
   );
 }
 
-function Stage(props: Props & { focus?: string; code?: string; onOpen: () => void }) {
-  const { status, identity, labels, focus, control, refreshLinks } = props;
+/** Something to do with a computer that is connected. */
+function Act(props: { label: string; about: string; icon: IconName; disabled: boolean; onClick: () => void }) {
+  const id = useId();
+  return (
+    <button className="act" aria-labelledby={id} aria-describedby={`${id}-about`} disabled={props.disabled} onClick={props.onClick}>
+      <Icon name={props.icon} />
+      <strong id={id}>{props.label}</strong>
+      <small id={`${id}-about`}>{props.about}</small>
+    </button>
+  );
+}
+
+function Computer(props: Props & { focus: string }) {
+  const { status, labels, focus, control, refreshLinks } = props;
+  const [open, setOpen] = useState(false);
+  const [power, setPower] = useState(false);
   const [error, setError] = useState<string>();
   const [permission, setPermission] = useState<{ peer: string; missing: Permission }>();
-  const label = (focus && props.labels[focus]) || NO_LABEL;
-  const link = focus ? props.links[focus] : undefined;
+  const label = labels[focus] ?? NO_LABEL;
+  const link = props.links[focus];
   const place = placeOf(label);
   const [placing, setPlacing] = useState(false);
   const active = link !== undefined && link.kind !== "ended";
@@ -281,8 +291,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const incoming = link?.kind === "connected" && link.rtt === null;
 
   async function toggle() {
-    if (!focus) return;
-    if (!active && !label.address.trim()) return props.onOpen();
+    if (!active && !label.address.trim()) return setOpen(true);
     setError(undefined);
     try {
       await (active ? api.disconnect(focus) : api.connect(label.address, focus));
@@ -295,7 +304,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
 
   const [woken, setWoken] = useState<string>();
   async function wake() {
-    if (!focus || !label.cards) return;
+    if (!label.cards) return;
     setError(undefined);
     try {
       await api.wake(label.cards);
@@ -311,7 +320,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     await props.refreshLinks();
   }
 
-  const target = permission?.peer ?? focus ?? "";
+  const target = permission?.peer ?? focus;
   const ask = useCallback(
     async (prompt: boolean) => {
       const missing = await api.controlStart(target, placeOf(labels[target]), prompt);
@@ -370,9 +379,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   const apart = version === "older" || version === "newer";
   const update =
     version === "older"
-      ? `${sentence(other).slice(0, -1)} has an older NEXUS. Quit it there and install the new version to use Control and View screen.`
+      ? `${sentence(other).slice(0, -1)} has an older NEXUS. Quit it there and install the new version to see its screen and use your keyboard there.`
       : version === "newer"
-        ? `This computer has an older NEXUS than ${other}. Quit it here and install the new version to use Control and View screen.`
+        ? `This computer has an older NEXUS than ${other}. Quit it here and install the new version to see that screen and use your keyboard there.`
         : version === "silent"
           ? `${sentence(other).slice(0, -1)} has an older NEXUS. Update it if something does not work.`
           : undefined;
@@ -381,33 +390,9 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
   let title: string;
   let detail: string;
   let action = null;
-  if (identity.kind === "loading") {
+  if (props.identity.kind === "loading") {
     title = "Opening your identity";
     detail = "Your system may ask for permission.";
-  } else if (identity.kind === "none") {
-    title = "Set up this computer";
-    detail = "Create an identity so your other computers can recognize it.";
-    action = (
-      <button className="primary" onClick={() => props.onIdentity(true)}>
-        Create identity
-      </button>
-    );
-  } else if (identity.kind === "error") {
-    title = "Couldn’t open your identity";
-    detail = sentence(identity.message);
-    action = (
-      <button className="primary" onClick={() => props.onIdentity(false)}>
-        Try again
-      </button>
-    );
-  } else if (!focus) {
-    title = "Add your other computer";
-    detail = "Pair once, and the two can connect whenever they’re on the same network.";
-    action = (
-      <button className="primary" onClick={() => props.onPair(NO_LABEL)}>
-        Pair a computer
-      </button>
-    );
   } else if (outgoing?.driving) {
     title = `You are using ${other}`;
     detail = `Push the pointer past its ${EDGE[OPPOSITE[place]]} edge to come back, or press ${
@@ -419,7 +404,7 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     title = `${sentence(other).slice(0, -1)} is ready`;
     detail = `Hold the pointer at the ${EDGE[place]} edge of this screen to go there.`;
     action = (
-      <button className="quiet" onClick={() => void api.controlLeave().then(refreshLinks)}>
+      <button className="primary" onClick={() => void api.controlLeave().then(refreshLinks)}>
         End
       </button>
     );
@@ -427,12 +412,15 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
     title = `Asking ${other}`;
     detail = "Press Allow there. The question stays open for a minute.";
     action = (
-      <button className="quiet" onClick={() => void api.controlLeave().then(refreshLinks)}>
+      <button className="primary" onClick={() => void api.controlLeave().then(refreshLinks)}>
         Cancel
       </button>
     );
   } else {
-    title = linkName(link);
+    title =
+      link?.kind === "connected" && link.rtt !== null
+        ? `Connected, ${link.rtt < 1 ? "less than 1" : Math.round(link.rtt)} ms away`
+        : linkName(link);
     detail = error
       ? sentence(error)
       : woken === focus && !live && link?.kind !== "ended"
@@ -449,64 +437,134 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
             ? update
           : incoming
             ? "The other computer opened this connection."
-            : link?.kind === "connected" && link.rtt !== null
-              ? `${link.rtt.toFixed(2)} ms round trip`
+            : live
+              ? ""
               : link?.kind === "connecting"
                 ? `Trying ${label.address}.`
                 : label.address
                   ? "Both computers need NEXUS open."
                   : "Add its address to connect from here.";
+    const usable = live && control?.supported && !control.hosted && !apart;
     action = (
       <>
-        {!live && focus && Boolean(label.cards?.length) && (
-          <button className="quiet" disabled={woken === focus} title="Works in the same network, if that computer may be woken by the network" onClick={() => void wake()}>
+        {usable && (
+          <>
+            <button className="primary" onClick={() => props.onView(focus)}>
+              <Icon name="screen" /> Open its screen
+            </button>
+            <button className="deep" onClick={() => void takeControl()}>
+              <Icon name="mouse" /> Use my keyboard there
+            </button>
+          </>
+        )}
+        {!incoming && !active && (
+          <button className="primary" onClick={() => void toggle()}>
+            {label.address.trim() ? "Connect" : "Add address"}
+          </button>
+        )}
+        {!live && Boolean(label.cards?.length) && (
+          <button
+            className="deep"
+            disabled={woken === focus}
+            title="Works in the same network, if that computer may be woken by the network"
+            onClick={() => void wake()}
+          >
             Wake
           </button>
-        )}
-        {!incoming && (
-          <button className={active ? "quiet" : "primary"} onClick={() => void toggle()}>
-            {active ? "Disconnect" : label.address.trim() ? "Connect" : "Add address"}
-          </button>
-        )}
-        {live && control?.supported && !control.outgoing && !control.hosted && (
-          <>
-            <button className="quiet" title="Get files from there, or send some. Drop a folder on this window to send it" onClick={() => setBrowsing(true)}>
-              Files
-            </button>
-            <button className="quiet" title="Write to whoever is there, or send a link" onClick={() => props.onTalk(focus)}>
-              Message
-            </button>
-            {(camera || mic) && (
-              <button className="quiet" onClick={() => void choose()}>
-                Camera or mic
-              </button>
-            )}
-            {!apart && (
-              <>
-                <button className="quiet" onClick={() => props.onView(focus)}>
-                  View screen
-                </button>
-                <button className="primary" onClick={() => void takeControl()}>
-                  Control
-                </button>
-              </>
-            )}
-          </>
         )}
       </>
     );
   }
 
-  const moving = live || link?.kind === "connecting";
+  if (browsing && live) {
+    return <Browse key={focus} peer={focus} name={other} onSend={() => void sendFiles()} onClose={() => setBrowsing(false)} />;
+  }
+  const idle = !live || Boolean(control?.outgoing) || Boolean(control?.hosted);
   return (
     <>
+      <section className="hero" style={colours(focus)} aria-label="Connection">
+        <div className="hero-text">
+          <h1>{label.name || "Unnamed computer"}</h1>
+          <div role="status">
+            <p className="state">{title}</p>
+            {detail && <p>{detail}</p>}
+          </div>
+          <Charge link={link} />
+          <div className="hero-actions">{action}</div>
+        </div>
+        <Desk on={live} />
+        <div className="corner">
+          {!incoming && active && !outgoing && (
+            <button className="quiet" onClick={() => void toggle()}>
+              Disconnect
+            </button>
+          )}
+          {control?.supported && !control.outgoing && (
+            <button className="square" title="Where it stands on your desk" aria-label={`Where ${other} stands`} onClick={() => setPlacing(true)}>
+              <Icon name="swap" />
+            </button>
+          )}
+          <button
+            className="square"
+            title="Name, address and details"
+            aria-label={`Details for ${label.name || "unnamed computer"}`}
+            onClick={() => setOpen(true)}
+          >
+            <Icon name="more" />
+          </button>
+        </div>
+      </section>
+
+      {control?.supported && (
+        <div className="acts">
+          <Act label="Files" about="Get, send and look" icon="folder" disabled={idle} onClick={() => setBrowsing(true)} />
+          <Act label="Message" about="Write to whoever is there" icon="chat" disabled={idle} onClick={() => props.onTalk(focus)} />
+          {(props.camera?.supported || props.mic?.supported) && (
+            <Act label="Camera and mic" about="Lend the ones from here" icon="camera" disabled={idle || !(camera || mic)} onClick={() => void choose()} />
+          )}
+          <Act label="Power" about="Lock, sleep or restart" icon="power" disabled={!live} onClick={() => setPower(true)} />
+        </div>
+      )}
+
+      <div className="columns">
+        <section>
+          <h2>Shared</h2>
+          <Copying {...props} />
+          {control?.supported && (
+            <>
+              <SameLine key={`same ${focus}`} peer={focus} name={other} same={props.same.find((one) => one.peer === focus)} refresh={refreshLinks} />
+              <Unattended key={focus} peer={focus} name={sentence(other).slice(0, -1)} />
+            </>
+          )}
+        </section>
+        <Lately peer={focus} />
+      </div>
+
+      {open && (
+        <DeviceDialog
+          fingerprint={focus}
+          label={label}
+          controllable={Boolean(control?.supported)}
+          connected={live}
+          onLabel={(label) => props.onLabel(focus, label)}
+          onClose={() => setOpen(false)}
+          onRevoke={async () => {
+            await api.revoke(focus);
+            keepConnected(focus, false);
+            setOpen(false);
+            await props.refresh();
+          }}
+        />
+      )}
+      {power && live && (
+        <Modal title="Lock, sleep or restart" onClose={() => setPower(false)}>
+          <PowerLine peer={focus} name={other} />
+        </Modal>
+      )}
       {sharing && (
         <ShareChoice all={sharing} name={other} onChoose={(kind, id) => void share(kind, id)} onClose={() => setSharing(undefined)} />
       )}
-      {browsing && focus && live && (
-        <Browse key={focus} peer={focus} name={other} onSend={() => void sendFiles()} onClose={() => setBrowsing(false)} />
-      )}
-      {placing && focus && (
+      {placing && (
         <Placing
           name={other}
           place={place}
@@ -517,56 +575,8 @@ function Stage(props: Props & { focus?: string; code?: string; onOpen: () => voi
           onClose={() => setPlacing(false)}
         />
       )}
-    <section className={live ? "stage live" : "stage"} aria-label="Connection">
-      <div className={`duo ${place}`}>
-        <figure>
-          <Laptop fingerprint={props.code} />
-          <figcaption>
-            <strong>{status.name}</strong>
-            <small>{status.ip ?? "No network"}</small>
-          </figcaption>
-        </figure>
-        <div className="between">
-          <span className={moving ? "flow moving" : "flow"} />
-          {focus && !control?.outgoing && (
-            <button
-              className="round"
-              title="Where it stands on your desk"
-              aria-label={`Where ${other} stands`}
-              onClick={() => setPlacing(true)}
-            >
-              <Icon name="swap" />
-            </button>
-          )}
-        </div>
-        <figure>
-          {focus ? (
-            <Laptop fingerprint={focus} dim={!live} />
-          ) : (
-            <Laptop dim>
-              <Icon name="plus" />
-            </Laptop>
-          )}
-          <figcaption>
-            <strong>{focus ? label.name || "Unnamed computer" : "Your other computer"}</strong>
-            <small>{focus ? label.address || "No address yet" : "Not paired yet"}</small>
-          </figcaption>
-        </figure>
-      </div>
-      <div className="stage-foot">
-        <div role="status">
-          <h2>{title}</h2>
-          <p>{detail}</p>
-        </div>
-        {action}
-      </div>
-    </section>
       {permission && (
-        <ControlPermission
-          permission={permission.missing}
-          retry={ask}
-          onClose={() => setPermission(undefined)}
-        />
+        <ControlPermission permission={permission.missing} retry={ask} onClose={() => setPermission(undefined)} />
       )}
     </>
   );

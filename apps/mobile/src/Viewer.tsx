@@ -31,4 +31,4 @@ export function Viewer(props: { ref?: Ref<ViewerHandle>; onSaid: (text: string) 
   );
 }
 
-const styles = StyleSheet.create({ web: { flex: 1, backgroundColor: "#0a1015" } });
+const styles = StyleSheet.create({ web: { flex: 1, backgroundColor: "#000000" } });

@@ -442,7 +442,8 @@ export function follow(canvas: HTMLCanvasElement, display: () => number): () => 
 
   const on = { signal: end.signal };
   canvas.addEventListener("pointermove", (event) => (point(event), watch(event)), on);
-  canvas.addEventListener("pointerleave", () => watch(), on);
+  // There may be a strip around the picture. Whoever crosses it wants to be at the very edge there.
+  canvas.addEventListener("pointerleave", (event) => (point(event), watch()), on);
   canvas.addEventListener(
     "pointerdown",
     (event) => {

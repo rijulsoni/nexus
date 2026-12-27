@@ -8,7 +8,7 @@
 | PC: the same | Written with Media Foundation, up to 1280 × 720 at 30 pictures a second, with the encoder of Windows in software. Tested with a camera that only exists in the test, when GitHub checks a change. No real camera has been turned on yet |
 | Choosing among cameras | Done. NEXUS asks when there are several. The list of a real PC has not been seen yet |
 | Send | Done over the session. Tested over loopback |
-| **Camera or mic**, **Watch**, **Decline**, **Turn off** | Done. Tested with sample data |
+| **Camera and mic**, **Watch**, **Decline**, **Turn off** | Done. Tested with sample data |
 | Windows 11: a camera for Zoom and other programs | Written. **Use as webcam** offers it as “NEXUS Camera”. The parts are tested on Windows when GitHub checks a change, the whole only on a real PC |
 | Mac: the same | Written, for a Mac with OBS. Decoding and scaling are tested with drawn pictures. Nothing has been given to OBS yet |
 | Microphone of a Mac or PC | Written. Sending is tested over loopback, playing with silence. No real microphone has been turned on yet |
@@ -32,7 +32,7 @@ Only a system extension can add a camera to macOS, and that takes a paid Apple d
 
 ## The microphone
 
-**Camera or mic** also lists the microphones of this computer, the usual one first and without a virtual cable. Unplugging the one in use ends it. The other one plays nothing by itself: **Listen** plays it over the speakers, and **Use as microphone** offers it to other programs. In one room, a speaker next to the microphone can whistle. NEXUS always takes the usual microphone of the system, and leaves out the virtual cable.
+**Camera and mic** also lists the microphones of this computer, the usual one first and without a virtual cable. Unplugging the one in use ends it. The other one plays nothing by itself: **Listen** plays it over the speakers, and **Use as microphone** offers it to other programs. In one room, a speaker next to the microphone can whistle. NEXUS always takes the usual microphone of the system, and leaves out the virtual cable.
 
 Only a driver can add a microphone, and NEXUS has none. A virtual cable is one: what is played into it comes out as a microphone. NEXUS plays into it when the user has installed one, and otherwise opens its page.
 

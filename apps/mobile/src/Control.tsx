@@ -18,7 +18,7 @@ import { discard, openArrivals, receive, saveArrivals, type Arrival } from "./ar
 import { openFile, pick } from "./files";
 import { AirMouse } from "./AirMouse";
 import { Apps } from "./Apps";
-import { Dock, MoreSheet, type Choice } from "./Dock";
+import { Dock, MorePage, type Choice } from "./Dock";
 import { Folders } from "./Folders";
 import { Trackpad } from "./gestures";
 import { Icon } from "./icons";
@@ -28,7 +28,7 @@ import { Slides } from "./Slides";
 import { felt, Pad } from "./Pad";
 import { Link, type Found, type Item, type Key, type Listing, type Message, type State, type Target } from "./link";
 import { randomSecret } from "./random";
-import { Button, color } from "./theme";
+import { Button, Close, color, Tile } from "./theme";
 import { edits } from "./typing";
 
 const KEYS: [Key, string, string][] = [
@@ -62,6 +62,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   /** The computer's apps, once they were asked for. */
   const [apps, setApps] = useState<string[]>();
   const [choosing, setChoosing] = useState(false);
+  /** Its power choices are open from the beginning. */
+  const [powering, setPowering] = useState(false);
   /** The computer's folders. They stay as they were when closed and opened again. */
   const [browsing, setBrowsing] = useState(false);
   const [listing, setListing] = useState<Listing>();
@@ -378,7 +380,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       look(true);
       if (!explained.current) setNote("Tap to click, hold to right-click or drag, pinch to zoom.");
       explained.current = true;
-    } else if (what === "apps") {
+    } else if (what === "apps" || what === "power") {
+      setPowering(what === "power");
       setChoosing(true);
       // Asked again each time, because apps come and go. The last list shows meanwhile.
       send({ t: "apps" });
@@ -389,6 +392,9 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
     else void sendFiles(what);
   }
 
+  /** Its name stays while the connection is made again. */
+  const computer = useRef("Your computer");
+  if (state.kind === "ready") computer.current = state.computer;
   const trouble = state.kind === "retrying" ? `${state.reason} Reconnecting…` : "Connecting…";
 
   /** Nothing but the computer's screen. */
@@ -413,19 +419,16 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         {!full && <View style={styles.header}>
-          <View style={[styles.dot, ready && styles.dotLive]} />
-          <Text style={styles.name} numberOfLines={1} accessibilityLiveRegion="polite">
-            {ready ? state.computer : trouble}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={watching ? "Close the screen" : "Disconnect"}
-            hitSlop={8}
-            onPress={() => (watching ? look(false) : onLeave())}
-            style={({ pressed }) => [styles.leave, pressed && styles.pressed]}
-          >
-            <Icon name="close" size={20} tint={color.soft} />
-          </Pressable>
+          <Tile icon="screen" back={ready ? color.blue : color.raised} />
+          <View style={styles.who}>
+            <Text style={styles.name} numberOfLines={1}>
+              {state.kind === "ready" ? state.computer : computer.current}
+            </Text>
+            <Text style={[styles.state, ready && styles.live]} numberOfLines={2} accessibilityLiveRegion="polite">
+              {ready ? "Connected" : trouble}
+            </Text>
+          </View>
+          <Close label={watching ? "Close the screen" : "Disconnect"} onPress={() => (watching ? look(false) : onLeave())} />
         </View>}
 
         {!watching && (
@@ -509,7 +512,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         {arrivals.length > 0 && !receiving && !full && (
           <View style={styles.arrived}>
             <View style={styles.arrivedWords}>
-              <Icon name="toPhone" size={24} tint={color.mint} />
+              <Icon name="toPhone" size={24} tint={color.accent} />
               <Text style={styles.arrivedName} numberOfLines={2} accessibilityLiveRegion="polite">
                 {arrivals.length > 1
                   ? `${arrivals.length} files arrived`
@@ -639,7 +642,9 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         ) : (
           <Dock
             ready={ready}
+            watching={watching}
             send={send}
+            onScreen={() => (watching ? look(false) : choose("screen"))}
             onKeyboard={() => setTyping(true)}
             onMore={() => setMore(true)}
           />
@@ -665,6 +670,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       )}
       {choosing && (
         <Apps
+          powering={powering}
           names={apps}
           ready={ready}
           insets={insets}
@@ -683,7 +689,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         />
       )}
       {more && (
-        <MoreSheet bottom={insets.bottom} onClose={() => setMore(false)} onPick={choose} />
+        <MorePage computer={computer.current} insets={insets} onClose={() => setMore(false)} onPick={choose} />
       )}
     </View>
   );
@@ -691,12 +697,13 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ground },
-  body: { flex: 1, gap: 12, paddingHorizontal: 14 },
-  full: { gap: 0, backgroundColor: "#0a1015" },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 8 },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: color.warn },
-  dotLive: { backgroundColor: color.mint },
-  name: { flex: 1, color: color.text, fontSize: 16, fontWeight: "600" },
+  body: { flex: 1, gap: 12, paddingHorizontal: 12 },
+  full: { gap: 0, backgroundColor: "#000000" },
+  header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 6 },
+  who: { flex: 1, minWidth: 0 },
+  name: { color: color.text, fontSize: 19, lineHeight: 24, fontWeight: "700" },
+  state: { color: color.warn, fontSize: 14, lineHeight: 18 },
+  live: { color: color.good },
   leave: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.5 },
   toast: { position: "absolute", left: 16, right: 16, top: 16, alignItems: "center" },
@@ -719,14 +726,14 @@ const styles = StyleSheet.create({
   arrivedName: { flex: 1, color: color.text, fontSize: 15, lineHeight: 20 },
   half: { flex: 1 },
   track: { height: 5, borderRadius: 3, overflow: "hidden", backgroundColor: color.raised },
-  done: { height: 5, borderRadius: 3, backgroundColor: color.mint },
+  done: { height: 5, borderRadius: 3, backgroundColor: color.accent },
   row: { flexDirection: "row", gap: 8 },
   modes: { flexDirection: "row", alignItems: "center", gap: 12 },
   switch: { flexDirection: "row", padding: 4, borderRadius: 22, backgroundColor: color.panel },
   mode: { minWidth: 64, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 18 },
-  modeOn: { backgroundColor: color.mint },
+  modeOn: { backgroundColor: color.accent },
   modeText: { color: color.soft, fontSize: 15, fontWeight: "600" },
-  modeTextOn: { color: color.onMint },
+  modeTextOn: { color: color.onAccent },
   modeHint: { flex: 1, color: color.soft, fontSize: 13, lineHeight: 17 },
   small: { minHeight: 44 },
   key: { flex: 1, minHeight: 46, paddingHorizontal: 0 },

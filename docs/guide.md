@@ -6,7 +6,7 @@ You need NEXUS on both computers, in the same version, and for the first connect
 
 1. Open NEXUS on both. If it asks for it, create an identity.
 2. On one computer, press **Show** next to **Pairing code** and copy the code to the other one.
-3. On both, press **Pair a computer** and enter the code of the *other* computer.
+3. On both, choose **Add a computer** on the left, press **Pair a computer** and enter the code of the *other* computer.
 4. Choose **This one waits** on one computer first. Then choose **This one connects** on the other and enter the address that the first one shows.
 5. Compare what both show, and approve on both.
 
@@ -21,10 +21,10 @@ NEXUS remembers both and goes on by itself the next time it starts. **Disconnect
 
 ## See and use its screen
 
-Press **View screen**, and **Allow** on the other computer. **Only watch** there lets this computer see the screen and the pointer but do nothing, for showing something to somebody. Whoever watches can press **Ask for control**. On the computer that is seen, **Give control** and **Only watch** in NEXUS change it at any time. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
+Choose the computer on the left and press **Open its screen**, and **Allow** on the other computer. **Only watch** there lets this computer see the screen and the pointer but do nothing, for showing something to somebody. Whoever watches can press **Ask for control**. On the computer that is seen, **Give control** and **Only watch** in NEXUS change it at any time. A Mac asks once for **Screen & System Audio Recording**; quit NEXUS and open it again after allowing that.
 
 - **Full screen** or F11 fills your screen. At the top edge a small bar leads back.
-- **Next display** shows the next display of that computer.
+- **Next display** in **More** shows the next display of that computer.
 - **More** has the rest: a screenshot, a recording, a second window for another display, an extra display, **Hide it there**, shortcuts such as the Start menu, and the quality. **Data saver** is for slow or paid connections.
 - **Zoom** in **More** enlarges the picture up to three times. Move the pointer to an edge to see the rest. **Zoom … ×** at the top shows the whole screen again. The other computer then sends more pixels, so it uses more data.
 - Drop files on the picture to send them.
@@ -34,13 +34,13 @@ In **Settings**, **Open the other screen from anywhere** sets keys that bring up
 
 ## One keyboard and mouse for both
 
-Press **Control**, and **Allow** on the other computer. Move the pointer over the edge towards it, and back the same way. The button between the two pictures sets on which side it stands.
+Press **Use my keyboard there**, and **Allow** on the other computer. Move the pointer over the edge towards it, and back the same way. The button with the two arrows, at the top right, sets on which side it stands.
 
 Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and mouse back at any time. On a Mac, NEXUS names the permission it needs the first time.
 
 ## Files and copied things
 
-**Files** sends files or shows the folders of the other computer. What arrives is in Downloads, marked as coming from elsewhere, so the system may warn before it opens a program. **Share clipboard**, on at both, passes on what you copy. It is off again after each start.
+**Files** sends files or shows the folders of the other computer. What arrives is in Downloads, marked as coming from elsewhere, so the system may warn before it opens a program. **Copy and paste**, on at both, passes on what you copy. It is off again after each start.
 
 With a folder of the other computer open in **Files**, **Send files here** puts files into that folder instead of Downloads. Nothing there is replaced. Both computers need a version that knows this.
 
@@ -55,7 +55,7 @@ With something chosen in a folder, a row above the list offers more:
 
 ## One folder on both
 
-In the details of the other computer, press **Choose folder…** next to **Same folder on both**. Do the same on the other computer. From then on, new, changed and deleted files go both ways whenever the two are connected, within about half a minute.
+On the page of the other computer, press **Choose folder…** next to **One folder on both**. Do the same on the other computer. From then on, new, changed and deleted files go both ways whenever the two are connected, within about half a minute.
 
 - Nothing is lost: a file that is replaced or deleted from the other side moves to **Old versions**, a folder named `.nexus/kept` inside yours. NEXUS never empties it, so delete there what you no longer need.
 - If a file was changed on both sides, the later one keeps its name and the other one stays next to it as “(other version)”.
@@ -67,7 +67,7 @@ It is no backup. Keep one of what matters.
 
 ## What you copied before
 
-Turn on **Keep what you copy** in **Settings**. **Copied texts** under **This computer** then shows the last 20, and a press copies one again. They stay in memory and are gone once NEXUS is closed. Texts that a password manager marks as secret are left out, but a password that you copy elsewhere is not.
+Turn on **Keep what you copy** in **Settings**. **Copied texts** on the page of a computer then shows the last 20, and a press copies one again. They stay in memory and are gone once NEXUS is closed. Texts that a password manager marks as secret are left out, but a password that you copy elsewhere is not.
 
 ## Messages and links
 
@@ -75,7 +75,7 @@ Turn on **Keep what you copy** in **Settings**. **Copied texts** under **This co
 
 ## Camera and microphone
 
-**Camera or mic** offers one of yours to the other computer. Nothing is seen or heard there until someone presses **Watch** or **Listen**. For Zoom and similar programs:
+**Camera and mic** offers one of yours to the other computer. Nothing is seen or heard there until someone presses **Watch** or **Listen**. For Zoom and similar programs:
 
 - **Webcam**: works on Windows 11. A Mac needs the free [OBS](https://obsproject.com/download); NEXUS names the steps.
 - **Microphone**: needs a virtual cable, [VB-CABLE](https://vb-audio.com/Cable/) on Windows or [BlackHole](https://existential.audio/blackhole/) on a Mac.
@@ -86,14 +86,14 @@ Turn on **Keep what you copy** in **Settings**. **Copied texts** under **This co
 
 On that computer:
 
-1. In the details of the other computer, turn on **It may use this computer without asking**. Whoever holds that other computer can then use this one at any time.
+1. On the page of the other computer, turn on **It may use this computer without asking**. Whoever holds that other computer can then use this one at any time.
 2. In **Settings**, turn on **Open when you log in**.
 3. If you like, choose a time for **End unused control** there, so that a screen you forgot to close does not stay open.
 4. Keep it plugged in, unlocked and with its lid open. It then stays awake by itself.
 
-From another network, such as from the office, install a private network like [Tailscale](https://tailscale.com) on both and enter the Tailscale address in the details of the computer in NEXUS. Nobody has confirmed this way with NEXUS yet.
+From another network, such as from the office, install a private network like [Tailscale](https://tailscale.com) on both and enter the Tailscale address in the details of the computer in NEXUS, behind the three dots at the top right of its page. Nobody has confirmed this way with NEXUS yet.
 
-**Lock**, **Sleep** and **Restart** are in its details, for now, for a time, or for when the files have arrived. For a later one, NEXUS has to stay open and connected. The main page shows what is planned and can cancel it. **Settings** has the same for locking this computer or putting it to sleep.
+**Power** on the page of a computer has **Lock**, **Sleep** and **Restart**, for now, for a time, or for when the files have arrived. For a later one, NEXUS has to stay open and connected. NEXUS shows what is planned at the top of every page and can cancel it. **Settings** has the same for locking this computer or putting it to sleep.
 
 After any of them someone has to be there to unlock it. **Wake** wakes a sleeping computer only within the same network, and only if its settings allow that.
 
@@ -115,9 +115,9 @@ The list of computers shows the battery of a connected laptop. While you look at
 
 Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.
 
-**More**, then **Files on the computer** shows its folders. Tap a file to get it. Then **Open** or **Save** it.
+**More**, then **Files** shows its folders. Tap a file to get it. Then **Open** or **Save** it.
 
-**More**, then **Computer screen** shows the screen to touch.
+**Screen** shows the screen to touch.
 
 - The speaker button plays the computer’s sound on the phone. It is off at first, and the computer itself goes on playing too.
 - With several displays, the button with two screens goes to the next one.

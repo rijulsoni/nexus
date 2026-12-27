@@ -2,7 +2,19 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { compact } from "./api";
 
 const ICONS = {
-  devices: "M3 5h12v8H3zM1 16h12M17 9h5v10h-5z",
+  screen: "M3 4h18v12H3zM9 20h6M12 16v4",
+  mouse: "M5 3l14 8-6 2-3 6z",
+  folder: "M3 6h6l2 3h10v10H3z",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  chat: "M4 5h16v11H10l-4 4v-4H4z",
+  camera: "M3 7h12v10H3zM15 11l6-3v8l-6-3",
+  power: "M12 3v8M7 6a8 8 0 1 0 10 0",
+  back: "M15 5l-7 7 7 7",
+  up: "M12 19V5M6 11l6-6 6 6",
+  sound: "M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6",
+  silent: "M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5",
+  full: "M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5",
+  star: "M12 4l2.4 5 5.6.7-4.1 3.9 1 5.5-4.9-2.7-4.9 2.7 1-5.5L4 9.7l5.6-.7z",
   phone: "M7 2h10v20H7zM11 18.5h2",
   history: "M12 3a9 9 0 1 1-8.5 6M3 4v5h5M12 7.5V12l3.5 2",
   pulse: "M2 12h4l3-8 5 16 3-8h5",
@@ -17,53 +29,77 @@ export type IconName = keyof typeof ICONS;
 
 export function Icon({ name }: { name: IconName }) {
   return (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={name === "more" ? "icon dots" : "icon"} viewBox="0 0 24 24" aria-hidden="true">
       <path d={ICONS[name]} />
     </svg>
   );
 }
 
-const PALETTES = [
-  ["#1fb58f", "#0d5c74", "#c8f56a"],
-  ["#ff8a5c", "#b03060", "#ffd37a"],
-  ["#4f8cff", "#283593", "#7ce7ff"],
-  ["#e0588f", "#5b2a86", "#ffb38a"],
-  ["#f2b134", "#c2452d", "#ffe9a8"],
-  ["#38a3c7", "#1b4965", "#9df0d0"],
+/** The colour of a computer, what is legible on it, and a deeper one with its own. */
+const FIELDS = [
+  ["#2456e6", "#ffffff", "#173ba8", "#ffffff"],
+  ["#f26a3d", "#141414", "#141414", "#ffffff"],
+  ["#b8325a", "#ffffff", "#861f3f", "#ffffff"],
+  ["#ffc83a", "#141414", "#141414", "#ffffff"],
+  ["#bfe3cf", "#141414", "#14523a", "#ffffff"],
 ];
 
-/** A picture drawn from the fingerprint, so each computer is easy to recognize. It is
- *  decoration: people compare the full fingerprint when they pair. */
-function wallpaper(fingerprint?: string): CSSProperties {
+/** Taken from the fingerprint, so a computer has the same colour everywhere. It is decoration:
+ *  people compare the full fingerprint when they pair. */
+export function colours(fingerprint?: string): CSSProperties {
   if (!fingerprint) return {};
-  const byte = (i: number) => parseInt(compact(fingerprint).slice(i * 2, i * 2 + 2), 16) || 0;
-  const [base, deep, light] = PALETTES[byte(0) % PALETTES.length];
-  const at = (i: number) => `${Math.round((byte(i) / 255) * 100)}%`;
-  return {
-    backgroundColor: deep,
-    backgroundImage: [
-      `radial-gradient(circle at ${at(1)} ${at(2)}, ${light} 0%, transparent 42%)`,
-      `radial-gradient(circle at ${at(3)} ${at(4)}, ${base} 0%, transparent 70%)`,
-      `linear-gradient(${byte(5) * 1.4}deg, ${base}, ${deep})`,
-    ].join(","),
-  };
+  const number = parseInt(compact(fingerprint).slice(0, 2), 16) || 0;
+  const [field, on, deep, onDeep] = FIELDS[number % FIELDS.length];
+  return { "--field": field, "--on-field": on, "--deep": deep, "--on-deep": onDeep } as CSSProperties;
 }
 
-export function Laptop(props: { fingerprint?: string; dim?: boolean; children?: ReactNode }) {
+export function Laptop(props: { fingerprint?: string; dim?: boolean }) {
   return (
-    <div className={props.dim ? "laptop dim" : "laptop"}>
+    <div className={props.dim ? "laptop dim" : "laptop"} style={colours(props.fingerprint)}>
       <div className="lid">
-        <div className="display" style={wallpaper(props.fingerprint)}>
-          {props.children}
-        </div>
+        <div className="display" />
       </div>
       <div className="base" />
     </div>
   );
 }
 
-export function Thumb({ fingerprint }: { fingerprint?: string }) {
-  return <span className="thumb" style={wallpaper(fingerprint)} aria-hidden="true" />;
+export function Thumb({ fingerprint, icon = "screen" }: { fingerprint?: string; icon?: IconName }) {
+  return (
+    <span className={fingerprint ? "thumb" : "thumb plain"} style={colours(fingerprint)} aria-hidden="true">
+      <Icon name={icon} />
+    </span>
+  );
+}
+
+/** A computer on a desk. Its screen is dark while there is no connection. */
+export function Desk({ on }: { on: boolean }) {
+  return (
+    <svg className="drawing" viewBox="0 0 440 330" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+      <ellipse cx="220" cy="308" rx="190" ry="13" fill="#00000038" />
+      <path d="M180 236h80l12 60H168z" fill="#c9d3ea" />
+      <path d="M180 236h80l4 20H176z" fill="#8fa0c8" />
+      <rect x="138" y="292" width="164" height="14" rx="7" fill="#eef2fb" />
+      <rect x="34" y="14" width="372" height="232" rx="16" fill="#10131c" />
+      {on ? (
+        <>
+          <rect x="44" y="24" width="352" height="212" rx="8" fill="#ffc83a" />
+          <circle cx="318" cy="84" r="30" fill="#fff4cf" />
+          <path d="M44 176c60-52 118-54 176-14s116 34 176-22v88a8 8 0 0 1-8 8H52a8 8 0 0 1-8-8z" fill="#f26a3d" />
+          <path d="M44 206c70-34 130-30 190-8s110 18 162-12v42a8 8 0 0 1-8 8H52a8 8 0 0 1-8-8z" fill="#b8325a" />
+          <rect x="72" y="52" width="166" height="112" rx="8" fill="#fff" />
+          <path d="M72 60a8 8 0 0 1 8-8h150a8 8 0 0 1 8 8v12H72z" fill="#dfe5f3" />
+          <rect x="86" y="86" width="92" height="9" rx="4" fill="#2456e6" />
+          <path d="M89 107.5h130M89 121.5h112M89 135.5h124" stroke="#c5ccdb" strokeWidth="7" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <rect x="44" y="24" width="352" height="212" rx="8" fill="#262a36" />
+          <path d="M44 32a8 8 0 0 1 8-8h150L92 236H52a8 8 0 0 1-8-8z" fill="#2f3443" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 /** Sixteen groups in a fixed grid, so two people can compare them row by row. */

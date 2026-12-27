@@ -28,7 +28,7 @@ Windows only lets a driver add a display, and only loads one with a signature fr
 
 On a PC with the driver, **Extra display** has to turn it on, and **Main display**, **End** and quitting NEXUS have to turn it off. The display settings of Windows show which it is.
 
-1. Connect from the PC, press **View screen**, then **Extra display**. Drag a window there with the mouse of the Mac.
+1. Connect from the PC, press **Open its screen**, then **Extra display**. Drag a window there with the mouse of the Mac.
 2. Clicks and typing in that picture land on the extra display.
 3. **Main display**, **End** and pulling the network cable each remove it, and its windows come back.
 4. macOS remembers where the display was put in System Settings.

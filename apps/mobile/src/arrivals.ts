@@ -2,14 +2,10 @@ import { Directory, File, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import type { Sink } from "./link";
 import { safeFolders, safeName } from "./names";
+import { step } from "./steps";
 
 /** A file from the computer. It stays inside the app until the user saves or opens it. */
 export type Arrival = { name: string; uri: string; /** The folders that it belongs into. */ within: string[] };
-
-/** Steps shown in the `npm start` terminal, to find where a phone fails. Never names or contents. */
-const step = (what: string) => {
-  if (__DEV__) console.log(`[receive] ${what}`);
-};
 
 const COPY = 256 * 1024;
 let count = 0;

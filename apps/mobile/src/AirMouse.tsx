@@ -5,7 +5,7 @@ import { Air } from "./air";
 import { tick } from "./feel";
 import { Icon } from "./icons";
 import type { Message } from "./link";
-import { color } from "./theme";
+import { Close, color } from "./theme";
 
 /** iPhones report the pull of the ground the other way round. */
 const UPWARD = Platform.OS === "ios" ? -1 : 1;
@@ -84,15 +84,7 @@ export function AirMouse(props: {
         >
           <Text style={styles.rightWord}>Right-click</Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close air mouse"
-          hitSlop={8}
-          onPress={props.onClose}
-          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
-        >
-          <Icon name="close" size={20} tint={color.soft} />
-        </Pressable>
+        <Close label="Close air mouse" onPress={props.onClose} />
       </View>
       {works ? (
         <View
@@ -112,7 +104,7 @@ export function AirMouse(props: {
           onResponderTerminate={() => letGo(false)}
           style={[styles.button, held && styles.held, !props.ready && styles.disabled]}
         >
-          <Icon name="air" size={38} tint={color.onMint} />
+          <Icon name="air" size={38} />
           <Text style={styles.word}>{held ? "Move the phone" : "Hold to point"}</Text>
           <Text style={styles.small}>tap to click</Text>
         </View>
@@ -126,9 +118,9 @@ export function AirMouse(props: {
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: 12, padding: 16, borderRadius: 30, backgroundColor: color.panel },
+  panel: { gap: 12, padding: 16, borderRadius: 28, backgroundColor: color.panel },
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
-  title: { flex: 1, paddingLeft: 4, color: color.text, fontSize: 16, fontWeight: "600" },
+  title: { flex: 1, paddingLeft: 4, color: color.text, fontSize: 19, fontWeight: "700" },
   right: {
     minHeight: 40,
     justifyContent: "center",
@@ -137,19 +129,18 @@ const styles = StyleSheet.create({
     backgroundColor: color.raised,
   },
   rightWord: { color: color.text, fontSize: 14, fontWeight: "600" },
-  close: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   button: {
     height: 190,
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
     borderRadius: 26,
-    backgroundColor: color.mint,
+    backgroundColor: color.blue,
     ...(Platform.OS === "web" ? { touchAction: "none", userSelect: "none" } : null),
   } as object,
   held: { opacity: 0.8 },
-  word: { marginTop: 4, color: color.onMint, fontSize: 19, fontWeight: "700" },
-  small: { color: color.onMint, fontSize: 14 },
+  word: { marginTop: 4, color: color.text, fontSize: 19, fontWeight: "700" },
+  small: { color: color.text, fontSize: 14 },
   sorry: { padding: 8, color: color.soft, fontSize: 15, lineHeight: 21 },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.4 },

@@ -10,7 +10,7 @@ export const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#0a1015;touch-action:none;
+html,body{margin:0;height:100%;overflow:hidden;background:#000000;touch-action:none;
 -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 canvas{position:absolute;left:0;top:0;transform-origin:0 0;transition:opacity .2s}
 .off{opacity:.35}

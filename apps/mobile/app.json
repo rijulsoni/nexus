@@ -6,7 +6,7 @@
     "scheme": "nexus",
     "orientation": "default",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#121c24",
+    "backgroundColor": "#141414",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "org.nexus.mobile",

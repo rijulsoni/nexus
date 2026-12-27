@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Label, type Past } from "./api";
-import { ErrorNote, Icon, Thumb } from "./ui";
+import { ErrorNote, Thumb } from "./ui";
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -21,7 +21,7 @@ function files({ names = [], count = 0 }: Past): string {
 /** It has the pointer and the keyboard as long as it is connected. */
 const isPhone = (past: Past) => past.peer.startsWith("phone:");
 
-function told(past: Past): string {
+export function told(past: Past): string {
   switch (past.kind) {
     case "connected":
       return isPhone(past) ? "Connected, and can control this computer" : "Connected";
@@ -118,7 +118,7 @@ export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
           {list.map((past, index) => (
             // Entries have no number of their own, and new ones come first.
             <div className="line past" key={list.length - index}>
-              {isPhone(past) ? <span className="small-phone"><Icon name="phone" /></span> : <Thumb fingerprint={past.peer} />}
+              {isPhone(past) ? <Thumb icon="phone" /> : <Thumb fingerprint={past.peer} />}
               <span className="stack grow">
                 <strong>{labels[past.peer]?.name || past.name || "Unnamed computer"}</strong>
                 <small>{told(past)}</small>
@@ -130,5 +130,37 @@ export function HistoryPage({ labels }: { labels: Record<string, Label> }) {
       ))}
       {days.length > 0 && <p className="muted note">Kept only on this computer. Typed and copied things are never in it.</p>}
     </>
+  );
+}
+
+function ago(at: number): string {
+  const minutes = Math.floor((Date.now() / 1000 - at) / 60);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+  return new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/** The last things that one computer did with this one. */
+export function Lately({ peer }: { peer: string }) {
+  const [all, setAll] = useState<Past[]>();
+  useEffect(() => {
+    const look = () => void api.history().then(setAll, () => setAll([]));
+    look();
+    const timer = setInterval(look, 3000);
+    return () => clearInterval(timer);
+  }, []);
+  const list = all?.filter((past) => past.peer === peer).slice(0, 4);
+  return (
+    <section>
+      <h2>Lately</h2>
+      {list?.map((past, index) => (
+        <div className="line past" key={`${past.at} ${index}`}>
+          <span>{told(past)}</span>
+          <small>{ago(past.at)}</small>
+        </div>
+      ))}
+      {list?.length === 0 && <p className="muted pad">What it does with this computer shows here.</p>}
+    </section>
   );
 }

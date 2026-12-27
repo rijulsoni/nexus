@@ -4,6 +4,7 @@ import { NOT_ALLOWED } from "./Browse";
 import { count } from "./FileTransfers";
 import { Recorder, screenshot } from "./recorder";
 import { enlarge, ZOOMS, type Zoom, follow, FULL_SCREEN, place, Player, pointAt, press, roomIn, SHORTCUTS, Sound } from "./screen";
+import { Icon } from "./ui";
 
 /** How long a lost screen is waited for. */
 const PATIENCE = 10 * 60_000;
@@ -415,7 +416,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
   }[state];
 
   return (
-    <div className={full ? "viewer full" : "viewer"} role="dialog" aria-label={`Screen of ${name}`}>
+    <div className={`viewer${full ? " full" : ""}${zoom === 1 ? "" : " zoomed"}`} role="dialog" aria-label={`Screen of ${name}`}>
       <header data-tauri-drag-region>
         <strong className="grow" data-tauri-drag-region title={flow}>
           {name}
@@ -435,9 +436,6 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         {state === "shown" && zoom !== 1 && (
           <button title="Show the whole screen again" onClick={() => magnify(1)}>Zoom {zoom * 100}% ×</button>
         )}
-        {state === "shown" && displays > 1 && shown !== EXTRA && (
-          <button onClick={() => show((shown + 1) % displays)}>Next display</button>
-        )}
         {state === "shown" && heard && (
           <button
             onClick={() => {
@@ -447,6 +445,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
               canvas.current?.focus();
             }}
           >
+            <Icon name={muted ? "silent" : "sound"} />
             {muted ? "Unmute" : "Mute"}
           </button>
         )}
@@ -458,6 +457,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
               canvas.current?.focus();
             }}
           >
+            <Icon name="full" />
             {full ? "Exit full screen" : "Full screen"}
           </button>
         )}
@@ -468,9 +468,12 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
         )}
         {state === "shown" && (
           <div className="tools" ref={tools} onKeyDown={(event) => event.key === "Escape" && setMenu(false)}>
-            <button aria-expanded={menu} onClick={() => setMenu(!menu)}>More</button>
+            <button aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" />More</button>
             {menu && (
               <div className="menu" onClick={() => (setMenu(false), canvas.current?.focus())}>
+                {displays > 1 && shown !== EXTRA && (
+                  <button onClick={() => show((shown + 1) % displays)}>Next display</button>
+                )}
                 <button onClick={props.onTalk}>Write a message</button>
                 <button onClick={() => void picture()}>Take a screenshot</button>
                 {!watching && <button
@@ -536,7 +539,7 @@ export function Viewer(props: { peer: string; name: string; system?: System | nu
             )}
           </div>
         )}
-        <button onClick={props.onClose}>{state === "shown" ? "End" : "Close"}</button>
+        <button className="end" onClick={props.onClose}>{state === "shown" ? "End" : "Close"}</button>
       </header>
       <div className="view">
         <canvas ref={canvas} tabIndex={0} className={state === "shown" ? undefined : "unseen"} aria-label={`Screen of ${name}`} />

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, IDLE, isPreview, KEYS, readLabels, readStart, readViewed, writeLabels, writeViewed, type Camera, type Clip, type Control, type Files, type Label, type Later, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion, Hosted } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
-import { Devices, type IdentityState } from "./Devices";
+import { AddPage, Copying, Devices, linkName, ThisComputer, type IdentityState } from "./Devices";
 import { HistoryPage } from "./History";
 import { MicBar } from "./Mic";
 import { PairDialog, type PairTarget } from "./PairDialog";
@@ -13,11 +13,12 @@ import { SameBar } from "./SameFolder";
 import { TalkBar, TalkDialog } from "./Talk";
 import { Viewer } from "./Viewer";
 import { readTheme, THEMES, writeTheme, type Theme } from "./theme";
-import { ErrorNote, Icon, Switch, type IconName } from "./ui";
+import { ErrorNote, Icon, Switch, Thumb, type IconName } from "./ui";
 import { checkUpdates, isDue, keepUpdates, known, readUpdates, RELEASES } from "./updates";
 
-const PAGES = { Devices: "devices", Phone: "phone", History: "history", Diagnostics: "pulse", Settings: "settings" } as const;
-type Page = keyof typeof PAGES;
+const PAGES = { Phone: "phone", History: "history", Settings: "settings" } as const;
+/** "Devices" is the page of the computer that is chosen on the left. */
+type Page = keyof typeof PAGES | "Devices" | "Add" | "Diagnostics";
 
 export function App() {
   const [page, setPage] = useState<Page>("Devices");
@@ -41,6 +42,9 @@ export function App() {
   const [watching, setWatching] = useState<string>();
   const [viewing, setViewing] = useState<string>();
   const [pairing, setPairing] = useState<PairTarget>();
+  const [picked, setPicked] = useState<string>();
+  /** Choosing a computer always leads to the beginning of its page. */
+  const [visit, setVisit] = useState(0);
   const [error, setError] = useState<string>();
 
   const refresh = useCallback(async () => {
@@ -159,6 +163,19 @@ export function App() {
     }
   }, [links, labels]);
 
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0;
+  }, [page, visit]);
+  function pick(peer: string) {
+    setPicked(peer);
+    setPage("Devices");
+    setVisit((now) => now + 1);
+  }
+  // Without a choice, show whichever computer is connected.
+  const focus =
+    peers.find((peer) => peer === picked) ?? peers.find((peer) => links[peer]?.kind === "connected") ?? peers[0];
+
   async function paired(fingerprint: string, name: string, address: string) {
     const known = labels[fingerprint];
     saveLabel(fingerprint, {
@@ -167,6 +184,7 @@ export function App() {
       address: address || known?.address || "",
     });
     setPairing(undefined);
+    pick(fingerprint);
     // A running listener only knows the peers it started with.
     if (status?.sessionPort) {
       await api
@@ -219,23 +237,48 @@ export function App() {
     [viewing, links, peers],
   );
 
+  const shared = (status: Status) => ({
+    status,
+    identity,
+    peers,
+    labels,
+    links,
+    control,
+    clip,
+    camera,
+    mic,
+    same,
+    focus,
+    refresh,
+    refreshLinks,
+    onTalk: setTalking,
+    onView: view,
+    onLabel: saveLabel,
+    onIdentity: (create: boolean) => void loadIdentity(create),
+    onPair: setPairing,
+  });
   const nameOf = (peer: string) => labels[peer]?.name || "an unnamed computer";
 
   return (
     <div className="app">
       <div className="drag" data-tauri-drag-region />
       <nav aria-label="Main">
-        <div className="brand">NEXUS</div>
-        {(Object.entries(PAGES) as [Page, IconName][]).map(([item, icon]) => (
-          <button
-            key={item}
-            aria-current={page === item ? "page" : undefined}
-            onClick={() => setPage(item)}
-          >
-            <Icon name={icon} />
-            {item}
+        <div className="brand">nexus</div>
+        <div className="peers">
+          {peers.map((peer) => (
+            <button key={peer} className="pick" aria-current={page === "Devices" && peer === focus ? "page" : undefined} onClick={() => pick(peer)}>
+              <Thumb fingerprint={peer} />
+              <span className="stack">
+                <strong>{labels[peer]?.name || "Unnamed computer"}</strong>
+                <small className={links[peer]?.kind === "connected" ? "good" : undefined}>{linkName(links[peer])}</small>
+              </span>
+            </button>
+          ))}
+          <button aria-current={page === "Add" || (page === "Devices" && !focus) ? "page" : undefined} onClick={() => setPage("Add")}>
+            <Icon name="plus" />
+            Add a computer
           </button>
-        ))}
+        </div>
         <div className="nav-foot">
           {phone.kind === "on" && phone.phone && (
             <button className="controlled" onClick={() => setPage("Phone")}>
@@ -249,8 +292,19 @@ export function App() {
           )}
           {isPreview && <p>Preview with sample data</p>}
         </div>
+        {(Object.entries(PAGES) as [keyof typeof PAGES, IconName][]).map(([item, icon]) => (
+          <button
+            key={item}
+            aria-current={page === item || (item === "Settings" && page === "Diagnostics") ? "page" : undefined}
+            onClick={() => setPage(item)}
+          >
+            <Icon name={icon} />
+            {item}
+          </button>
+        ))}
       </nav>
       <main>
+      <div className={`panel ${page.toLowerCase()}`} ref={panel}>
         {control?.hosted && (
           <Hosted key={control.hosted} control={control} name={nameOf(control.hosted)} refresh={refreshLinks} />
         )}
@@ -266,31 +320,23 @@ export function App() {
         <SameBar all={same} nameOf={nameOf} refresh={refreshLinks} />
         <LaterBar all={later} nameOf={nameOf} refresh={refreshLinks} />
         <FilesBar files={files} nameOf={nameOf} refresh={refreshLinks} />
-        {status && page === "Devices" && (
-          <Devices
-            status={status}
-            identity={identity}
-            peers={peers}
-            labels={labels}
-            links={links}
-            control={control}
-            clip={clip}
-            camera={camera}
-            mic={mic}
-            refreshLinks={refreshLinks}
-            same={same}
-            onTalk={setTalking}
-            onView={view}
-            onLabel={saveLabel}
-            onIdentity={(create) => void loadIdentity(create)}
-            onPair={setPairing}
-            refresh={refresh}
-          />
-        )}
+        {status && page === "Devices" && <Devices key={visit} {...shared(status)} />}
+        {status && page === "Add" && <AddPage {...shared(status)} />}
         {status && page === "Phone" && <PhonePage phone={phone} setPhone={setPhone} />}
         {page === "History" && <HistoryPage labels={labels} />}
-        {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} />}
-        {status && page === "Settings" && <Settings status={status} refresh={refresh} onUpdate={setUpdate} />}
+        {status && page === "Diagnostics" && <Diagnostics status={status} refresh={refresh} onBack={() => setPage("Settings")} />}
+        {status && page === "Settings" && (
+          <Settings status={status} refresh={refresh} onUpdate={setUpdate} onCheck={() => setPage("Diagnostics")}>
+            <ThisComputer {...shared(status)} />
+            {clip && (
+              <section className="card">
+                <h2>Copying</h2>
+                <Copying {...shared(status)} />
+              </section>
+            )}
+          </Settings>
+        )}
+      </div>
       </main>
       {files?.asked && !control?.asked && (
         <FilesQuestion
@@ -357,7 +403,7 @@ export function App() {
   );
 }
 
-function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promise<void> }) {
+function Diagnostics({ status, refresh, onBack }: { status: Status; refresh: () => Promise<void>; onBack: () => void }) {
   const [running, setRunning] = useState(false);
   const [timing, setTiming] = useState<Timing>();
   const [error, setError] = useState<string>();
@@ -377,7 +423,10 @@ function Diagnostics({ status, refresh }: { status: Status; refresh: () => Promi
   return (
     <>
       <header className="page-head">
-        <h1>Diagnostics</h1>
+        <button className="square" aria-label="Back" onClick={onBack}>
+          <Icon name="back" />
+        </button>
+        <h1 className="grow">Diagnostics</h1>
       </header>
       <section className="card">
         <div className="line">
@@ -526,7 +575,14 @@ function Updates({ version, onUpdate }: { version: string; onUpdate: (version?: 
   );
 }
 
-function Settings({ status, refresh, onUpdate }: { status: Status; refresh: () => Promise<void>; onUpdate: (version?: string) => void }) {
+function Settings(props: {
+  status: Status;
+  refresh: () => Promise<void>;
+  onUpdate: (version?: string) => void;
+  onCheck: () => void;
+  children: ReactNode;
+}) {
+  const { status, refresh, onUpdate } = props;
   const [theme, setTheme] = useState(readTheme);
   const [name, setName] = useState(status.name);
   const [itself, setItself] = useState<boolean>();
@@ -602,7 +658,9 @@ function Settings({ status, refresh, onUpdate }: { status: Status; refresh: () =
           </span>
         </div>
       </form>
+      {props.children}
       <section className="card">
+        <h2>How NEXUS behaves</h2>
         <Switch
           label="Open when you log in"
           hint="NEXUS then waits in the menu bar, or next to the clock on Windows"
@@ -662,6 +720,13 @@ function Settings({ status, refresh, onUpdate }: { status: Status; refresh: () =
           </select>
         </label>
         <Updates version={status.version} onUpdate={onUpdate} />
+        <div className="line">
+          <span className="stack">
+            <strong>Diagnostics</strong>
+            <small>A self-test, and what the system lets NEXUS do</small>
+          </span>
+          <button onClick={props.onCheck}>Open</button>
+        </div>
       </section>
       <DisplayDriver />
     </>

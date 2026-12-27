@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { tick } from "./feel";
 import { Icon } from "./icons";
 import type { Message } from "./link";
-import { color } from "./theme";
+import { Close, color } from "./theme";
 
 function clock(seconds: number): string {
   const two = (n: number) => String(n).padStart(2, "0");
@@ -51,15 +51,7 @@ export function Slides(props: {
           <Text style={styles.time}>{time}</Text>
           <Icon name="restart" size={18} tint={color.soft} />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close slides"
-          hitSlop={8}
-          onPress={props.onClose}
-          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
-        >
-          <Icon name="close" size={20} tint={color.soft} />
-        </Pressable>
+        <Close label="Close slides" onPress={props.onClose} />
       </View>
       <View style={styles.row}>
         <Pressable
@@ -88,7 +80,7 @@ export function Slides(props: {
             !props.ready && styles.disabled,
           ]}
         >
-          <Icon name="right" size={36} tint={color.onMint} />
+          <Icon name="right" size={36} tint={color.onAccent} />
           <Text style={[styles.word, styles.nextWord]}>Next</Text>
         </Pressable>
       </View>
@@ -97,12 +89,11 @@ export function Slides(props: {
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: 12, padding: 16, borderRadius: 30, backgroundColor: color.panel },
+  panel: { gap: 12, padding: 16, borderRadius: 28, backgroundColor: color.panel },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  title: { flex: 1, paddingLeft: 4, color: color.text, fontSize: 16, fontWeight: "600" },
+  title: { flex: 1, paddingLeft: 4, color: color.text, fontSize: 19, fontWeight: "700" },
   timer: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 8 },
   time: { color: color.text, fontSize: 22, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  close: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", gap: 10 },
   turn: {
     flex: 1,
@@ -113,9 +104,9 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     backgroundColor: color.raised,
   },
-  next: { flex: 2, backgroundColor: color.mint },
+  next: { flex: 2, backgroundColor: color.accent },
   word: { color: color.text, fontSize: 16, fontWeight: "600" },
-  nextWord: { color: color.onMint },
+  nextWord: { color: color.onAccent },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.4 },
 });

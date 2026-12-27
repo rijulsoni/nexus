@@ -1,16 +1,46 @@
-import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Icon, type IconName } from "./icons";
 
 export const color = {
-  ground: "#0f171d",
-  panel: "#1a2630",
-  raised: "#263541",
-  line: "#33454f",
-  text: "#eef4f6",
-  soft: "#a3b4bf",
-  mint: "#5ff0be",
-  onMint: "#06241a",
+  ground: "#141414",
+  panel: "#1f1f1d",
+  raised: "#2b2b29",
+  line: "#454541",
+  text: "#ffffff",
+  soft: "#b9b9b4",
+  accent: "#ffffff",
+  onAccent: "#141414",
+  good: "#8fdcb4",
   warn: "#ffb59f",
+  blue: "#2456e6",
+  deep: "#173ba8",
+  yellow: "#ffc83a",
 };
+
+/** A coloured square with a drawing, in front of a name. */
+export function Tile(props: { icon: IconName; back?: string; tint?: string; size?: number }) {
+  const size = props.size ?? 44;
+  return (
+    <View style={[styles.tile, { width: size, height: size, backgroundColor: props.back ?? color.blue }]}>
+      <Icon name={props.icon} size={size / 2} tint={props.tint} />
+    </View>
+  );
+}
+
+/** Closes what is shown, or leaves. */
+export function Close(props: { label: string; disabled?: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      style={({ pressed }) => [styles.close, pressed && styles.pressed, props.disabled && styles.disabled]}
+    >
+      <Icon name="close" size={20} />
+    </Pressable>
+  );
+}
 
 export function Button(props: {
   label: string;
@@ -46,6 +76,15 @@ export function Button(props: {
 }
 
 const styles = StyleSheet.create({
+  tile: { alignItems: "center", justifyContent: "center", borderRadius: 12 },
+  close: {
+    width: 46,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    backgroundColor: color.raised,
+  },
   button: {
     minHeight: 48,
     paddingHorizontal: 16,
@@ -54,9 +93,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: color.raised,
   },
-  primary: { backgroundColor: color.mint },
+  primary: { backgroundColor: color.accent },
   pressed: { opacity: 0.65 },
   disabled: { opacity: 0.4 },
   label: { color: color.text, fontSize: 16, fontWeight: "600" },
-  primaryLabel: { color: color.onMint },
+  primaryLabel: { color: color.onAccent },
 });

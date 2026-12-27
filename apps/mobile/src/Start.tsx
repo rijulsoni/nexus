@@ -1,6 +1,7 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, color } from "./theme";
 
@@ -10,7 +11,7 @@ export function Start(props: { notice?: string; onCode: (text: string) => boolea
   const [mode, setMode] = useState<"intro" | "camera" | "paste">("intro");
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string>();
-  const padding = { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 };
+  const padding = { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 };
 
   async function scan() {
     setError(undefined);
@@ -44,10 +45,19 @@ export function Start(props: { notice?: string; onCode: (text: string) => boolea
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.hero}>
-        <View style={styles.computer}>
-          <View style={styles.pointer} />
-        </View>
-        <View style={styles.phone} />
+        <Svg width="100%" height="100%" viewBox="0 0 340 330" preserveAspectRatio="xMidYMid meet">
+          <Circle cx={170} cy={165} r={160} fill="#1d49cc" />
+          <Rect x={30} y={70} width={250} height={160} rx={14} fill="#10131c" />
+          <Rect x={38} y={78} width={234} height={144} rx={8} fill={color.yellow} />
+          <Circle cx={222} cy={114} r={18} fill="#fff4cf" />
+          <Path d="M38 176c40-32 80-34 118-8s78 20 116-14v60a8 8 0 0 1-8 8H46a8 8 0 0 1-8-8z" fill="#f26a3d" />
+          <Path d="M38 198c46-22 88-20 126-5s72 12 108-8v29a8 8 0 0 1-8 8H46a8 8 0 0 1-8-8z" fill="#b8325a" />
+          <Path d="M130 230h50l7 30h-64z" fill="#c9d3ea" />
+          <Rect x={105} y={258} width={100} height={10} rx={5} fill="#eef2fb" />
+          <Rect x={228} y={138} width={84} height={156} rx={18} fill="#10131c" />
+          <Rect x={235} y={145} width={70} height={142} rx={12} fill={color.text} />
+          <Path d="M259 192v46l12-10.5 9 20 9.5-4.2-9-19h16.5z" fill={color.blue} />
+        </Svg>
       </View>
       <View style={styles.words}>
         <Text style={styles.title} accessibilityRole="header">
@@ -94,37 +104,10 @@ export function Start(props: { notice?: string; onCode: (text: string) => boolea
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.ground },
-  intro: { paddingHorizontal: 24, justifyContent: "space-between" },
-  hero: { flex: 1, minHeight: 120, alignItems: "center", justifyContent: "center" },
-  computer: {
-    width: 220,
-    height: 138,
-    borderRadius: 14,
-    borderWidth: 6,
-    borderColor: color.raised,
-    backgroundColor: "#0d5c74",
-  },
-  pointer: {
-    position: "absolute",
-    left: 62,
-    top: 44,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: color.mint,
-  },
-  phone: {
-    position: "absolute",
-    width: 66,
-    height: 118,
-    borderRadius: 16,
-    borderWidth: 5,
-    borderColor: color.soft,
-    backgroundColor: color.panel,
-    transform: [{ translateX: 92 }, { translateY: 44 }],
-  },
-  words: { gap: 10, paddingVertical: 28 },
-  title: { color: color.text, fontSize: 30, lineHeight: 35, fontWeight: "700", letterSpacing: -0.5 },
+  intro: { paddingHorizontal: 12, justifyContent: "space-between" },
+  hero: { flex: 1, minHeight: 120, overflow: "hidden", padding: 18, borderRadius: 28, backgroundColor: color.blue },
+  words: { gap: 10, paddingVertical: 26, paddingHorizontal: 10 },
+  title: { color: color.text, fontSize: 32, lineHeight: 36, fontWeight: "800", letterSpacing: -0.8 },
   body: { color: color.soft, fontSize: 16, lineHeight: 23 },
   error: { color: color.warn, fontSize: 15, lineHeight: 21 },
   actions: { gap: 10 },
@@ -145,8 +128,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "600",
     color: color.text,
-    backgroundColor: "#0f171dcc",
+    backgroundColor: "#141414d9",
   },
-  frame: { width: 250, height: 250, borderRadius: 28, borderWidth: 4, borderColor: color.mint },
+  frame: { width: 250, height: 250, borderRadius: 28, borderWidth: 4, borderColor: color.accent },
   wide: { alignSelf: "stretch" },
 });

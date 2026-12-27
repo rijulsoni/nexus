@@ -5,8 +5,17 @@ import { Control } from "./Control";
 import { parseCode, type Target } from "./link";
 import { turn } from "./Screen";
 import { Start } from "./Start";
+import { Trouble } from "./Trouble";
 
 export function App() {
+  return (
+    <Trouble>
+      <Pages />
+    </Trouble>
+  );
+}
+
+function Pages() {
   // Kept in memory only, like the secret on the computer.
   const [target, setTarget] = useState<Target>();
   const [notice, setNotice] = useState<string>();

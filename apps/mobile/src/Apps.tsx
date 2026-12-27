@@ -2,7 +2,7 @@ import { useState } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { tick } from "./feel";
 import { Icon } from "./icons";
-import { Button, color } from "./theme";
+import { Button, Close, color } from "./theme";
 
 const POWER = {
   lock: ["Lock", "Someone has to unlock it at the computer."],
@@ -14,6 +14,8 @@ export type Power = keyof typeof POWER;
 /** Every app on the computer, with a search, and a way to lock, sleep or restart. */
 export function Apps(props: {
   names?: string[];
+  /** Begins with the choices for power. */
+  powering: boolean;
   ready: boolean;
   insets: { top: number; bottom: number };
   onClose: () => void;
@@ -23,7 +25,7 @@ export function Apps(props: {
   onPower: (what: Power) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [power, setPower] = useState(false);
+  const [power, setPower] = useState(props.powering);
   const [sure, setSure] = useState<Power>();
   const wanted = search.trim().toLowerCase();
   const names = (props.names ?? []).filter((name) => name.toLowerCase().includes(wanted));
@@ -56,18 +58,10 @@ export function Apps(props: {
             !props.ready && styles.disabled,
           ]}
         >
-          <Icon name="power" size={20} tint={color.mint} />
+          <Icon name="power" size={20} tint={color.accent} />
           <Text style={styles.lockWord}>Power</Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close apps"
-          hitSlop={8}
-          onPress={props.onClose}
-          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
-        >
-          <Icon name="close" size={20} tint={color.soft} />
-        </Pressable>
+        <Close label="Close apps" onPress={props.onClose} />
       </View>
       {power && (
         <View style={styles.power}>
@@ -137,7 +131,7 @@ export function Apps(props: {
 const styles = StyleSheet.create({
   screen: { ...StyleSheet.absoluteFill, gap: 12, paddingHorizontal: 14, backgroundColor: color.ground },
   top: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 8 },
-  title: { flex: 1, color: color.text, fontSize: 22, fontWeight: "700" },
+  title: { flex: 1, color: color.text, fontSize: 28, fontWeight: "800", letterSpacing: -0.7 },
   lock: {
     minHeight: 44,
     flexDirection: "row",
@@ -152,7 +146,6 @@ const styles = StyleSheet.create({
   after: { color: color.text, fontSize: 15, lineHeight: 21 },
   choices: { flexDirection: "row", gap: 8 },
   choice: { flex: 1, paddingHorizontal: 6 },
-  close: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   search: {
     minHeight: 48,
     paddingHorizontal: 16,

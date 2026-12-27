@@ -8,8 +8,8 @@
 | Slower while the keyboard or a screen uses the connection | Done. The effect on the picture has not been measured |
 | Dropping files on the window | Done. They go to the computer whose screen the window shows, or else to the phone if one is connected, or else to the only connected computer. Over a screen that is new, and not tried with real files between two computers |
 | Folders, dropped on the window | Done. Tested over loopback. Links in them, empty folders and permissions are not sent, and names lose a leading dot |
-| Copied pictures, with **Share clipboard** | Done. Tested over loopback and on a separate clipboard of a Mac; the Windows part is only compiled |
-| Copied files and folders, with **Share clipboard** | Written, up to 100 MB in all. Sending is tested over loopback, the clipboard of a Mac on one of its own; the Windows part is only compiled |
+| Copied pictures, with **Copy and paste** | Done. Tested over loopback and on a separate clipboard of a Mac; the Windows part is only compiled |
+| Copied files and folders, with **Copy and paste** | Written, up to 100 MB in all. Sending is tested over loopback, the clipboard of a Mac on one of its own; the Windows part is only compiled |
 | Going on after the connection broke | Written. Tested over loopback with connections that were cut, never between two real computers |
 
 ## After a break

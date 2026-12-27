@@ -51,7 +51,7 @@ export function PowerLine(props: { peer?: string; name: string }) {
       if (when === "now" && peer) await api.powerAsk(peer, what);
       else await api.laterSet(peer ?? null, what, when === "files" ? null : secondsUntil(time));
       choose();
-      setSaid(when === "now" ? KINDS[what].done : "It is planned. The main page shows it, and can cancel it.");
+      setSaid(when === "now" ? KINDS[what].done : "It is planned. You can see and cancel it at the top of the window.");
     } catch (reason) {
       choose();
       setError(String(reason) === NOT_ALLOWED ? forbidden(name) : sentence(String(reason)));

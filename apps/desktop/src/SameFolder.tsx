@@ -37,7 +37,7 @@ export function SameLine(props: { peer: string; name: string; same?: Same; refre
     <>
       <div className="line">
         <span className="stack">
-          <strong>Same folder on both</strong>
+          <strong>One folder on both</strong>
           <small role="status" className={same?.problem ? "bad" : undefined}>
             {same ? said(same, name) : "What changes in it here changes there too, and the other way round"}
           </small>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, readPins, writePins, type Folder } from "./api";
 import { PeekView } from "./Peek";
-import { ErrorNote, Modal } from "./ui";
+import { ErrorNote, Icon, type IconName } from "./ui";
 
 function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -12,6 +12,20 @@ function size(bytes: number) {
 const day = (seconds: number) => (seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: "medium" }) : "");
 /** What the other computer says when it does not let this one look. */
 export const NOT_ALLOWED = "not allowed there";
+
+/** A colour for each kind of file, so that a long list is easier to look through. */
+const TILES: [string, RegExp][] = [
+  ["yellow", /\.(jpe?g|png|gif|heic|webp|bmp|svg|tiff?|psd|raw)$/i],
+  ["wine", /\.(mp4|mov|mkv|avi|webm|mp3|wav|m4a|flac|aac)$/i],
+  ["mint", /\.(xlsx?|csv|numbers|ods)$/i],
+  ["orange", /\.(pptx?|key|odp|pdf)$/i],
+];
+const tile = (name: string) => TILES.find(([, kind]) => kind.test(name))?.[0] ?? "pale";
+const Tile = ({ colour, icon }: { colour: string; icon: IconName }) => (
+  <span className={`thumb ${colour}`} aria-hidden="true">
+    <Icon name={icon} />
+  </span>
+);
 
 /** Files for the other computer, and the folders there to get some from. */
 export function Browse(props: { peer: string; name: string; onSend: () => void; onClose: () => void }) {
@@ -61,6 +75,14 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
     void open("");
     return () => void latest.current++;
   }, [open]);
+
+  useEffect(() => {
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) onClose();
+    };
+    addEventListener("keydown", leave);
+    return () => removeEventListener("keydown", leave);
+  }, [onClose]);
 
   function toggle(path: string) {
     const next = new Set(chosen);
@@ -122,26 +144,38 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
   const named = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
   const inside = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
   return (
-    <Modal title={`Files on ${name}`} onClose={onClose}>
-      {forbidden ? (
-        <p>
-          To look at its files, open the details of this computer in NEXUS on {name} and turn on{" "}
-          <b>It may use this computer without asking</b>.
-        </p>
-      ) : (
-        <>
-          <div className="where">
-            <button disabled={!peeked && (beginning || busy)} onClick={() => peeked ? setPeeked(undefined) : void open(searched ? from : (shown?.parent ?? ""))}>
-              Back
-            </button>
+    <section className="browse" aria-label={`Files on ${name}`}>
+      <header className="page-head">
+        <button
+          className="square"
+          aria-label="Back"
+          disabled={busy && !beginning && !peeked}
+          onClick={() => (peeked ? setPeeked(undefined) : beginning || forbidden ? onClose() : void open(searched ? from : (shown?.parent ?? "")))}
+        >
+          <Icon name="back" />
+        </button>
+        <div className="grow">
+          <h1 title={peeked ?? shown?.folder}>
+            {peeked ? named(peeked) : searched ? "Found" : shown?.folder ? named(shown.folder) : "Files"}
+          </h1>
+          <p className="muted path">
+            On {name}
+            {(peeked || searched || shown?.folder) && (
+              <>
+                {", "}
+                <bdi>{peeked ? inside(peeked) : searched ? `in ${from || "all folders"}` : shown?.folder}</bdi>
+              </>
+            )}
+          </p>
+        </div>
+        {!forbidden && (
+          <>
             {into && !peeked && (
               <button className="pin" title="Pinned folders are at the beginning" aria-pressed={pins.includes(into)} onClick={() => pin(into)}>
+                <Icon name="star" />
                 {pins.includes(into) ? "Unpin" : "Pin"}
               </button>
             )}
-            <span title={peeked ?? shown?.folder}>
-              <bdi>{peeked ? named(peeked) : searched ? `Found in ${from || "all folders"}` : shown?.folder || "Choose a folder"}</bdi>
-            </span>
             <form
               role="search"
               onSubmit={(event) => {
@@ -149,6 +183,7 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
                 if (words.trim()) void open((searched ? from : shown?.folder) ?? "", words);
               }}
             >
+              <Icon name="search" />
               <input
                 type="search"
                 aria-label="Search by name"
@@ -159,7 +194,19 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
                 onChange={(event) => setWords(event.target.value)}
               />
             </form>
-          </div>
+          </>
+        )}
+        <button className="square" aria-label="Close" title={`Back to ${name}`} onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </header>
+      {forbidden ? (
+        <p className="grow">
+          To look at its files, open NEXUS on {name}, choose this computer there and turn on{" "}
+          <b>It may use this computer without asking</b>.
+        </p>
+      ) : (
+        <>
           {!beginning && !peeked && (
             <form
               className="filetools"
@@ -220,21 +267,19 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
             {beginning && shown && pins.map((folder) => (
               <li key={`pin ${folder}`}>
                 <button title={folder} disabled={busy} onClick={() => void open(folder)}>
-                  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 4l2.4 5 5.6.7-4.1 3.9 1 5.5-4.9-2.7-4.9 2.7 1-5.5L4 9.7l5.6-.7z" />
-                  </svg>
+                  <Tile colour="yellow" icon="star" />
                   <span>
                     {named(folder)}
                     <small>{folder}</small>
                   </span>
                 </button>
                 <button className="round" title="Unpin" aria-label={`Unpin ${named(folder)}`} onClick={() => pin(folder)}>
-                  ✕
+                  <Icon name="close" />
                 </button>
               </li>
             ))}
             {shown?.entries.map((entry) => (
-              <li key={entry.path}>
+              <li key={entry.path} className={chosen.has(entry.path) ? "chosen" : undefined}>
                 {!beginning && (
                   <input
                     type="checkbox"
@@ -244,9 +289,7 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
                   />
                 )}
                 <button title={entry.name} disabled={busy} onClick={() => (entry.folder ? void open(entry.path) : toggle(entry.path))}>
-                  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d={entry.folder ? "M3 7V5.5h6L11 8h10v11H3z" : "M6 3h8l4 4v14H6zM14 3v4h4"} />
-                  </svg>
+                  <Tile colour={entry.folder ? "blue" : tile(entry.name)} icon={entry.folder ? "folder" : "file"} />
                   <span>
                     {entry.name}
                     {searched && <small title={entry.path}>{inside(entry.path)}</small>}
@@ -265,10 +308,13 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
           <ErrorNote>{error}</ErrorNote>
         </>
       )}
-      <footer>
+      <footer className="tray">
+        <strong className="grow" aria-live="polite">
+          {forbidden ? "" : chosen.size ? `${chosen.size} chosen` : beginning ? "" : "Choose what you want"}
+        </strong>
         {into && !forbidden ? (
           <button disabled={busy} title={`They arrive in ${into}`} onClick={() => void put(into)}>
-            Send files here
+            <Icon name="up" /> Send files here
           </button>
         ) : (
           <button
@@ -278,16 +324,15 @@ export function Browse(props: { peer: string; name: string; onSend: () => void; 
               props.onSend();
             }}
           >
-            Send files there
+            <Icon name="up" /> Send files there
           </button>
         )}
-        <span className="grow" />
         {!forbidden && (
           <button className="primary" disabled={!chosen.size || busy} title="They arrive in Downloads" onClick={() => void get()}>
-            {chosen.size ? `Get ${chosen.size}` : "Get"}
+            Get them
           </button>
         )}
       </footer>
-    </Modal>
+    </section>
   );
 }
