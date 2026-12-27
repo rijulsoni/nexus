@@ -249,6 +249,12 @@ main > .stage + .card, main > .card + .card { margin-top: 16px; }
 .health { padding: 12px 0; }
 .health + .line { border-top: 1px solid var(--line); }
 .health .numbers { margin-bottom: 0; }
+.programs { padding-bottom: 2px; }
+.health + .programs { border-top: 1px solid var(--line); }
+.programs + .line { border-top: 1px solid var(--line); }
+.programs ul { max-height: 260px; margin: 0 0 10px; padding: 0 12px; overflow-y: auto; border-radius: 12px; background: var(--ground); list-style: none; }
+.programs li > span { flex: 1; }
+.programs li b { color: var(--bad); }
 .power-when { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
 .power-when + .line { border-top: 1px solid var(--line); }
 .power-when > strong { flex-basis: 100%; margin-bottom: -6px; font-weight: 550; }

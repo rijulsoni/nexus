@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { Air } from "../src/air.ts";
 import { Trackpad } from "../src/gestures.ts";
 import { Link, parseCode } from "../src/link.ts";
-import { safeName } from "../src/names.ts";
+import { safeFolders, safeName } from "../src/names.ts";
 import { edits } from "../src/typing.ts";
 
 // Gestures
@@ -265,9 +265,9 @@ const reply = new Promise((done) => (replied = done));
 const inbox = [];
 let failNext = "";
 let atFinish;
-const phone = open(target, (answer) => (replied(answer), answered(answer)), async (name, size) => {
+const phone = open(target, (answer) => (replied(answer), answered(answer)), async (name, size, more) => {
   if (failNext === "create") throw new Error("no space");
-  const file = { name, size, pieces: [], end: "" };
+  const file = { name, size, ...more, pieces: [], end: "" };
   inbox.push(file);
   return {
     write: async (piece) => {
@@ -282,7 +282,7 @@ const phone = open(target, (answer) => (replied(answer), answered(answer)), asyn
     cancel: () => (file.end = "cancelled"),
   };
 }, (text) => sealed.push(text));
-assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true, files: true });
+assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true, files: true, find: true });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
@@ -410,6 +410,34 @@ console.log("missing file:", missing);
 assert.equal(missing.t, "error");
 assert.match(await line(), /^sent nowhere.txt: Some/);
 
+// A search looks inside folders too, and a whole folder brings its folders along.
+mkdirSync(join(folder, "Trip", "Day 1"), { recursive: true });
+for (const name of ["Trip/plan.txt", "Trip/Day 1/a.jpg", "Trip/Day 1/b.jpg"]) writeFileSync(join(folder, name), name);
+const hits = await ask({ t: "find", p: home.folder, s: "PLAN" });
+assert.deepEqual([hits.t, hits.words, hits.more, hits.entries.map((item) => item.n)], ["found", "PLAN", false, ["plan.txt"]]);
+const before = inbox.length;
+assert.ok(phone.link.send({ t: "take", p: hits.entries[0].p, n: "" }));
+assert.equal(await line(), "sent plan.txt: None");
+assert.ok(phone.link.send({ t: "take", p: home.folder, n: "Trip" }));
+while (!inbox[before + 3]?.end) await new Promise((done) => setTimeout(done, 2));
+assert.deepEqual(
+  inbox.slice(before).map((file) => [file.name, file.within, file.left, file.end]),
+  [["plan.txt", "", 0, "finished"], ["a.jpg", "Trip/Day 1", 2, "finished"], ["b.jpg", "Trip/Day 1", 1, "finished"], ["plan.txt", "Trip", 0, "finished"]],
+);
+// The recorder may miss some that end quickly, so what it says about them is left out.
+await new Promise((done) => setTimeout(done, 100));
+lines.length = 0;
+// Stopping leaves out all that would follow.
+for (let i = 0; i < 3; i++) assert.ok(phone.link.send({ t: "take", p: home.folder, n: "clip.mov" }));
+await some(before + 4);
+assert.ok(phone.link.send({ t: "untake" }));
+phone.link.refuseFile();
+assert.equal(await line(), 'sent clip.mov: Some("stopped on the phone")');
+await new Promise((done) => setTimeout(done, 100));
+assert.equal(inbox.length, before + 5);
+rmSync(join(folder, "Trip"), { recursive: true });
+assert.deepEqual(safeFolders("Trip/../a:b//\u202eDay 1"), ["Trip", "file", "a_b", "Day 1"]);
+
 // The screen: pictures arrive whole and in order, no more than three without an answer, and
 // input goes on meanwhile.
 const begun = new Promise((done) => (answered = done));
@@ -459,5 +487,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, folders, screen, idle, disconnect");
+console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, folders, search, screen, idle, disconnect");
 process.exit(0);

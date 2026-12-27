@@ -57,6 +57,8 @@ function told(past: Past): string {
       return `Gave a file or folder here another name: ${files(past)}`;
     case "trashed":
       return `Threw files away here: ${files(past)}`;
+    case "closed":
+      return `Closed a program here: ${files(past)}`;
     case "hid":
       return "Hid the screen of this computer";
   }

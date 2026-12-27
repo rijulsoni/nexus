@@ -24,11 +24,17 @@ export type Message =
   /** What is in the folder `n` of `p`, without the first `from`. Where one begins if both are empty. */
   | { t: "look"; p: string; n: string; from: number }
   /** Brings the file `n` of the folder `p` here, like one that was sent. */
-  | { t: "take"; p: string; n: string };
+  | { t: "take"; p: string; n: string }
+  /** Nothing more of what was asked for, after the file that is on its way. */
+  | { t: "untake" }
+  /** What has these words in its name, in the folder `p` and all inside. Everywhere if it is empty. */
+  | { t: "find"; p: string; s: string };
 /** In a folder of the computer. `s` is its size, which folders lack, and `p` where it is if not simply in there. */
 export type Item = { n: string; p?: string; s?: number };
 /** `folder` is empty where one begins. */
 export type Listing = { folder: string; parent: string; from: number; entries: Item[]; more: boolean };
+/** Each entry says where it is. */
+export type Found = { folder: string; words: string; entries: Item[]; more: boolean };
 /** Answers meant for the screen. */
 export type Answer =
   | { t: "clip" | "error"; s: string }
@@ -36,6 +42,7 @@ export type Answer =
   | { t: "screen"; k: string }
   | { t: "screenoff"; s: string }
   | ({ t: "folder" } & Listing)
+  | ({ t: "found" } & Found)
   | { t: "nofolder"; s: string }
   | { t: "apps"; names: string[] };
 /** Something to send, read piece by piece. */
@@ -50,6 +57,8 @@ export type Sink = {
   finish: () => Promise<void>;
   cancel: () => void;
 };
+/** `within` names the folders that the file belongs into, with `/` between them, and `left` files follow. */
+export type Save = (name: string, size: number, more: { within: string; left: number }) => Promise<Sink>;
 type Inbound = {
   id: number;
   size: number;
@@ -61,19 +70,19 @@ type Inbound = {
   work: Promise<void>;
 };
 type Reply =
-  | { t: "file"; id: number; name: string; size: number }
+  | { t: "file"; id: number; name: string; size: number; within?: string; left?: number }
   | { t: "filestop"; id: number }
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
-  | { t: "hello"; name: string; screen?: boolean; power?: boolean; files?: boolean }
+  | { t: "hello"; name: string; screen?: boolean; power?: boolean; files?: boolean; find?: boolean }
   | { t: "pong" }
   | Answer;
 
 export type State =
   | { kind: "connecting" }
-  /** What older ones cannot do: show the screen, sleep or restart, and show their files. */
-  | { kind: "ready"; computer: string; screen: boolean; power: boolean; files: boolean }
+  /** What older ones cannot do: show the screen, sleep or restart, show their files, and search them or send whole folders. */
+  | { kind: "ready"; computer: string; screen: boolean; power: boolean; files: boolean; find: boolean }
   | { kind: "retrying"; reason: string }
   /** The code no longer works, so retrying is pointless. */
   | { kind: "refused" };
@@ -133,7 +142,7 @@ export class Link {
   private random: () => Bytes;
   private onState: (state: State) => void;
   private onReply: (reply: Answer) => void;
-  private save?: (name: string, size: number) => Promise<Sink>;
+  private save?: Save;
   private onPicture?: (sealed: string) => void;
 
   constructor(
@@ -142,7 +151,7 @@ export class Link {
     random: () => Bytes,
     onState: (state: State) => void,
     onReply: (reply: Answer) => void,
-    save?: (name: string, size: number) => Promise<Sink>,
+    save?: Save,
     onPicture?: (sealed: string) => void,
   ) {
     this.target = target;
@@ -241,14 +250,14 @@ export class Link {
     this.write({ t: "fileerror", id: file.id, s: "stopped on the phone" });
   }
 
-  private accept(id: number, name: string, size: number) {
+  private accept({ id, name, size, within, left }: Reply & { t: "file" }) {
     if (this.inbound) this.giveUp(this.inbound);
     const session = this.session!;
     const file: Inbound = { id, size, received: 0, over: false, session, work: Promise.resolve() };
     this.inbound = file;
     this.queue(file, async () => {
       if (!this.save) throw new Error("this phone does not take files");
-      file.sink = await this.save(name, size);
+      file.sink = await this.save(name, size, { within: within ?? "", left: left ?? 0 });
     });
   }
 
@@ -382,9 +391,9 @@ export class Link {
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = this.refusals = 0;
-          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power, files: !!reply.files });
+          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power, files: !!reply.files, find: !!reply.find });
         } else if (reply.t === "file") {
-          this.accept(reply.id, reply.name, reply.size);
+          this.accept(reply);
         } else if (reply.t === "filestop") {
           if (this.inbound?.id === reply.id) this.giveUp(this.inbound);
         } else if (reply.t === "got") {

@@ -36,6 +36,19 @@ pub fn on_a_disk(path: &str) -> Said<PathBuf> {
     }
 }
 
+/// What the system does not show in a folder either.
+#[cfg(windows)]
+pub fn hidden(_: &str, about: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 2;
+    about.file_attributes() & HIDDEN != 0
+}
+/// What the system does not show in a folder either.
+#[cfg(not(windows))]
+pub fn hidden(name: &str, _: &std::fs::Metadata) -> bool {
+    name.starts_with('.')
+}
+
 /// A name that both systems can have, and that is no way out of the folder.
 fn good(name: &str) -> Said<&str> {
     let name = name.trim();

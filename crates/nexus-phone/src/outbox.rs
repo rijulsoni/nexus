@@ -32,12 +32,35 @@ pub struct Sent {
 /// The part of the outbox that the dashboard and the connection share.
 #[derive(Default)]
 pub(crate) struct Queue {
-    pub(crate) paths: VecDeque<PathBuf>,
-    /// Those of them that the phone asked for.
-    pub(crate) wanted: Vec<PathBuf>,
+    pub(crate) next: VecDeque<Next>,
     pub(crate) sending: Option<Sending>,
     pub(crate) sent: Option<Sent>,
     pub(crate) stop: bool,
+}
+/// A file that waits for its turn.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Next {
+    pub(crate) path: PathBuf,
+    /// The folders that it belongs into on the phone, with `/` between them.
+    pub(crate) within: String,
+    /// The phone asked for it.
+    pub(crate) wanted: bool,
+}
+impl Next {
+    pub(crate) fn picked(path: PathBuf) -> Self {
+        Self {
+            path,
+            within: String::new(),
+            wanted: false,
+        }
+    }
+    pub(crate) fn wanted(path: PathBuf, within: String) -> Self {
+        Self {
+            path,
+            within,
+            wanted: true,
+        }
+    }
 }
 impl Queue {
     pub(crate) fn end(&mut self, error: Option<String>) {
@@ -47,8 +70,7 @@ impl Queue {
     }
     /// Give up on everything, such as when the phone leaves.
     pub(crate) fn clear(&mut self, reason: &str) {
-        self.paths.clear();
-        self.wanted.clear();
+        self.next.clear();
         self.stop = false;
         self.end(Some(reason.into()));
     }
@@ -63,8 +85,10 @@ pub(crate) fn name_of(path: &Path) -> String {
 pub(crate) struct Outgoing {
     pub(crate) id: u32,
     pub(crate) size: u64,
-    /// The phone asked for it.
+    /// The phone asked for just this one.
     pub(crate) wanted: bool,
+    /// It asked for the folder that has it.
+    pub(crate) part: bool,
     file: Option<File>,
     sent: u64,
     taken: u64,
@@ -86,6 +110,7 @@ impl Outgoing {
             id,
             size: about.len(),
             wanted: false,
+            part: false,
             file: Some(File::open(path)?),
             sent: 0,
             taken: 0,

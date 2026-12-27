@@ -785,6 +785,12 @@ async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Re
             let handle = handle.clone();
             Arc::new(move |folder| files::for_phone(&handle, folder))
         },
+        find: {
+            let handle = handle.clone();
+            Arc::new(move |folder, words, stopped| {
+                files::found_for_phone(&handle, folder, words, stopped)
+            })
+        },
         tell: {
             let handle = handle.clone();
             Box::new(move |name, did| history::phone(&handle, name, did))
@@ -1137,6 +1143,8 @@ fn main() {
             files::files_get,
             files::power_ask,
             files::health,
+            files::programs,
+            files::program_close,
             later::later_status,
             later::later_set,
             later::later_cancel,

@@ -1,6 +1,6 @@
 use crate::{
     input::{self, Control, Job},
-    outbox::{name_of, Outgoing, Queue, Sending, Sent},
+    outbox::{name_of, Next as Queued, Outgoing, Queue, Sending, Sent},
     shelf::{self, Folder, Looking},
     view::{Next, Showing, View},
     FromPhone, Power, ToPhone, NOISE, PROLOGUE,
@@ -96,7 +96,10 @@ impl Remote {
             return false;
         }
         shared.queue.sent = None;
-        shared.queue.paths.extend(paths);
+        shared
+            .queue
+            .next
+            .extend(paths.into_iter().map(Queued::picked));
         self.changed.notify_one();
         true
     }
@@ -108,7 +111,7 @@ impl Remote {
     pub fn sending(&self) -> Option<Sending> {
         let shared = lock(&self.shared);
         let mut sending = shared.queue.sending.clone()?;
-        sending.waiting = shared.queue.paths.len();
+        sending.waiting = shared.queue.next.len();
         Some(sending)
     }
     /// How the last file to the phone ended.
@@ -161,7 +164,8 @@ pub enum Did {
     Send(String),
     /// It has a file from here.
     Get(String),
-    /// The same, but nobody here sent it. Someone asked for it on the phone.
+    /// The same, but nobody here sent it. Someone asked for it on the phone. Or a folder of this
+    /// name, whose files are on their way.
     Take(String),
     /// It looks into the folders here.
     Browse,
@@ -177,10 +181,16 @@ pub struct Computer {
     pub power: fn(Power) -> std::result::Result<(), String>,
     /// What is in a folder, or where one can begin. May take a while.
     pub look: Arc<LookInto>,
+    /// What has these words in its name, in a folder and all inside, or wherever one can begin.
+    /// May take a while, but ends soon once the last one says so.
+    pub find: Arc<Find>,
     /// Hears what the phone of this name does. Must not take long.
     pub tell: Box<Tell>,
 }
 type LookInto = dyn Fn(Option<&Path>) -> std::result::Result<Folder, String> + Send + Sync;
+type Find = dyn Fn(Option<&Path>, &str, &dyn Fn() -> bool) -> std::result::Result<Folder, String>
+    + Send
+    + Sync;
 type Tell = dyn Fn(&str, Did) + Send + Sync;
 type Show = dyn Fn() -> std::result::Result<View, String> + Send + Sync;
 
@@ -453,33 +463,43 @@ impl Outbox {
                 }
             }
             let Some(current) = &mut self.current else {
-                let (path, wanted) = {
+                let (next, left) = {
                     let mut shared = lock(shared);
-                    let Some(path) = shared.queue.paths.pop_front() else {
+                    let Some(next) = shared.queue.next.pop_front() else {
                         return Ok(());
                     };
-                    let all = &mut shared.queue.wanted;
-                    let wanted = all.iter().position(|one| *one == path);
-                    let wanted = wanted.map(|at| all.remove(at)).is_some();
                     shared.queue.sending = Some(Sending {
-                        name: name_of(&path),
+                        name: name_of(&next.path),
                         done: 0,
                         size: 0,
                         waiting: 0,
                     });
-                    (path, wanted)
+                    (next, shared.queue.next.len())
                 };
+                let Queued {
+                    path,
+                    within,
+                    wanted,
+                } = next;
                 self.last += 1;
                 let (id, name) = (self.last, name_of(&path));
                 match tokio::task::spawn_blocking(move || Outgoing::open(&path, id)).await? {
                     Ok(mut file) => {
+                        file.part = !within.is_empty();
                         file.wanted = wanted;
                         let size = file.size;
                         if let Some(sending) = &mut lock(shared).queue.sending {
                             sending.size = size;
                         }
                         self.current = Some(file);
-                        send(socket, noise, &ToPhone::File { id, name, size }).await?;
+                        let file = ToPhone::File {
+                            id,
+                            name,
+                            size,
+                            within,
+                            left,
+                        };
+                        send(socket, noise, &file).await?;
                     }
                     Err(error) => {
                         lock(shared).queue.end(Some(error.to_string()));
@@ -531,10 +551,11 @@ impl Outbox {
             }
             _ => return Err(Error::new(ErrorKind::InvalidData, "impossible progress").into()),
         }
-        let wanted = current.wanted;
+        let (wanted, part) = (current.wanted, current.part);
         self.current = None;
         drop(shared);
-        if let Some(name) = arrived {
+        // A whole folder was told when it was asked for.
+        if let Some(name) = arrived.filter(|_| !part) {
             context.tell(if wanted {
                 Did::Take(name)
             } else {
@@ -572,6 +593,19 @@ impl Drop for Leave {
     }
 }
 
+/// What the phone gets for this path, and the name if that is a folder.
+fn wanted(path: PathBuf) -> std::result::Result<(Option<String>, Vec<Queued>), String> {
+    if !path.is_dir() {
+        return Ok((None, vec![Queued::wanted(path, String::new())]));
+    }
+    let name = name_of(&path);
+    let files = shelf::files_in(&path).map_err(|why| format!("Couldn’t get {name}: {why}."))?;
+    let next = files
+        .into_iter()
+        .map(|(path, within)| Queued::wanted(path, within));
+    Ok((Some(name), next.collect()))
+}
+
 async fn converse(
     socket: &mut Socket,
     noise: &mut TransportState,
@@ -583,6 +617,7 @@ async fn converse(
         screen: true,
         power: true,
         files: true,
+        find: true,
     };
     send(socket, noise, &hello).await?;
     let watching = |on| {
@@ -719,18 +754,56 @@ async fn converse(
                     Some(ToPhone::NoFolder { s })
                 }
             }
+            FromPhone::Find { p, s } => {
+                let find = context.computer.find.clone();
+                let begun = looking.search(move |stop| {
+                    let stopped = || stop.load(Ordering::SeqCst);
+                    let found =
+                        shelf::place(&p, "").and_then(|place| find(place.as_deref(), &s, &stopped));
+                    match found {
+                        Ok(found) => shelf::found(found, s),
+                        Err(s) => ToPhone::NoFolder { s },
+                    }
+                });
+                if begun {
+                    context.tell(Did::Browse);
+                    None
+                } else {
+                    let s = "The computer still looks into the last folder.".into();
+                    Some(ToPhone::NoFolder { s })
+                }
+            }
             FromPhone::Take { p, n } => match shelf::place(&p, &n) {
                 // The next round sends it.
                 Ok(Some(path)) => {
-                    let mut shared = lock(&context.shared);
-                    shared.queue.wanted.push(path.clone());
-                    shared.queue.paths.push_back(path);
-                    None
+                    let taken = tokio::task::spawn_blocking(move || wanted(path)).await?;
+                    let queued = taken.and_then(|(folder, files)| {
+                        let mut shared = lock(&context.shared);
+                        let next = &mut shared.queue.next;
+                        if next.len() + files.len() > 2 * shelf::MOST {
+                            return Err("Wait until some of the files are here.".into());
+                        }
+                        next.extend(files);
+                        Ok(folder)
+                    });
+                    match queued {
+                        Ok(folder) => {
+                            folder
+                                .into_iter()
+                                .for_each(|name| context.tell(Did::Take(name)));
+                            None
+                        }
+                        Err(s) => Some(ToPhone::Error { s }),
+                    }
                 }
                 _ => Some(ToPhone::Error {
                     s: "There is no such file.".into(),
                 }),
             },
+            FromPhone::Untake => {
+                lock(&context.shared).queue.next.retain(|next| !next.wanted);
+                None
+            }
             FromPhone::GetClip => {
                 let (done, result) = oneshot::channel();
                 let job = Job::Clipboard(done);
@@ -802,6 +875,7 @@ mod tests {
                 _ => Ok(()),
             },
             look: Arc::new(|_| Err("no folders".into())),
+            find: Arc::new(|_, _, _| Err("no folders".into())),
             tell: Box::new(|_, _| {}),
         }
     }
@@ -893,7 +967,7 @@ mod tests {
         let mut phone = Phone::dial(&url, &secret).await?;
         assert_eq!(
             phone.hear().await?,
-            r#"{"t":"hello","name":"Mac","screen":true,"power":true,"files":true}"#
+            r#"{"t":"hello","name":"Mac","screen":true,"power":true,"files":true,"find":true}"#
         );
         assert_eq!(remote.phone().as_deref(), Some("Pixel"));
         phone.say(r#"{"t":"hold","on":true}"#).await?;
@@ -1034,8 +1108,23 @@ mod tests {
                         folder: true,
                         size: 0,
                     }],
+                    more: false,
                 }),
                 Some(_) => Err("that computer does not let NEXUS see this folder".into()),
+            }),
+            find: Arc::new(|place, words, _| {
+                let place = place.ok_or("write what to look for")?;
+                Ok(Folder {
+                    folder: place.to_str().unwrap().into(),
+                    parent: String::new(),
+                    entries: vec![crate::Entry {
+                        name: format!("{words}.txt"),
+                        path: place.join("in").join("a.txt").to_str().unwrap().into(),
+                        folder: false,
+                        size: 2,
+                    }],
+                    more: true,
+                })
             }),
             tell: Box::new(tell),
             ..computer(|| false, show)
@@ -1069,10 +1158,29 @@ mod tests {
         };
         phone.say(&ask("look", "")).await?;
         assert!(phone.hear().await?.starts_with(r#"{"t":"nofolder""#));
-        for wrong in ["none.txt", ""] {
-            phone.say(&ask("take", wrong)).await?;
-            assert!(phone.hear().await?.starts_with(r#"{"t":"error""#));
+        let find = |p: &str| serde_json::json!({ "t": "find", "p": p, "s": "a" }).to_string();
+        phone.say(&find("")).await?;
+        assert!(phone.hear().await?.starts_with(r#"{"t":"nofolder""#));
+        phone.say(&find(&home)).await?;
+        let found: serde_json::Value = serde_json::from_str(&phone.hear().await?)?;
+        assert_eq!(
+            (&found["t"], &found["words"]),
+            (&"found".into(), &"a".into())
+        );
+        assert!(found["more"] == true && found["entries"][0]["p"].is_string());
+        phone.say(&ask("take", "none.txt")).await?;
+        assert!(phone.hear().await?.starts_with(r#"{"t":"error""#));
+        // A whole folder, whose files say where they belong. The second one is not wanted any more.
+        std::fs::create_dir_all(folder.path().join("Trip/One"))?;
+        for name in ["b.txt", "One/c.txt"] {
+            std::fs::write(folder.path().join("Trip").join(name), [3])?;
         }
+        phone.say(&ask("take", "Trip")).await?;
+        let file = r#"{"t":"file","id":3,"name":"c.txt","size":1,"within":"Trip/One","left":1}"#;
+        assert_eq!(phone.hear().await?, file);
+        assert_eq!(phone.hear_bytes().await?, [0, 3]);
+        phone.say(r#"{"t":"untake"}"#).await?;
+        phone.say(r#"{"t":"saved","id":3}"#).await?;
         phone.say(&ask("take", "a.txt")).await?;
         let file = r#"{"t":"file","id":4,"name":"a.txt","size":2}"#;
         assert_eq!(phone.hear().await?, file);
@@ -1100,6 +1208,9 @@ mod tests {
             Did::Get("a.txt".into()),
             Did::Browse,
             Did::Browse,
+            Did::Browse,
+            Did::Browse,
+            Did::Take("Trip".into()),
             Did::Take("a.txt".into()),
             Did::Look,
             Did::Power(Power::Sleep),
@@ -1126,7 +1237,7 @@ mod tests {
 
         // Only four pieces come before the phone answers.
         assert!(remote.send_files(vec![path("big.bin"), path("empty")]));
-        let file = r#"{"t":"file","id":1,"name":"big.bin","size":200000}"#;
+        let file = r#"{"t":"file","id":1,"name":"big.bin","size":200000,"left":1}"#;
         assert_eq!(phone.hear().await?, file);
         let mut got = Vec::new();
         for _ in 0..4 {

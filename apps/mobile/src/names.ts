@@ -1,3 +1,8 @@
+/** The folders that a file belongs into, each with a visible, plain name. */
+export function safeFolders(within: string): string[] {
+  return within.split("/").filter(Boolean).slice(0, 20).map(safeName);
+}
+
 /** A visible, plain file name, whatever the computer sent. */
 export function safeName(name: string): string {
   const plain = (name.split(/[/\\]/).pop() ?? "")

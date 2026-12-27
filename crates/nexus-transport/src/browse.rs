@@ -3,7 +3,10 @@
 //! that is allowed is up to the computer that is asked. The files then come as
 //! an offer (`transfer`) with the key that the question named, so nobody has to agree again.
 use super::{Error, Result};
-use nexus_core::{change::on_a_disk as absolute, Power};
+use nexus_core::{
+    change::{hidden, on_a_disk as absolute},
+    Power,
+};
 use prost::{Message, Oneof};
 use quinn::{Connection, RecvStream};
 use std::{
@@ -41,12 +44,13 @@ pub const MOST_FOUND: usize = 200;
 /// How long a message or what is searched for may be, in characters.
 pub const LONGEST_MESSAGE: usize = 4_000;
 const LONGEST_SEARCH: usize = 200;
+const MOST_PROGRAMS: usize = 500;
 
 #[derive(Clone, PartialEq, Message)]
 struct Ask {
     #[prost(bytes = "vec", tag = "1")]
     id: Vec<u8>,
-    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10")]
+    #[prost(oneof = "Question", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11")]
     question: Option<Question>,
 }
 #[derive(Clone, PartialEq, Oneof)]
@@ -75,6 +79,38 @@ enum Question {
     /// How busy it is. Always true.
     #[prost(bool, tag = "10")]
     Health(bool),
+    /// Which programs are open, or to close one.
+    #[prost(message, tag = "11")]
+    Programs(Close),
+}
+/// The program that should close. Without a number, none.
+#[derive(Clone, PartialEq, Message)]
+pub struct Close {
+    #[prost(uint32, tag = "1")]
+    pub id: u32,
+    /// Has to fit, because another program may have that number by now.
+    #[prost(string, tag = "2")]
+    pub name: String,
+    /// At once, without asking about unsaved work.
+    #[prost(bool, tag = "3")]
+    pub force: bool,
+}
+/// A program that is open, and what it takes with its helpers.
+#[derive(Clone, PartialEq, Message)]
+pub struct Program {
+    #[prost(uint32, tag = "1")]
+    pub id: u32,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    /// In percent, of all processors.
+    #[prost(uint32, tag = "3")]
+    pub processor: u32,
+    /// In bytes.
+    #[prost(uint64, tag = "4")]
+    pub memory: u64,
+    /// It does not answer the system there. A Mac does not say so.
+    #[prost(bool, tag = "5")]
+    pub stuck: bool,
 }
 #[derive(Clone, PartialEq, Message)]
 struct Edit {
@@ -250,6 +286,8 @@ struct Tell {
     peek: Option<Peek>,
     #[prost(message, optional, tag = "4")]
     health: Option<Health>,
+    #[prost(message, repeated, tag = "5")]
+    programs: Vec<Program>,
 }
 
 /// What one computer can tell another to do.
@@ -281,7 +319,7 @@ impl Order {
 }
 
 /// How this computer answers.
-pub struct Answers<A, L, S, G, F, K, C, P, M, H> {
+pub struct Answers<A, L, S, G, F, K, C, P, M, H, O> {
     /// Says why the other computer may not ask.
     pub allowed: A,
     /// It looks into a folder now.
@@ -300,6 +338,8 @@ pub struct Answers<A, L, S, G, F, K, C, P, M, H> {
     pub message: M,
     /// How busy this computer is. It decides itself who may know, and may take a moment.
     pub health: H,
+    /// Which programs are open, or none after one was told to close. It may take a moment.
+    pub programs: O,
 }
 /// What someone wrote, as it can be shown. Nothing if nothing is left of it.
 fn readable(text: &str) -> Option<String> {
@@ -458,6 +498,27 @@ impl Browsing {
         Ok(health)
     }
 
+    /// Which programs are open over there.
+    pub async fn programs(&self, connection: &Connection) -> Said<Vec<Program>> {
+        let question = Question::Programs(Close::default());
+        let told = self.ask_all(connection, question).await.map_err(newer)?;
+        let mut all = told.programs;
+        all.truncate(MOST_PROGRAMS);
+        for one in &mut all {
+            one.processor = one.processor.min(100);
+            one.name.retain(|c| !c.is_control() && !turns(c));
+        }
+        Ok(all)
+    }
+    /// Asks a program over there to close, or ends it at once.
+    pub async fn close(&self, connection: &Connection, close: Close) -> Said<()> {
+        if close.id == 0 {
+            return Err("that program is not open any more".into());
+        }
+        let done = self.ask(connection, Question::Programs(close)).await;
+        done.map(drop).map_err(newer)
+    }
+
     /// Asks for files. They come as an offer with this key.
     pub async fn want(&self, connection: &Connection, wanted: Wanted) -> Said<()> {
         self.ask(connection, Question::Files(wanted))
@@ -532,6 +593,7 @@ impl Browsing {
             impl FnOnce(Order) -> Said<()>,
             impl FnOnce(String) -> Said<()>,
             impl FnOnce() -> Said<Health> + Send + 'static,
+            impl FnOnce(Option<Close>) -> Said<Vec<Program>> + Send + 'static,
         >,
     ) -> Result<()> {
         let Answers {
@@ -545,6 +607,7 @@ impl Browsing {
             obey,
             message,
             health,
+            programs,
         } = answers;
         if kind == TELLS {
             let mut id = vec![0; 16];
@@ -587,6 +650,7 @@ impl Browsing {
             return timeout(PATIENCE, say(connection, TELLS, &ask.id, &tell)).await?;
         }
         let mut seen = None;
+        let mut running = Vec::new();
         let work = async {
             allowed()?;
             let Ok(turn) = self.0.looking.clone().try_acquire_owned() else {
@@ -611,11 +675,11 @@ impl Browsing {
                     looked();
                     let searching = tokio::task::spawn_blocking(move || {
                         let _turn = turn;
-                        let from = match sought.folder.as_str() {
-                            "" => start().into_iter().map(|(_, path)| path).collect(),
-                            folder => vec![absolute(folder)?],
+                        let folder = match sought.folder.as_str() {
+                            "" => None,
+                            folder => Some(absolute(folder)?),
                         };
-                        search(from, &sought.words, Instant::now() + SEARCH)
+                        search_here(folder.as_deref(), &sought.words, start, || false)
                     });
                     let found = searching.await.map_err(|error| error.to_string())?;
                     found.map(Some)
@@ -663,6 +727,14 @@ impl Browsing {
                     working.await.map_err(|error| error.to_string())??;
                     Ok(None)
                 }
+                Some(Question::Programs(close)) => {
+                    let working = tokio::task::spawn_blocking(move || {
+                        let _turn = turn;
+                        programs((close.id != 0).then_some(close))
+                    });
+                    running = working.await.map_err(|error| error.to_string())??;
+                    Ok(None)
+                }
                 Some(Question::Order(number)) => {
                     obey(Order::from_number(number).ok_or(UNKNOWN)?).map(|()| None)
                 }
@@ -680,6 +752,7 @@ impl Browsing {
                     listing,
                     peek: seen,
                     health: None,
+                    programs: running,
                 },
                 Err(failed) => Tell {
                     failed,
@@ -726,6 +799,22 @@ pub fn look_here(
     }
 }
 
+/// Files and folders here with these words in their names, in a folder or wherever one begins. It
+/// ends early once `stopped`.
+pub fn search_here(
+    folder: Option<&Path>,
+    words: &str,
+    start: impl FnOnce() -> Vec<(String, PathBuf)>,
+    stopped: impl Fn() -> bool,
+) -> Said<Listing> {
+    let from = match folder {
+        None => start().into_iter().map(|(_, path)| path).collect(),
+        Some(folder) => vec![folder.to_owned()],
+    };
+    let until = Instant::now() + SEARCH;
+    search(from, words, || stopped() || Instant::now() > until)
+}
+
 fn beginning(start: Vec<(String, PathBuf)>) -> Listing {
     let entry = |(name, path): (String, PathBuf)| {
         Some(Entry {
@@ -757,17 +846,6 @@ fn disks() -> Vec<(String, PathBuf)> {
     all
 }
 
-#[cfg(windows)]
-fn hidden(_: &str, about: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const HIDDEN: u32 = 2;
-    about.file_attributes() & HIDDEN != 0
-}
-#[cfg(not(windows))]
-fn hidden(name: &str, _: &std::fs::Metadata) -> bool {
-    name.starts_with('.')
-}
-
 /// Whether a search goes into this folder. Not where programs keep their things, which on a Mac
 /// would also make it ask about contacts, photos and more.
 fn searched(name: &str, about: &std::fs::Metadata) -> bool {
@@ -789,7 +867,7 @@ fn searched(name: &str, about: &std::fs::Metadata) -> bool {
 
 /// What has all the words in its name, in these folders and all inside, the nearest first. Follows
 /// no links, and leaves out what is hidden and what cannot be read.
-fn search(from: Vec<PathBuf>, words: &str, until: Instant) -> Said<Listing> {
+fn search(from: Vec<PathBuf>, words: &str, over: impl Fn() -> bool) -> Said<Listing> {
     let words = words.to_lowercase();
     let words: Vec<_> = words.split_whitespace().collect();
     if words.is_empty() {
@@ -809,7 +887,7 @@ fn search(from: Vec<PathBuf>, words: &str, until: Instant) -> Said<Listing> {
     let mut found = Listing::default();
     while let Some(folder) = next.pop_front() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if found.entries.len() == MOST_FOUND || Instant::now() > until {
+            if found.entries.len() == MOST_FOUND || over() {
                 found.more = true;
                 return Ok(found);
             }
@@ -934,9 +1012,8 @@ mod tests {
             // Round and round, if links were followed.
             std::os::unix::fs::symlink(&folder.0, folder.0.join("Trip/bill")).unwrap();
         }
-        let soon = Instant::now() + SEARCH;
         let names = |from: Vec<PathBuf>, words: &str| {
-            let found = search(from, words, soon).unwrap();
+            let found = search(from, words, || false).unwrap();
             assert!(!found.more);
             let names = found.entries.into_iter().map(|entry| entry.name);
             names.collect::<Vec<_>>()
@@ -949,9 +1026,9 @@ mod tests {
         for number in 0..=MOST_FOUND {
             std::fs::write(folder.0.join(format!("same {number}")), b"").unwrap();
         }
-        let found = search(vec![folder.0.clone()], "same", soon).unwrap();
+        let found = search(vec![folder.0.clone()], "same", || false).unwrap();
         assert!(found.more && found.entries.len() == MOST_FOUND);
-        let late = search(vec![folder.0.clone()], "same", Instant::now()).unwrap();
+        let late = search(vec![folder.0.clone()], "same", || true).unwrap();
         assert!(late.more && late.entries.is_empty());
     }
 
@@ -1055,6 +1132,16 @@ mod tests {
                                 ..Health::default()
                             })
                         },
+                        programs: |close: Option<Close>| match close {
+                            None => Ok(vec![Program {
+                                id: 7,
+                                name: "Notes".into(),
+                                processor: 300,
+                                ..Program::default()
+                            }]),
+                            Some(close) if close.id == 7 && close.name == "Notes" => Ok(Vec::new()),
+                            Some(_) => Err("that program is not open any more".into()),
+                        },
                     };
                     let done = browsing.arrived(&connection, kind[0], rx, answers);
                     done.await.unwrap();
@@ -1093,11 +1180,24 @@ mod tests {
         // Neither is how busy it is, and nonsense is put right.
         let health = here.health(&near).await.unwrap();
         assert_eq!((health.processor, health.memory_used), (100, 3));
+        let end = |id, name: &str| Close {
+            id,
+            name: name.into(),
+            force: false,
+        };
+        assert!(here.programs(&near).await.is_err());
+        assert!(here.close(&near, end(7, "Notes")).await.is_err());
         let long = "x".repeat(LONGEST_MESSAGE + 1);
         assert!(here.write(&near, &long).await.is_err());
         assert_eq!(written.lock().unwrap().len(), 1);
 
         open.store(true, Ordering::SeqCst);
+        let programs = here.programs(&near).await.unwrap();
+        assert_eq!((&*programs[0].name, programs[0].processor), ("Notes", 100));
+        here.close(&near, end(7, "Notes")).await.unwrap();
+        for wrong in [end(7, "Mail"), end(0, "Notes")] {
+            assert!(here.close(&near, wrong).await.is_err());
+        }
         let found = here.search(&near, "", " TXT b").await.unwrap();
         assert_eq!(found.entries.len(), 1);
         assert_eq!(

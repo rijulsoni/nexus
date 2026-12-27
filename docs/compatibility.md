@@ -25,6 +25,7 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 | Clipboard | Tested | Compiled |
 | Copied texts, typing a copied text, keys that open the screen | Tested in parts | Compiled |
 | How busy the other computer is | Tested | Compiled |
+| Seeing and closing its programs | The list is tested, closing a real one is not | Compiled |
 | Camera and microphone | Tested without a real device | Tested with a camera made for the test |
 | As a webcam in other programs | Needs OBS. Not tried | Windows 11 only. Its parts are tested |
 | As a microphone in other programs | Needs a virtual cable. Not tried | Needs a virtual cable. Not tried |

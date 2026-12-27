@@ -4,7 +4,10 @@
 use crate::{history, show, text, App, Reply};
 use nexus_core::history::{Names, What};
 use nexus_transport::{
-    browse::{Answers, Browsing, Change, Health, Listing, Order, Peek, Wanted, NOT_ALLOWED},
+    browse::{
+        Answers, Browsing, Change, Close, Health, Listing, Order, Peek, Program, Wanted,
+        NOT_ALLOWED,
+    },
     control::Connection,
     transfer::{
         Item, Offered, Parcel, Progress, Transfers, PATIENCE as BREAK, STOPPED, STOPPED_THERE,
@@ -364,6 +367,65 @@ fn health_here(_: &str) -> Reply<Health> {
     Err("this system does not say".into())
 }
 
+/// A program that is open on another computer.
+#[derive(Serialize)]
+pub struct Running {
+    id: u32,
+    name: String,
+    /// In percent, of all processors there.
+    processor: u32,
+    memory: u64,
+    stuck: bool,
+}
+#[tauri::command]
+pub async fn programs(app: State<'_, App>, fingerprint: String) -> Reply<Vec<Running>> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let found = app.files.browsing.programs(&connection).await?;
+    let running = |one: Program| Running {
+        id: one.id,
+        name: one.name,
+        processor: one.processor,
+        memory: one.memory,
+        stuck: one.stuck,
+    };
+    Ok(found.into_iter().map(running).collect())
+}
+/// Asks a program over there to close, or ends it at once.
+#[tauri::command]
+pub async fn program_close(
+    app: State<'_, App>,
+    fingerprint: String,
+    id: u32,
+    name: String,
+    force: bool,
+) -> Reply<()> {
+    let connection = app
+        .connection(&fingerprint)
+        .ok_or("Connect the computers first.")?;
+    let close = Close { id, name, force };
+    app.files.browsing.close(&connection, close).await
+}
+/// Tells another computer which programs are open here, or closes one for it.
+#[cfg(any(target_os = "macos", windows))]
+fn programs_here(handle: &AppHandle, peer: &str, close: Option<Close>) -> Reply<Vec<Program>> {
+    use nexus_platform::programs;
+    if let Some(Close { id, name, force }) = close {
+        programs::close(id, &name, force)?;
+        history::note(handle, peer, What::Closed(Names::new(vec![name])));
+        return Ok(Vec::new());
+    }
+    let program = |one: programs::Program| Program {
+        id: one.id,
+        name: one.name,
+        processor: one.processor.into(),
+        memory: one.memory,
+        stuck: one.stuck,
+    };
+    Ok(programs::programs().into_iter().map(program).collect())
+}
+
 impl From<Listing> for Folder {
     fn from(found: Listing) -> Self {
         let entries = found.entries.into_iter().map(|entry| Entry {
@@ -448,17 +510,32 @@ fn beginning(handle: &AppHandle) -> Vec<(String, PathBuf)> {
 /// The same for a phone, or what is in one of the folders.
 pub fn for_phone(handle: &AppHandle, folder: Option<&Path>) -> Reply<nexus_phone::Folder> {
     let found = nexus_transport::browse::look_here(folder, || beginning(handle))?;
+    Ok(on_phone(found))
+}
+/// What has these words in its name, for a phone. It ends early once `stopped`.
+pub fn found_for_phone(
+    handle: &AppHandle,
+    folder: Option<&Path>,
+    words: &str,
+    stopped: &dyn Fn() -> bool,
+) -> Reply<nexus_phone::Folder> {
+    let start = || beginning(handle);
+    let found = nexus_transport::browse::search_here(folder, words, start, stopped)?;
+    Ok(on_phone(found))
+}
+fn on_phone(found: Listing) -> nexus_phone::Folder {
     let entry = |entry: nexus_transport::browse::Entry| nexus_phone::Entry {
         name: entry.name,
         path: entry.path,
         folder: entry.folder,
         size: entry.size,
     };
-    Ok(nexus_phone::Folder {
+    nexus_phone::Folder {
         folder: found.folder,
         parent: found.parent,
         entries: found.entries.into_iter().map(entry).collect(),
-    })
+        more: found.more,
+    }
 }
 
 /// Shows another computer what is in a file here: a text, or else a small picture.
@@ -603,6 +680,10 @@ pub fn asked(
             health: {
                 let peer = peer.clone();
                 move || health_here(&peer)
+            },
+            programs: {
+                let (handle, peer) = (handle.clone(), peer.clone());
+                move |close| programs_here(&handle, &peer, close)
             },
         };
         let _ = browsing.arrived(&connection, kind, stream, answers).await;

@@ -83,6 +83,7 @@ fn look(place: Option<&Path>, home: &Path) -> Result<Folder, String> {
             folder: String::new(),
             parent: String::new(),
             entries: vec![entry("Downloads".into(), home, true, 0)],
+            more: false,
         });
     };
     let mut entries = Vec::new();
@@ -100,7 +101,25 @@ fn look(place: Option<&Path>, home: &Path) -> Result<Folder, String> {
             .filter(|_| place != home)
             .map_or(String::new(), |up| up.to_string_lossy().into()),
         entries,
+        more: false,
     })
+}
+
+/// In that folder and all inside.
+fn find(place: Option<&Path>, words: &str, home: &Path) -> Result<Folder, String> {
+    let place = place.unwrap_or(home);
+    let mut found = look(Some(place), home)?;
+    let inside: Vec<_> = found.entries.iter().filter(|one| one.folder).collect();
+    let mut deeper = Vec::new();
+    for folder in inside {
+        deeper.extend(find(Some(Path::new(&folder.path)), words, home)?.entries);
+    }
+    let words = words.to_lowercase();
+    found
+        .entries
+        .retain(|one| one.name.to_lowercase().contains(&words));
+    found.entries.extend(deeper);
+    Ok(found)
 }
 
 #[tokio::main(flavor = "multi_thread")]
@@ -119,6 +138,10 @@ async fn main() {
         look: {
             let folder = folder.clone();
             Arc::new(move |place| look(place, &folder))
+        },
+        find: {
+            let folder = folder.clone();
+            Arc::new(move |place, words, _| find(place, words, &folder))
         },
         tell: Box::new(|_, _| {}),
     };

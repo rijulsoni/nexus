@@ -26,7 +26,7 @@ import { Media } from "./Media";
 import { Screen, type ScreenHandle } from "./Screen";
 import { Slides } from "./Slides";
 import { felt, Pad } from "./Pad";
-import { Link, type Item, type Key, type Listing, type Message, type State, type Target } from "./link";
+import { Link, type Found, type Item, type Key, type Listing, type Message, type State, type Target } from "./link";
 import { randomSecret } from "./random";
 import { Button, color } from "./theme";
 import { edits } from "./typing";
@@ -65,7 +65,9 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   /** The computer's folders. They stay as they were when closed and opened again. */
   const [browsing, setBrowsing] = useState(false);
   const [listing, setListing] = useState<Listing>();
-  const [looking, setLooking] = useState(false);
+  /** Instead of the folder, once something was searched. */
+  const [found, setFound] = useState<Found>();
+  const [looking, setLooking] = useState<"folder" | "search">();
   const [refused, setTrouble] = useState<string>();
   const [panel, setPanel] = useState<"media" | "slides" | "air">();
   /** The computer's screen instead of the trackpad. */
@@ -78,12 +80,15 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
   const [sending, setSending] = useState<{ title: string; part: number }>();
   const stopSending = useRef(false);
   const [receiving, setReceiving] = useState<{ title: string; part: number }>();
+  /** Between two files that belong together. */
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [arrivals, setArrivals] = useState<Arrival[]>([]);
   const [saving, setSaving] = useState(false);
   const link = useRef<Link>(null);
   const leave = useRef(onLeave);
   leave.current = onLeave;
   const ready = state.kind === "ready";
+  const able = state.kind === "ready" && state.find;
 
   const forget = () => {
     // A draft that waits for Send stays until it is sent.
@@ -118,9 +123,14 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       (reply) => {
         if (reply.t === "error") return setNote(reply.s);
         if (reply.t === "apps") return setApps(reply.names);
+        if (reply.t === "found") {
+          setLooking(undefined);
+          return setFound(reply);
+        }
         if (reply.t === "folder") {
-          setLooking(false);
+          setLooking(undefined);
           setTrouble(undefined);
+          setFound(undefined);
           return setListing((now) =>
             reply.from && now?.folder === reply.folder && now.entries.length === reply.from
               ? { ...reply, entries: [...now.entries, ...reply.entries] }
@@ -128,7 +138,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           );
         }
         if (reply.t === "nofolder") {
-          setLooking(false);
+          setLooking(undefined);
           return setTrouble(`${reply.s[0].toUpperCase()}${reply.s.slice(1).replace(/\.$/, "")}.`);
         }
         if (reply.t === "screen") return screen.current?.begin(reply.k);
@@ -138,10 +148,12 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           () => setNote("Couldn’t copy to this phone."),
         );
       },
-      async (title, size) => {
+      async (name, size, { within, left }) => {
+        const title = left ? `${name} (${left} more)` : name;
+        clearTimeout(pause.current);
         setReceiving({ title, part: 0 });
         try {
-          const sink = await receive(title, size, (arrival) =>
+          const sink = await receive(name, size, within, (arrival) =>
             setArrivals((now) => [...now, arrival]),
           );
           let received = 0;
@@ -156,7 +168,9 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
             },
             finish: async () => {
               await sink.finish();
-              setReceiving(undefined);
+              // The next one follows at once, unless the computer cannot read it.
+              if (left) pause.current = setTimeout(() => setReceiving(undefined), 3000);
+              else setReceiving(undefined);
             },
             cancel: () => {
               setReceiving(undefined);
@@ -166,7 +180,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         } catch (reason) {
           setReceiving(undefined);
           if (__DEV__) console.log("[receive] failed:", reason);
-          setNote(`Couldn’t take ${title}.`);
+          setNote(`Couldn’t take ${name}.`);
           throw reason;
         }
       },
@@ -205,13 +219,17 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       return true;
     });
     return () => back.remove();
-  }, [more, typing, panel, choosing, browsing, listing, looking, watching, wide]);
+  }, [more, typing, panel, choosing, browsing, listing, found, looking, watching, wide]);
 
   // Text from before a dropped connection may or may not have arrived.
   useEffect(() => {
     if (!ready) forget();
     // The answer went with the connection.
-    setLooking(false);
+    setLooking(undefined);
+    if (!ready) {
+      clearTimeout(pause.current);
+      setReceiving(undefined);
+    }
   }, [ready]);
 
   useEffect(() => {
@@ -321,19 +339,27 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
 
   /** Asks for a folder. The one that is shown stays until the answer. */
   function lookInto(p: string, n = "", from = 0) {
-    if (looking) return;
+    // The computer stops a search by itself then.
+    if (looking === "folder") return;
     setTrouble(undefined);
-    setLooking(send({ t: "look", p, n, from }));
+    setLooking(send({ t: "look", p, n, from }) ? "folder" : undefined);
+  }
+  function find(s: string) {
+    if (looking === "folder") return;
+    setTrouble(undefined);
+    setLooking(send({ t: "find", p: found ? found.folder : (listing?.folder ?? ""), s }) ? "search" : undefined);
   }
   function up() {
-    if (listing?.folder) lookInto(listing.parent);
+    // Back from a search to the folder that it began in.
+    if (found) setFound(undefined);
+    else if (listing?.folder) lookInto(listing.parent);
     else setBrowsing(false);
   }
-  function take(folder: string, file: Item) {
-    if (receiving) return setTrouble("Wait for the last file to arrive.");
-    if (!send({ t: "take", p: file.p ?? folder, n: file.p ? "" : file.n })) return;
+  function take(folder: string, items: Item[]) {
+    if (receiving && !able) return setTrouble("Wait for the last file to arrive.");
+    for (const { p, n } of items) if (!send({ t: "take", p: p ?? folder, n: p ? "" : n })) return;
     setBrowsing(false);
-    setNote(`Getting ${file.n}…`);
+    setNote(items.length > 1 ? "Getting them…" : `Getting ${items[0].n}…`);
   }
 
   function choose(what: Choice) {
@@ -342,7 +368,8 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
       if (state.kind === "ready" && !state.files)
         return setNote("Update NEXUS on the computer to see its files.");
       setBrowsing(true);
-      // Again where it was, because files come and go.
+      // What was found stays. A folder is asked for again, because files come and go.
+      if (found) return;
       return lookInto(listing?.folder ?? "");
     }
     if (what === "screen") {
@@ -465,7 +492,11 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
               accessibilityRole="button"
               accessibilityLabel="Stop receiving"
               hitSlop={8}
-              onPress={() => link.current?.refuseFile()}
+              onPress={() => {
+                // The others first, so that none of them begins.
+                if (able) send({ t: "untake" });
+                link.current?.refuseFile();
+              }}
               style={({ pressed }) => [styles.leave, pressed && styles.pressed]}
             >
               <Icon name="close" size={20} tint={color.soft} />
@@ -616,8 +647,12 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
         <Folders
           shown={listing}
           trouble={refused}
-          waiting={looking}
+          found={found}
+          waiting={Boolean(looking)}
+          searching={looking === "search"}
           ready={ready}
+          able={able}
+          onFind={find}
           insets={insets}
           onLook={lookInto}
           onMore={() => listing && lookInto(listing.folder, "", listing.entries.length)}

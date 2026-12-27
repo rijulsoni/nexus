@@ -3,6 +3,7 @@ import { api, type Label, type Permission, type Same, type Timing } from "./api"
 import { HealthLine } from "./Health";
 import { ControlPermission } from "./ControlDialogs";
 import { PowerLine } from "./PowerLine";
+import { ProgramsLine } from "./Programs";
 import { SameLine } from "./SameFolder";
 import { SpeedTest } from "./SpeedTest";
 import { ErrorNote, Fingerprint, Modal, Switch } from "./ui";
@@ -105,6 +106,7 @@ export function DeviceDialog(props: {
         </label>
       </div>
       {props.controllable && props.connected && <HealthLine peer={fingerprint} />}
+      {props.controllable && props.connected && <ProgramsLine peer={fingerprint} name={label.name || "that computer"} />}
       {props.controllable && props.connected ? <SpeedTest peer={fingerprint} /> : <div className="line">
         <span className="stack">
           <strong>Connection speed</strong>

@@ -169,10 +169,18 @@ pub enum FromPhone {
         n: String,
         from: u32,
     },
-    /// Send the file `n` of the folder `p`.
+    /// Send the file `n` of the folder `p`, or all files in it if it is a folder.
     Take {
         p: String,
         n: String,
+    },
+    /// Send no more of what was asked for, after the file that is on its way.
+    Untake,
+    /// Files and folders with the words `s` in their names, in the folder `p` and all inside, or
+    /// wherever one can begin if it is empty.
+    Find {
+        p: String,
+        s: String,
     },
 }
 
@@ -187,6 +195,7 @@ impl FromPhone {
             Self::Launch { name } => name.len() <= 512,
             Self::File { name, .. } => name.len() <= 1024,
             Self::Look { p, n, .. } | Self::Take { p, n } => p.len() + n.len() <= MAX_TEXT,
+            Self::Find { p, s } => p.len() <= MAX_TEXT && s.len() <= 1024,
             _ => true,
         }
     }
@@ -203,6 +212,8 @@ enum ToPhone {
         power: bool,
         /// It knows `Look` and `Take`.
         files: bool,
+        /// It knows `Find` and `Untake`, and takes whole folders in `Take`.
+        find: bool,
     },
     Pong,
     Clip {
@@ -231,6 +242,12 @@ enum ToPhone {
         id: u32,
         name: String,
         size: u64,
+        /// The folders that it belongs into, if a whole one was asked for, with `/` between them.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        within: String,
+        /// How many more files wait behind it.
+        #[serde(skip_serializing_if = "is_none")]
+        left: usize,
     },
     /// Give up on file `id`.
     FileStop {
@@ -255,4 +272,14 @@ enum ToPhone {
     NoFolder {
         s: String,
     },
+    /// The answer to `Find`. `more` if there may be others.
+    Found {
+        folder: String,
+        words: String,
+        entries: Vec<Item>,
+        more: bool,
+    },
+}
+fn is_none(count: &usize) -> bool {
+    *count == 0
 }

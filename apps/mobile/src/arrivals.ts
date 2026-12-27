@@ -1,10 +1,10 @@
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import type { Sink } from "./link";
-import { safeName } from "./names";
+import { safeFolders, safeName } from "./names";
 
 /** A file from the computer. It stays inside the app until the user saves or opens it. */
-export type Arrival = { name: string; uri: string };
+export type Arrival = { name: string; uri: string; /** The folders that it belongs into. */ within: string[] };
 
 /** Steps shown in the `npm start` terminal, to find where a phone fails. Never names or contents. */
 const step = (what: string) => {
@@ -31,14 +31,16 @@ function newFile(name: string): File {
 export async function receive(
   given: string,
   size: number,
+  folders: string,
   onDone: (arrival: Arrival) => void,
 ): Promise<Sink> {
   const name = safeName(given);
+  const within = safeFolders(folders);
   if (Platform.OS === "web") {
     const pieces: Uint8Array<ArrayBuffer>[] = [];
     return {
       write: async (piece) => void pieces.push(piece),
-      finish: async () => onDone({ name, uri: URL.createObjectURL(new Blob(pieces)) }),
+      finish: async () => onDone({ name, within, uri: URL.createObjectURL(new Blob(pieces)) }),
       cancel: () => {},
     };
   }
@@ -58,7 +60,7 @@ export async function receive(
     finish: async () => {
       handle.close();
       step("closed");
-      onDone({ name, uri: file.uri });
+      onDone({ name, within, uri: file.uri });
     },
     cancel: () => {
       step("cancelled");
@@ -93,7 +95,18 @@ export async function saveArrivals(files: Arrival[]): Promise<boolean> {
     }
   }
   try {
-    for (const { name, uri } of files) await copy(new File(uri), name, chosen);
+    // Made once, because Android would make another one with a number for each file.
+    const made = new Map<string, Directory>([["", chosen]]);
+    for (const { name, uri, within } of files) {
+      let folder = chosen;
+      let path = "";
+      for (const part of within) {
+        path += `/${part}`;
+        folder = made.get(path) ?? folder.createDirectory(part);
+        made.set(path, folder);
+      }
+      await copy(new File(uri), name, folder);
+    }
     step("saved");
   } catch (reason) {
     // The folder may be gone or read-only, so ask again next time.

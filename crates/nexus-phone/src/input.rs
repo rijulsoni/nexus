@@ -314,6 +314,8 @@ impl Control for System {
             | FromPhone::ScreenOff
             | FromPhone::Look { .. }
             | FromPhone::Take { .. }
+            | FromPhone::Untake
+            | FromPhone::Find { .. }
             | FromPhone::File { .. }
             | FromPhone::FileStop
             | FromPhone::Got { .. }

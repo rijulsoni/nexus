@@ -36,7 +36,7 @@ export type Past = {
   peer: string;
   /** What it was called then. */
   name: string;
-  kind: "connected" | "disconnected" | "watching" | "seeing" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid" | "made" | "renamed" | "trashed";
+  kind: "connected" | "disconnected" | "watching" | "seeing" | "controlling" | "ended" | "unwatched" | "looked" | "took" | "sent" | "got" | "locked" | "slept" | "restarted" | "hid" | "made" | "renamed" | "trashed" | "closed";
   /** Of files, and there may be more than are named. */
   names?: string[];
   count?: number;
@@ -157,6 +157,8 @@ export const KEYS = [
 ] as const;
 /** In bytes apart from the first, which is a percentage. What is not known is 0. */
 export type Health = { processor: number; memory_used: number; memory: number; disk_free: number; disk: number };
+/** Open on another computer. `processor` is in percent of all there, and `stuck` is only known of a PC. */
+export type Program = { id: number; name: string; processor: number; memory: number; stuck: boolean };
 /** `text` is how it begins, and there may be more of it. */
 export type Copy = { id: number; text: string; more: boolean };
 /** Something that a computer does later. `peer` is null for this one, and `left`, in seconds, when it waits for files. */
@@ -286,6 +288,8 @@ export const api = {
   /** Lock a connected computer, put it to sleep or restart it. */
   powerAsk: (fingerprint: string, what: Power) => call<void>("power_ask", { fingerprint, what }),
   /** How busy a connected computer is. Takes about a second. */
+  programs: (fingerprint: string) => call<Program[]>("programs", { fingerprint }),
+  programClose: (fingerprint: string, id: number, name: string, force: boolean) => call<void>("program_close", { fingerprint, id, name, force }),
   health: (fingerprint: string) => call<Health>("health", { fingerprint }),
   laterStatus: () => call<Later[]>("later_status"),
   /** In so many seconds, or null for when the files that are on their way have arrived. */

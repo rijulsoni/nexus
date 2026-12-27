@@ -99,6 +99,8 @@ After any of them someone has to be there to unlock it. **Wake** wakes a sleepin
 
 **How busy it is** in the details of a connected computer shows its processor, its memory and the free space on its disk.
 
+**Programs** below it lists what is open there and what each takes. **Close** asks a program to close, and it may ask there about unsaved work. **Force…** ends it at once, and what is not saved is lost. A PC also says which ones do not respond. The Explorer, the Finder and NEXUS itself are left out, and so is what runs without a window. The other computer has to allow **It may use this computer without asking**.
+
 The list of computers shows the battery of a connected laptop. While you look at its screen, a warning appears at 20% and below if it is not plugged in.
 
 **Notifications** in **Settings** tells you when another device connects, sees or uses this computer, or writes to you, while NEXUS is not in front. macOS asks once whether NEXUS may do that.
@@ -114,6 +116,9 @@ The list of computers shows the battery of a connected laptop. While you look at
 Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app on the phone. The [README](../README.md#phone-app) says how to start that app. Both must be on the same Wi-Fi.
 
 **More**, then **Files on the computer** shows its folders. Tap a file to get it. Then **Open** or **Save** it.
+
+- **Search by name** looks in the folder that is shown and all inside it, or in all the usual folders at the beginning.
+- **Select** takes several files and whole folders at once, up to 1,000 files in a folder. On Android, **Save all** makes the same folders on the phone. An iPhone gets the files without them.
 
 ## When something does not work
 

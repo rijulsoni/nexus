@@ -143,6 +143,11 @@ async function draw(onPicture: (message: Uint8Array) => Promise<boolean>, height
 let prefs = { notify: true, idle: 0, copies: there.has("copies"), shortcut: 0 };
 let plans: { id: number; peer: unknown; what: unknown; left: number | null; failed: string | null }[] = [];
 // ?copies keeps them already.
+let running = [
+  { id: 11, name: "Google Chrome", processor: 31, memory: 2.4 * 1024 ** 3, stuck: false },
+  { id: 12, name: "Word", processor: 0, memory: 412 * 1024 ** 2, stuck: false },
+  { id: 13, name: "Photos of the family, sorted by a program with a long name", processor: 4, memory: 180 * 1024 ** 2, stuck: true },
+];
 let copied = ["https://example.com/plan?id=7", "Flat 4, 12 Long Street\nSample Town", "x".repeat(300)].map((text, id) => ({ id, text, more: text.length === 300 }));
 let typing: ReturnType<typeof setTimeout> | undefined;
 // Sample messages. ?message opens with one, and the other side answers everything.
@@ -421,6 +426,18 @@ export async function call(command: string, args: Record<string, unknown> = {}):
       if (words === "nothing") return { folder: "", parent: "", more: false, entries: [] };
       const at = ["/Users/sam/Documents/Invoices 2026", "/Users/sam/Desktop"];
       return { folder: "", parent: "", more: words === "many", entries: [{ name: `${words} May`, path: `${at[0]}/${words} May`, folder: true, size: 0, changed: 1766400000 }, ...at.map((folder, index) => ({ name: `${words} ${index + 1}.pdf`, path: `${folder}/${words} ${index + 1}.pdf`, folder: false, size: 84_000, changed: 1766400000 }))] };
+    }
+    case "programs":
+      await wait(700);
+      if (there.has("forbidden")) throw "not allowed there";
+      if (there.get("version") === "silent") throw "that computer has an older version of NEXUS";
+      return running.map((one) => ({ ...one }));
+    case "program_close": {
+      const which = running.find((one) => one.id === args.id && one.name === args.name);
+      if (!which) throw "that program is not open any more";
+      // Word asks about unsaved work first.
+      if (args.force || which.name !== "Word") running = running.filter((one) => one !== which);
+      return;
     }
     case "health":
       await wait(700);

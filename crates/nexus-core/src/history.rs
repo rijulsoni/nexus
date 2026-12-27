@@ -44,6 +44,8 @@ pub enum What {
     Made(Names),
     Renamed(Names),
     Trashed(Names),
+    /// It closed programs here.
+    Closed(Names),
     Locked,
     Slept,
     Restarted,

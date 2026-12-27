@@ -42,6 +42,8 @@ mod pc;
 #[cfg(any(target_os = "macos", windows))]
 pub mod power;
 #[cfg(any(target_os = "macos", windows))]
+pub mod programs;
+#[cfg(any(target_os = "macos", windows))]
 mod reader;
 #[cfg(any(target_os = "macos", windows))]
 mod sound;
