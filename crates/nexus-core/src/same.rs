@@ -344,8 +344,14 @@ impl Same {
         let missing: BTreeSet<_> = {
             let here = |path: &&String| scan.files.contains_key(*path) || scan.busy.contains(*path);
             let both = self.saved.both.keys().filter(|path| !here(path));
+            // Most disks of a Mac or a PC find a file under its old name after only the case of a
+            // letter in it changed.
+            let names = scan.files.keys().chain(&scan.busy);
+            let names: BTreeSet<_> = names.map(|path| path.to_lowercase()).collect();
             // It may be there as something else, such as a link.
-            let absent = both.filter(|path| is_absent(&self.place(path)));
+            let absent = both.filter(|path| {
+                names.contains(&path.to_lowercase()) || is_absent(&self.place(path))
+            });
             absent.cloned().collect()
         };
         // Programs that save a file may take it away for a moment.
@@ -799,6 +805,21 @@ mod tests {
         b.write("deep/er/two.txt", "2", 50);
         settle(&mut a, &mut b);
         assert_eq!(a.all().len(), 3);
+    }
+
+    #[test]
+    fn a_name_that_only_changes_its_case_goes_over_as_well() {
+        let (mut a, mut b) = two("case");
+        a.write("Bill.txt", "1", 100);
+        a.write("Docs/one.txt", "2", 100);
+        a.write("other.txt", "3", 100);
+        settle(&mut a, &mut b);
+        fs::rename(a.at("Bill.txt"), a.at("bill.txt")).unwrap();
+        fs::rename(a.at("Docs"), a.at("docs")).unwrap();
+        settle(&mut a, &mut b);
+        assert_eq!(b.all(), ["bill.txt=1", "docs/one.txt=2", "other.txt=3"]);
+        assert_eq!(b.kept(), ["Bill.txt=1", "Docs/one.txt=2"]);
+        assert!(a.kept().is_empty());
     }
 
     #[test]
