@@ -117,6 +117,13 @@ Choose **Phone**, then **Connect a phone**, and scan the code with the NEXUS app
 
 **More**, then **Files on the computer** shows its folders. Tap a file to get it. Then **Open** or **Save** it.
 
+**More**, then **Computer screen** shows the screen to touch.
+
+- The speaker button plays the computer’s sound on the phone. It is off at first, and the computer itself goes on playing too.
+- With several displays, the button with two screens goes to the next one.
+
+In the computer’s folders:
+
 - **Search by name** looks in the folder that is shown and all inside it, or in all the usual folders at the beginning.
 - **Select** takes several files and whole folders at once, up to 1,000 files in a folder. On Android, **Save all** makes the same folders on the phone. An iPhone gets the files without them.
 

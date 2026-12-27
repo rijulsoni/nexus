@@ -141,7 +141,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           setLooking(undefined);
           return setTrouble(`${reply.s[0].toUpperCase()}${reply.s.slice(1).replace(/\.$/, "")}.`);
         }
-        if (reply.t === "screen") return screen.current?.begin(reply.k);
+        if (reply.t === "screen") return screen.current?.begin(reply.k, reply.n ?? 1);
         if (reply.t === "screenoff") return look(false, reply.s);
         Clipboard.setStringAsync(reply.s).then(
           () => setNote("Copied the computer’s text to this phone."),
@@ -443,6 +443,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
           <Screen
             ref={screen}
             ready={ready}
+            able={state.kind === "ready" && state.hear}
             wide={wide}
             send={touched}
             onWide={setWide}
@@ -451,6 +452,7 @@ export function Control(props: { target: Target; onLeave: (reason?: string) => v
               setTyping(true);
             }}
             onClose={(why) => look(false, why)}
+            onNote={setNote}
           >
             {toast}
           </Screen>

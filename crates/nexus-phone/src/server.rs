@@ -618,6 +618,7 @@ async fn converse(
         power: true,
         files: true,
         find: true,
+        hear: true,
     };
     send(socket, noise, &hello).await?;
     let watching = |on| {
@@ -702,16 +703,17 @@ async fn converse(
                 None
             }
             FromPhone::Ping => Some(ToPhone::Pong),
-            FromPhone::Screen { w, h } => {
+            FromPhone::Screen { w, h, d } => {
                 // The one before must be gone first.
                 drop(showing.take());
                 let begun = (context.computer.show)().and_then(Showing::new);
                 watching(begun.is_ok());
                 Some(match begun {
                     Ok((begun, k)) => {
-                        begun.resize(w, h);
+                        begun.resize(w, h, d);
+                        let n = begun.displays();
                         showing = Some(begun);
-                        ToPhone::Screen { k }
+                        ToPhone::Screen { k, n }
                     }
                     Err(s) => ToPhone::ScreenOff { s },
                 })
@@ -724,8 +726,12 @@ async fn converse(
                 }
                 done.err().map(|s| ToPhone::Error { s })
             }
-            FromPhone::Room { w, h } => {
-                showing.iter().for_each(|showing| showing.resize(w, h));
+            FromPhone::Room { w, h, d } => {
+                showing.iter().for_each(|showing| showing.resize(w, h, d));
+                None
+            }
+            FromPhone::Hear { on } => {
+                showing.iter_mut().for_each(|showing| showing.hear(on));
                 None
             }
             FromPhone::Seen => {
@@ -967,7 +973,7 @@ mod tests {
         let mut phone = Phone::dial(&url, &secret).await?;
         assert_eq!(
             phone.hear().await?,
-            r#"{"t":"hello","name":"Mac","screen":true,"power":true,"files":true,"find":true}"#
+            r#"{"t":"hello","name":"Mac","screen":true,"power":true,"files":true,"find":true,"hear":true}"#
         );
         assert_eq!(remote.phone().as_deref(), Some("Pixel"));
         phone.say(r#"{"t":"hold","on":true}"#).await?;
@@ -1091,7 +1097,9 @@ mod tests {
             gives.lock().unwrap().push(give);
             Ok(View {
                 pictures,
-                resize: Box::new(|_, _| {}),
+                sounds: mpsc::channel(1).1,
+                displays: 1,
+                resize: Box::new(|_, _, _| {}),
                 quality: Box::new(|_| {}),
             })
         };
@@ -1341,14 +1349,21 @@ mod tests {
 
         let log = Log::default();
         let (rooms, gives) = (log.clone(), Arc::new(Mutex::new(Vec::new())));
-        let given = gives.clone();
+        let plays = Arc::new(Mutex::new(Vec::new()));
+        let (given, played) = (gives.clone(), plays.clone());
         let show = move || {
             let (give, pictures) = mpsc::channel(8);
             given.lock().unwrap().push(give);
+            let (play, sounds) = mpsc::channel(8);
+            played.lock().unwrap().push(play);
             let rooms = rooms.clone();
             Ok(View {
                 pictures,
-                resize: Box::new(move |w, h| rooms.lock().unwrap().push(format!("{w} {h}"))),
+                sounds,
+                displays: 2,
+                resize: Box::new(move |w, h, d| {
+                    rooms.lock().unwrap().push(format!("{w} {h} on {d}"));
+                }),
                 quality: Box::new(|_| {}),
             })
         };
@@ -1360,7 +1375,7 @@ mod tests {
         phone.hear().await?;
         phone.say(r#"{"t":"screen","w":1080,"h":1920}"#).await?;
         let answer: serde_json::Value = serde_json::from_str(&phone.hear().await?)?;
-        assert!(answer["t"] == "screen" && remote.watching());
+        assert!(answer["t"] == "screen" && answer["n"] == 2 && remote.watching());
         let key: [u8; 32] = STANDARD
             .decode(answer["k"].as_str().unwrap())?
             .try_into()
@@ -1397,16 +1412,38 @@ mod tests {
         // The fourth waits until one was taken, while everything else goes on.
         let more = timeout(Duration::from_millis(100), phone.socket.next()).await;
         assert!(more.is_err());
+        // Nobody asked for this sound.
+        let play = plays.lock().unwrap()[0].clone();
+        play.send(vec![1; 4]).await?;
         phone.say(r#"{"t":"point","x":0.5,"y":1}"#).await?;
-        phone.say(r#"{"t":"room","w":1920,"h":1080}"#).await?;
+        phone.say(r#"{"t":"room","w":1920,"h":1080,"d":1}"#).await?;
+        phone.say(r#"{"t":"point","x":0.5,"y":1,"d":1}"#).await?;
         phone.say(r#"{"t":"ping"}"#).await?;
         assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
+        // Sound does not wait for pictures to be taken.
+        phone.say(r#"{"t":"hear","on":true}"#).await?;
+        phone.say(r#"{"t":"ping"}"#).await?;
+        assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
+        play.send(vec![2; 4]).await?;
+        let Some(Ok(Message::Text(text))) = phone.socket.next().await else {
+            panic!("no sound");
+        };
+        assert_eq!(open(&text), [4, 2, 2, 2, 2]);
+        phone.say(r#"{"t":"hear","on":false}"#).await?;
+        phone.say(r#"{"t":"ping"}"#).await?;
+        assert_eq!(phone.hear().await?, r#"{"t":"pong"}"#);
+        play.send(vec![3; 4]).await?;
         phone.say(r#"{"t":"seen"}"#).await?;
         let Some(Ok(Message::Text(text))) = phone.socket.next().await else {
             panic!("no picture");
         };
         assert_eq!(open(&text), [2, 7]);
-        let said = ["1080 1920", "Point { x: 0.5, y: 1.0 }", "1920 1080"];
+        let said = [
+            "1080 1920 on 0",
+            "Point { x: 0.5, y: 1.0, d: 0 }",
+            "1920 1080 on 1",
+            "Point { x: 0.5, y: 1.0, d: 1 }",
+        ];
         assert_eq!(*log.lock().unwrap(), said);
         // Looking away, leaving and a reason from the computer all end it.
         phone.say(r#"{"t":"screenoff"}"#).await?;
@@ -1425,6 +1462,17 @@ mod tests {
         let give = gives.lock().unwrap()[2].clone();
         drop(phone);
         eventually(|| give.is_closed() && !remote.watching()).await;
+        // The number that adds a display is not for phones.
+        for bad in [
+            r#"{"t":"screen","w":1080,"h":1920,"d":255}"#,
+            r#"{"t":"room","w":1080,"h":1920,"d":255}"#,
+            r#"{"t":"point","x":0,"y":0,"d":255}"#,
+        ] {
+            let mut phone = Phone::dial(&url, &secret).await?;
+            phone.hear().await?;
+            phone.say(bad).await?;
+            assert!(phone.hear().await.is_err());
+        }
         Ok(())
     }
 }

@@ -63,9 +63,30 @@ fn show() -> Result<View, String> {
             }
         }
     });
+    // A tone, in pieces of 20 milliseconds.
+    let (play, sounds) = mpsc::channel(8);
+    std::thread::spawn(move || {
+        let mut at = 0u32;
+        let begun = std::time::Instant::now();
+        loop {
+            let piece = (0..960).flat_map(|_| {
+                at += 1;
+                let value = (f64::from(at) * 440. * std::f64::consts::TAU / 48_000.).sin();
+                let two = ((value * 8000.) as i16).to_le_bytes();
+                [two, two].concat()
+            });
+            if play.blocking_send(piece.collect()).is_err() {
+                return;
+            }
+            let due = std::time::Duration::from_millis(u64::from(at / 48));
+            std::thread::sleep(due.saturating_sub(begun.elapsed()));
+        }
+    });
     Ok(View {
         pictures: frames,
-        resize: Box::new(|width, height| println!("room {width} {height}")),
+        sounds,
+        displays: 2,
+        resize: Box::new(|width, height, display| println!("room {width} {height} on {display}")),
         quality: Box::new(|_| {}),
     })
 }

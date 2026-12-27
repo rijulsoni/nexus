@@ -21,6 +21,8 @@ export function Viewer(props: { ref?: Ref<ViewerHandle>; onSaid: (text: string) 
       bounces={false}
       overScrollMode="never"
       setSupportMultipleWindows={false}
+      // The button for sound is not in the page.
+      mediaPlaybackRequiresUserAction={false}
       allowFileAccess={false}
       textInteractionEnabled={false}
       webviewDebuggingEnabled={__DEV__}

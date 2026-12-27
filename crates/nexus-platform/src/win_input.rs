@@ -221,6 +221,14 @@ pub(crate) fn display_count() -> usize {
     ordinary(win_extra::place()).len()
 }
 
+/// Goes to a place on the display with this number, from 0 to 1. Windows knows by itself whether a
+/// button is held. Returns where that is.
+pub fn point_on(number: u8, x: f64, y: f64, _held: bool) -> Result<(f64, f64), String> {
+    let mut windows = WindowsInjector::default();
+    windows.point(number, x, y)?;
+    windows.at()
+}
+
 fn all_displays() -> Area {
     // SAFETY: takes plain values and only reads settings.
     let metric = |which| unsafe { GetSystemMetrics(which) };

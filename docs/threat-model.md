@@ -112,7 +112,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 
 ### Phone control
 
-`nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text and look at the main display. That is full control of the signed-in user's session, so these rules apply.
+`nexus-phone` lets one phone move the pointer, click, type and exchange clipboard text, look at its displays and hear what it plays. That is full control of the signed-in user's session, so these rules apply.
 
 - It is off at launch and starts only from the Phone page. macOS permission to control the computer is also required (Accessibility, or System & App Protection Override since 27.3), and NEXUS refuses to start with permission for chosen apps only.
 - The QR code carries a random 256-bit secret. It is held in memory, never written to disk, and replaced each time the feature starts. Anyone who sees the code while the feature is on can take control.
@@ -120,7 +120,7 @@ These rules hold in the engine and the desktop app. They are tested over loopbac
 - The phone can lock, sleep or restart the computer, each after a second tap. All three end its control.
 - Messages are a fixed list with size limits. A phone can open an installed app by its listed name, without arguments, but cannot run a command.
 - The phone can look through the folders of the signed-in user and get files from there without a question at the computer, because it can already open them with the pointer. Hidden files are not listed and paths to other computers are refused. It can also search them by name and ask for whole folders, of up to 1,000 files. History notes it.
-- The phone can look at the main display whenever it is connected, without another question, because it can already do everything there. The dashboard says so while it does. macOS must allow NEXUS to record the screen. Pictures have a random key of their own, sent through the Noise connection and used for one viewing. They are opened in a web view that loads nothing from the network and gets nothing else, and any piece that is changed, repeated or missing ends the viewing. Nothing is stored.
+- The phone can look at any display, and hear what the computer plays, whenever it is connected, without another question, because it can already do everything there. The dashboard says so while it does. macOS must allow NEXUS to record the screen. Pictures and sound have a random key of their own, sent through the Noise connection and used for one viewing. They are opened in a web view that loads nothing from the network and gets nothing else, and any piece that is changed, repeated or missing ends the viewing. Nothing is stored.
 - Files from the phone go only into Downloads, as new files. Names lose any folder, leading dot and hidden or reordering characters, an existing file is never replaced, and an unfinished file is deleted. NEXUS never opens a received file. A phone can still fill the disk, at up to 4 GB per file.
 - Files also go to the phone when someone at the computer picks them in the system dialog or drops them on the window. The WebView never sees their paths. The phone keeps them inside the app until its user opens or saves them, and cleans their names in the same way.
 - One phone is connected at a time, and the dashboard names it and offers Stop. A new phone with the same code replaces the old one.

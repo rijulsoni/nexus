@@ -282,7 +282,7 @@ const phone = open(target, (answer) => (replied(answer), answered(answer)), asyn
     cancel: () => (file.end = "cancelled"),
   };
 }, (text) => sealed.push(text));
-assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true, files: true, find: true });
+assert.deepEqual(await phone.state, { kind: "ready", computer: "Test computer", screen: true, power: true, files: true, find: true, hear: true });
 for (const message of [
   { t: "move", x: 3.25, y: -4 },
   { t: "text", s: "नमक 👋" },
@@ -442,10 +442,13 @@ assert.deepEqual(safeFolders("Trip/../a:b//\u202eDay 1"), ["Trip", "file", "a_b"
 // input goes on meanwhile.
 const begun = new Promise((done) => (answered = done));
 assert.ok(phone.link.send({ t: "screen", w: 1080, h: 1500 }));
-const key = Buffer.from((await begun).k, "base64");
-assert.equal(await line(), "room 1080 1500");
+const { k, n: displays } = await begun;
+const key = Buffer.from(k, "base64");
+assert.equal(displays, 2);
+assert.equal(await line(), "room 1080 1500 on 0");
 let count = 0;
 const shown = [];
+const heard = [];
 let part = [];
 const unseal = () => {
   while (sealed.length) {
@@ -454,6 +457,10 @@ const unseal = () => {
     const bytes = Buffer.from(sealed.shift(), "base64");
     const open = createDecipheriv("aes-256-gcm", key, nonce).setAuthTag(bytes.subarray(-16));
     const plain = Buffer.concat([open.update(bytes.subarray(0, -16)), open.final()]);
+    if (plain[0] === 4) {
+      heard.push(plain.subarray(1));
+      continue;
+    }
     part.push(plain.subarray(1));
     if (!(plain[0] & 2)) continue;
     shown.push({ whole: !!(plain[0] & 1), data: Buffer.concat(part) });
@@ -465,18 +472,25 @@ const pictures = async (wanted) => {
 };
 await pictures(3);
 assert.ok(phone.link.send({ t: "point", x: 0.25, y: 1 }));
-assert.equal(await line(), "Point { x: 0.25, y: 1.0 }");
+assert.equal(await line(), "Point { x: 0.25, y: 1.0, d: 0 }");
+assert.ok(phone.link.send({ t: "point", x: 0.25, y: 1, d: 1 }));
+assert.equal(await line(), "Point { x: 0.25, y: 1.0, d: 1 }");
 await new Promise((done) => setTimeout(done, 100));
 unseal();
 assert.equal(shown.length, 3);
+// Sound comes once it is asked for, also while pictures wait.
+assert.equal(heard.length, 0);
+assert.ok(phone.link.send({ t: "hear", on: true }));
+while (unseal(), heard.length < 5) await new Promise((done) => setTimeout(done, 5));
+assert.ok(heard.every((piece) => piece.length === 3840) && shown.length === 3);
 for (let i = 4; i <= 50; i++) {
   assert.ok(phone.link.send({ t: "seen" }));
   await pictures(i);
 }
 assert.deepEqual([shown[0].whole, shown[0].data.length, shown[1].whole], [true, 200_000, false]);
 assert.ok(shown.slice(0, 50).every(({ data }, i) => data.every((byte, at) => byte === (at + i) % 251)));
-assert.ok(phone.link.send({ t: "room", w: 2400, h: 1080 }));
-assert.equal(await line(), "room 2400 1080");
+assert.ok(phone.link.send({ t: "room", w: 2400, h: 1080, d: 1 }));
+assert.equal(await line(), "room 2400 1080 on 1");
 assert.ok(phone.link.send({ t: "screenoff" }));
 assert.equal(await line(), "looked away");
 
@@ -487,5 +501,5 @@ assert.equal(await line(), "Click { b: Left }");
 phone.link.close();
 assert.equal(phone.link.send({ t: "click", b: "left" }), false);
 assert.equal(await line(), "release");
-console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, folders, search, screen, idle, disconnect");
+console.log("PASS: gestures, air mouse, typing, codes, encrypted link, wrong secret, files both ways, folders, search, screen, sound, idle, disconnect");
 process.exit(0);

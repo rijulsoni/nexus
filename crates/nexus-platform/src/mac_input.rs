@@ -336,6 +336,19 @@ impl Injector for MacInjector {
     }
 }
 
+/// Goes to a place on the display with this number, from 0 to 1, while the left button is held or
+/// not. Returns where that is.
+pub fn point_on(number: u8, x: f64, y: f64, held: bool) -> Result<(f64, f64), String> {
+    let mut mac = MacInjector::default();
+    if held {
+        mac.buttons.insert(Button::Left);
+    }
+    mac.point(number, x, y)?;
+    mac.sent
+        .map(|(at, _)| (at.x, at.y))
+        .ok_or_else(|| "the pointer did not move".into())
+}
+
 fn location() -> Result<Point, String> {
     // SAFETY: a null source is allowed, and the result is checked and released.
     let now = Made::new(unsafe { CGEventCreate(std::ptr::null()) })?;

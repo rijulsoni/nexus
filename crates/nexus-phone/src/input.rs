@@ -34,8 +34,13 @@ pub trait Control: Send + 'static {
     fn apps(&mut self) -> Vec<String>;
 }
 
+/// Goes to a place on the display with that number, from 0 to 1, while the left button is held or
+/// not. Returns where that is.
+pub type PointOn = fn(u8, f64, f64, bool) -> Result<(f64, f64), String>;
+
 struct System {
     enigo: Enigo,
+    point_on: PointOn,
     holding: bool,
     /// Fractions left over from rounding, so slow movement is not lost.
     rest: [f64; 4],
@@ -97,8 +102,9 @@ fn may_post_events(_prompt: bool) -> bool {
     true
 }
 
-/// Control of the real computer. With `prompt`, macOS shows its permission dialog.
-pub fn system_control(prompt: bool) -> Result<impl Control, ControlError> {
+/// Control of the real computer. With `prompt`, macOS shows its permission dialog. `point_on` is
+/// for displays other than the main one.
+pub fn system_control(prompt: bool, point_on: PointOn) -> Result<impl Control, ControlError> {
     let settings = Settings {
         open_prompt_to_get_permissions: prompt,
         ..Settings::default()
@@ -112,6 +118,7 @@ pub fn system_control(prompt: bool) -> Result<impl Control, ControlError> {
     }
     Ok(System {
         enigo,
+        point_on,
         holding: false,
         rest: [0.; 4],
         sent: None,
@@ -236,14 +243,21 @@ impl Control for System {
                 }
                 self.slide(x, y)
             }
-            FromPhone::Point { x, y } => self.enigo.main_display().and_then(|(width, height)| {
-                let at = |share: f64, size: i32| {
-                    ((share * f64::from(size)) as i32).clamp(0, (size - 1).max(0))
-                };
-                let (x, y) = (at(*x, width), at(*y, height));
-                self.sent = Some((x, y, Instant::now()));
-                self.enigo.move_mouse(x, y, Coordinate::Abs)
-            }),
+            FromPhone::Point { x, y, d } if *d > 0 => {
+                let (x, y) = (self.point_on)(*d, *x, *y, self.holding)?;
+                self.sent = Some((x as i32, y as i32, Instant::now()));
+                Ok(())
+            }
+            FromPhone::Point { x, y, .. } => {
+                self.enigo.main_display().and_then(|(width, height)| {
+                    let at = |share: f64, size: i32| {
+                        ((share * f64::from(size)) as i32).clamp(0, (size - 1).max(0))
+                    };
+                    let (x, y) = (at(*x, width), at(*y, height));
+                    self.sent = Some((x, y, Instant::now()));
+                    self.enigo.move_mouse(x, y, Coordinate::Abs)
+                })
+            }
             FromPhone::Scroll { x, y } => {
                 let (x, y) = (self.whole(2, *x), self.whole(3, *y));
                 let mut result = Ok(());
@@ -309,6 +323,7 @@ impl Control for System {
             | FromPhone::Apps
             | FromPhone::Screen { .. }
             | FromPhone::Room { .. }
+            | FromPhone::Hear { .. }
             | FromPhone::Power { .. }
             | FromPhone::Seen
             | FromPhone::ScreenOff

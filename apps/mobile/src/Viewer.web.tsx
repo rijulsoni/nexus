@@ -19,5 +19,5 @@ export function Viewer(props: { ref?: Ref<ViewerHandle>; onSaid: (text: string) 
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
   }, []);
-  return <iframe ref={frame} srcDoc={PAGE} title="Computer screen" style={{ flex: 1, border: 0 }} />;
+  return <iframe ref={frame} srcDoc={PAGE} title="Computer screen" allow="autoplay" style={{ flex: 1, border: 0 }} />;
 }

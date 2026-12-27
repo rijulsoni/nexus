@@ -349,7 +349,7 @@ pub struct Permission {
 /// What macOS still has to allow, if anything. With `prompt` it shows its own dialog. Windows
 /// asks for nothing.
 fn missing(prompt: bool) -> Reply<Option<Permission>> {
-    match nexus_phone::system_control(prompt).map(drop) {
+    match nexus_phone::system_control(prompt, nexus_platform::point_on).map(drop) {
         Ok(()) => Ok(None),
         Err(nexus_phone::ControlError::Permission { limited }) => Ok(Some(Permission {
             limited,

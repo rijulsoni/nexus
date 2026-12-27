@@ -9,8 +9,8 @@ import { color } from "./theme";
 import { Viewer, type ViewerHandle } from "./Viewer";
 
 export type ScreenHandle = {
-  /** Pictures begin, sealed with this key. */
-  begin: (key: string) => void;
+  /** Pictures begin, sealed with this key, of a computer with so many displays. */
+  begin: (key: string, displays: number) => void;
   picture: (sealed: string) => void;
 };
 
@@ -21,6 +21,8 @@ export const turn = (wide: boolean) =>
 
 /** Kept until the app is closed. */
 let lastFill = false;
+/** Off at first: a phone next to the computer would play everything a second time. */
+let lastHear = false;
 
 function Round(props: { icon: IconName; label: string; onPress: () => void }) {
   return (
@@ -39,16 +41,23 @@ function Round(props: { icon: IconName; label: string; onPress: () => void }) {
 export function Screen(props: {
   ref?: Ref<ScreenHandle>;
   ready: boolean;
+  /** Whether the computer can send sound and other displays. */
+  able: boolean;
   /** Fills the phone, turned sideways. */
   wide: boolean;
   send: (message: Message) => boolean;
   onWide: (wide: boolean) => void;
   onKeyboard: () => void;
   onClose: (reason?: string) => void;
+  onNote: (note: string) => void;
   children?: ReactNode;
 }) {
   const { ready, wide, send } = props;
   const [fill, setFill] = useState(lastFill);
+  const [hear, setHear] = useState(lastHear);
+  const [displays, setDisplays] = useState(1);
+  /** The one that is shown. */
+  const display = useRef(0);
   const viewer = useRef<ViewerHandle>(null);
   /** Upright, a stretched picture would be unreadable. */
   const shape = () => viewer.current?.post(JSON.stringify({ fill: wide && fill }));
@@ -56,14 +65,27 @@ export function Screen(props: {
   /** For what outlives one drawing of this. */
   const now = useRef(props);
   now.current = props;
+  /** Computers that do not know it would hang up. */
+  const which = () => (now.current.able ? { d: display.current } : {});
   const ask = () => {
-    if (now.current.ready && room.current) now.current.send({ t: "screen", ...room.current });
+    if (now.current.ready && room.current)
+      now.current.send({ t: "screen", ...room.current, ...which() });
+  };
+  const listen = () => {
+    viewer.current?.post(JSON.stringify({ hear: lastHear }));
+    if (now.current.able) now.current.send({ t: "hear", on: lastHear });
   };
 
   useImperativeHandle(
     props.ref,
     () => ({
-      begin: (key) => viewer.current?.post(JSON.stringify({ key })),
+      begin: (key, count) => {
+        // The computer shows the main one when the other is gone.
+        if (display.current >= count) display.current = 0;
+        setDisplays(count);
+        viewer.current?.post(JSON.stringify({ key }));
+        listen();
+      },
       picture: (sealed) => viewer.current?.post(sealed),
     }),
     [],
@@ -102,7 +124,15 @@ export function Screen(props: {
         return ask();
       }
     }
-    send(message);
+    send(message.t === "room" || message.t === "point" ? { ...message, ...which() } : message);
+  }
+
+  function another() {
+    if (!room.current) return;
+    display.current = (display.current + 1) % displays;
+    if (!send({ t: "room", ...room.current, ...which() })) return;
+    viewer.current?.post(JSON.stringify({ whole: true }));
+    props.onNote(`Display ${display.current + 1} of ${displays}`);
   }
 
   return (
@@ -118,6 +148,21 @@ export function Screen(props: {
             onPress={() => {
               lastFill = !fill;
               setFill(lastFill);
+            }}
+          />
+        )}
+        {props.able && displays > 1 && (
+          <Round icon="displays" label="Next display" onPress={another} />
+        )}
+        {props.able && (
+          <Round
+            icon={hear ? "sound" : "mute"}
+            label={hear ? "Turn the sound off" : "Hear the computer"}
+            onPress={() => {
+              lastHear = !hear;
+              setHear(lastHear);
+              listen();
+              props.onNote(lastHear ? "The computer’s sound plays here." : "Sound is off on this phone.");
             }}
           />
         )}

@@ -39,6 +39,6 @@ As of 2026-12-26. “Used” means between one MacBook (Apple M2, macOS 27.3) an
 
 Linux: the CLI and the shared crates build and pass their tests there. There is no keychain, control or screen. The desktop app is not built for it.
 
-Phone: used on Android with Expo Go. Its look into the computer’s folders has been tested in a browser only. An iPhone has not been tried.
+Phone: used on Android with Expo Go. Its look into the computer’s folders has been tested in a browser only, and so have the computer’s sound and its other displays on the phone. An iPhone has not been tried.
 
 Not measured yet: the delay from one real screen to the other, long use for hours, and the load on slow laptops. NEXUS makes no promise about any of them. [One local measurement](../benchmarks/local-phase1.md) of the network part exists.

@@ -16,6 +16,7 @@ const PIECE: usize = 32 * 1024;
 /// The first byte of a piece.
 const WHOLE: u8 = 1;
 const LAST: u8 = 2;
+const SOUND: u8 = 4;
 
 /// H.264 with start codes.
 #[derive(Clone, Debug)]
@@ -25,12 +26,17 @@ pub struct Picture {
     pub data: Vec<u8>,
 }
 
-/// The main display as video, or the reason why there is no more of it. All of this is dropped
+/// A display as video, or the reason why there is no more of it. All of this is dropped
 /// once the phone looks away.
 pub struct View {
     pub pictures: mpsc::Receiver<Result<Picture, String>>,
-    /// Told how many pixels the phone has.
-    pub resize: Box<dyn Fn(u16, u16) + Send + Sync>,
+    /// What the computer plays, 48,000 times a second two bytes for the left and two for the right.
+    /// What finds no room in it should be left out. May end before the pictures.
+    pub sounds: mpsc::Receiver<Vec<u8>>,
+    /// How many displays there are.
+    pub displays: u8,
+    /// Told how many pixels the phone has, and which display it wants. The main one is 0.
+    pub resize: Box<dyn Fn(u16, u16, u8) + Send + Sync>,
     /// Told which share of the usual data the network carries.
     pub quality: Box<dyn Fn(f32) + Send + Sync>,
 }
@@ -43,6 +49,7 @@ pub(crate) struct Showing {
     pieces: VecDeque<Vec<u8>>,
     untaken: usize,
     pace: Pace,
+    hears: bool,
 }
 pub(crate) enum Next {
     Piece(String),
@@ -61,12 +68,19 @@ impl Showing {
             pieces: VecDeque::new(),
             untaken: 0,
             pace: Pace::new(Instant::now()),
+            hears: false,
         };
         Ok((showing, STANDARD.encode(key)))
     }
 
-    pub fn resize(&self, width: u16, height: u16) {
-        (self.view.resize)(width, height);
+    pub fn displays(&self) -> u8 {
+        self.view.displays
+    }
+    pub fn hear(&mut self, on: bool) {
+        self.hears = on;
+    }
+    pub fn resize(&self, width: u16, height: u16, display: u8) {
+        (self.view.resize)(width, height, display);
     }
 
     pub fn seen(&mut self) {
@@ -82,18 +96,36 @@ impl Showing {
         let Some(this) = showing else {
             return std::future::pending().await;
         };
-        if this.pieces.is_empty() {
-            if this.untaken >= UNTAKEN {
-                // Meanwhile the encoder waits, and leaves out what is no longer new.
-                return std::future::pending().await;
-            }
-            match this.view.pictures.recv().await {
-                Some(Ok(picture)) => this.cut(&picture),
-                Some(Err(reason)) => return Next::Ended(reason),
-                None => return Next::Ended("The computer stopped showing its screen.".into()),
+        loop {
+            let waiting = !this.pieces.is_empty();
+            tokio::select! {
+                // Sound goes between the pieces of a picture, because a gap is heard.
+                biased;
+                Some(sound) = this.view.sounds.recv() => {
+                    if this.hears {
+                        let mut piece = vec![SOUND];
+                        piece.extend(sound);
+                        return this.seal(&piece);
+                    }
+                }
+                () = std::future::ready(()), if waiting => {
+                    let piece = this.pieces.pop_front().unwrap_or_default();
+                    return this.seal(&piece);
+                }
+                // With too many untaken the encoder waits, and leaves out what is no longer new.
+                picture = this.view.pictures.recv(), if !waiting && this.untaken < UNTAKEN => {
+                    match picture {
+                        Some(Ok(picture)) => this.cut(&picture),
+                        Some(Err(reason)) => return Next::Ended(reason),
+                        None => {
+                            let reason = "The computer stopped showing its screen.";
+                            return Next::Ended(reason.into());
+                        }
+                    }
+                }
+                else => return std::future::pending().await,
             }
         }
-        this.seal()
     }
 
     fn cut(&mut self, picture: &Picture) {
@@ -111,13 +143,11 @@ impl Showing {
         }
     }
 
-    fn seal(&mut self) -> Next {
-        // Absent only after an empty picture, which says that nothing changed.
-        let piece = self.pieces.pop_front().unwrap_or_else(|| vec![0]);
+    fn seal(&mut self, piece: &[u8]) -> Next {
         let mut nonce = [0; 12];
         nonce[4..].copy_from_slice(&self.count.to_be_bytes());
         self.count += 1;
-        match self.cipher.encrypt(&Nonce::from(nonce), piece.as_slice()) {
+        match self.cipher.encrypt(&Nonce::from(nonce), piece) {
             Ok(sealed) => Next::Piece(STANDARD.encode(sealed)),
             Err(_) => Next::Ended("The picture could not be encrypted.".into()),
         }

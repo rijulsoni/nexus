@@ -736,13 +736,15 @@ fn power(what: nexus_phone::Power) -> Reply<()> {
     Ok(())
 }
 
-/// The main display, for the phone.
+/// A display, for the phone. The main one until it wants another.
 fn phone_sees() -> Reply<nexus_phone::View> {
     #[cfg(target_os = "macos")]
     if !nexus_platform::may_see_screen(true) {
         return Err("On the Mac, allow NEXUS under Privacy & Security, Screen & System Audio Recording. Then quit NEXUS there and open it again.".into());
     }
     let (give, pictures) = tokio::sync::mpsc::channel(1);
+    // Half a second at most. On a slow network the rest is left out.
+    let (play, sounds) = tokio::sync::mpsc::channel(25);
     let share = nexus_platform::ScreenShare::start(
         move |frame| {
             let picture = frame.map(|frame| nexus_phone::Picture {
@@ -751,14 +753,16 @@ fn phone_sees() -> Reply<nexus_phone::View> {
             });
             give.blocking_send(picture).is_ok()
         },
-        |_sound| {},
+        move |sound| drop(play.try_send(sound)),
     );
     // Showing ends once both of these are gone.
     let share = Arc::new(share);
     let same = share.clone();
     Ok(nexus_phone::View {
         pictures,
-        resize: Box::new(move |width, height| share.resize((width, height, 0))),
+        sounds,
+        displays: nexus_platform::display_count().min(16) as u8,
+        resize: Box::new(move |width, height, display| share.resize((width, height, display))),
         quality: Box::new(move |part| same.quality(part)),
     })
 }
@@ -768,7 +772,7 @@ fn phone_sees() -> Reply<nexus_phone::View> {
 async fn phone_start(handle: AppHandle, app: State<'_, App>, prompt: bool) -> Reply<PhoneView> {
     let mut slot = app.phone.lock().await;
     *slot = None;
-    let control = match nexus_phone::system_control(prompt) {
+    let control = match nexus_phone::system_control(prompt, nexus_platform::point_on) {
         Ok(control) => control,
         Err(nexus_phone::ControlError::Permission { limited }) => {
             let split = split_permission();

@@ -10,7 +10,7 @@ mod server;
 mod shelf;
 mod view;
 
-pub use input::{system_control, Control, ControlError};
+pub use input::{system_control, Control, ControlError, PointOn};
 pub use nexus_core::Power;
 pub use outbox::{Sending, Sent};
 pub use server::{start, Computer, Did, Remote};
@@ -24,6 +24,7 @@ pub const PORT: u16 = 49050;
 const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"nexus-phone/1";
 const MAX_TEXT: usize = 32 * 1024;
+const MOST_DISPLAYS: u8 = 16;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -80,10 +81,12 @@ pub enum FromPhone {
         x: f64,
         y: f64,
     },
-    /// Go to a place on the main display, from 0 to 1.
+    /// Go to a place on display `d`, from 0 to 1. The main one is 0.
     Point {
         x: f64,
         y: f64,
+        #[serde(default)]
+        d: u8,
     },
     Click {
         b: MouseButton,
@@ -148,15 +151,23 @@ pub enum FromPhone {
     Power {
         w: Power,
     },
-    /// Show the main display, in pictures of up to so many pixels.
+    /// Show display `d`, in pictures of up to so many pixels.
     Screen {
         w: u16,
         h: u16,
+        #[serde(default)]
+        d: u8,
     },
-    /// The room for the pictures changed.
+    /// The room for the pictures changed, or the display.
     Room {
         w: u16,
         h: u16,
+        #[serde(default)]
+        d: u8,
+    },
+    /// Whether what the computer plays comes with the pictures. Not until asked for.
+    Hear {
+        on: bool,
     },
     /// One more picture was taken.
     Seen,
@@ -188,7 +199,11 @@ impl FromPhone {
     fn is_valid(&self) -> bool {
         let near = |v: &f64| v.is_finite() && v.abs() <= 2000.;
         match self {
-            Self::Point { x, y } => [x, y].iter().all(|v| (0. ..=1.).contains(*v)),
+            Self::Point { x, y, d } => {
+                [x, y].iter().all(|v| (0. ..=1.).contains(*v)) && *d < MOST_DISPLAYS
+            }
+            // Beyond these is the number that adds a display.
+            Self::Screen { d, .. } | Self::Room { d, .. } => *d < MOST_DISPLAYS,
             Self::Move { x, y } | Self::Scroll { x, y } => near(x) && near(y),
             Self::Text { s } | Self::SetClip { s } => s.len() <= MAX_TEXT,
             Self::Hello { name } => name.len() <= 256,
@@ -214,6 +229,8 @@ enum ToPhone {
         files: bool,
         /// It knows `Find` and `Untake`, and takes whole folders in `Take`.
         find: bool,
+        /// It knows `Hear` and `d`.
+        hear: bool,
     },
     Pong,
     Clip {
@@ -256,6 +273,8 @@ enum ToPhone {
     /// Pictures follow as text messages, sealed with this new key.
     Screen {
         k: String,
+        /// How many displays there are.
+        n: u8,
     },
     /// There are no more pictures, for this reason.
     ScreenOff {

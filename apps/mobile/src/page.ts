@@ -1,8 +1,10 @@
 /** The page inside the web view. It has what React Native lacks: a video decoder, and encryption
  *  that is not slow JavaScript. It opens the pictures, shows them, and turns touches into input.
  *
- *  It is told `{"key": …}` when pictures begin, `{"off": true}` when they stop, and `{"fill": …}`
- *  whether to stretch them over the whole phone; everything else is a sealed piece of a picture. It says `ready` with its room in pixels, `felt` for a
+ *  It is told `{"key": …}` when pictures begin, `{"off": true}` when they stop, `{"fill": …}`
+ *  whether to stretch them over the whole phone, `{"hear": …}` whether to play the sound, and
+ *  `{"whole": true}` to show all of the picture again; everything else is a sealed piece of a
+ *  picture, or sound. It says `ready` with its room in pixels, `felt` for a
  *  vibration, `trouble` with a reason, and otherwise what the computer is to be told. */
 export const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -134,10 +136,47 @@ async function show(whole, data) {
   }
 }
 
+// Sound: two bytes for the left and two for the right, 48,000 times a second
+const HERTZ = 48000, SOON = .08, LATE = .35;
+let hears = false, player, until = 0;
+function hear(on) {
+  hears = on;
+  if (on && !player) {
+    until = 0;
+    try { player = new AudioContext({ sampleRate: HERTZ, latencyHint: "interactive" }); } catch { hears = false; }
+  } else if (!on && player) {
+    player.close().catch(() => {});
+    player = undefined;
+  }
+}
+function play(data) {
+  const length = data.length >> 2;
+  if (!hears || !length) return;
+  if (player.state !== "running") return void player.resume().catch(() => {});
+  const now = player.currentTime;
+  if (until < now) until = now + SOON;
+  // Rather a gap than sound that runs behind the picture.
+  if (until > now + LATE) return;
+  const piece = player.createBuffer(2, length, HERTZ);
+  const values = new DataView(data.buffer, data.byteOffset, length * 4);
+  for (const side of [0, 1]) {
+    const to = piece.getChannelData(side);
+    for (let at = 0; at < length; at++) to[at] = values.getInt16(at * 4 + side * 2, true) / 32768;
+  }
+  const source = player.createBufferSource();
+  source.buffer = piece;
+  source.connect(player.destination);
+  source.start(until);
+  until += length / HERTZ;
+}
+
 // What is sealed
 let key, count = 0, parts = [];
+/** Pictures are shown one after another, while the sound among them goes on. */
+let drawing = Promise.resolve();
 const bytes = (text) => Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 async function begin(text) {
+  await drawing;
   key = await crypto.subtle.importKey("raw", bytes(text), "AES-GCM", false, ["decrypt"]);
   count = stamp = shown = unanswered = 0;
   parts = [];
@@ -156,14 +195,15 @@ async function piece(text) {
     key = undefined;
     return trouble("the picture was damaged on its way");
   }
+  if (plain[0] & 4) return play(plain.subarray(1));
   parts.push(plain.subarray(1));
   if (!(plain[0] & 2)) return;
   const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of parts) { data.set(part, at); at += part.length; }
   parts = [];
-  await show((plain[0] & 1) === 1, data);
-  say({ t: "seen" });
+  const whole = (plain[0] & 1) === 1;
+  drawing = drawing.then(() => show(whole, data)).then(() => say({ t: "seen" })).catch(trouble);
 }
 let work = Promise.resolve();
 function heard(event) {
@@ -173,6 +213,8 @@ function heard(event) {
   const order = JSON.parse(text);
   if (order.key) work = work.then(() => begin(order.key)).catch(trouble);
   if ("fill" in order && filled !== order.fill) { filled = order.fill; zoom = 1; resized(); }
+  if ("hear" in order) hear(order.hear);
+  if (order.whole) { zoom = 1; resized(); }
   if (order.off) { key = undefined; canvas.className = "off"; }
 }
 // Android gives messages to the document, everything else to the window.

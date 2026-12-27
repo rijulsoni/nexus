@@ -6,10 +6,12 @@ export type Key = "enter" | "backspace" | "tab" | "escape" | "up" | "down" | "le
 export type MediaKey = "play" | "next" | "previous" | "louder" | "quieter" | "mute";
 export type Message =
   | { t: "move" | "scroll"; x: number; y: number }
-  /** A place on the computer's main display, from 0 to 1. */
-  | { t: "point"; x: number; y: number }
-  /** The room for its pictures, in pixels. */
-  | { t: "screen" | "room"; w: number; h: number }
+  /** A place on the computer's display `d`, from 0 to 1. The main one is 0, also without it. */
+  | { t: "point"; x: number; y: number; d?: number }
+  /** The room for its pictures, in pixels, and which display they show. */
+  | { t: "screen" | "room"; w: number; h: number; d?: number }
+  /** Whether its sound comes with the pictures. */
+  | { t: "hear"; on: boolean }
   | { t: "seen" | "screenoff" }
   | { t: "click"; b: "left" | "right" }
   | { t: "hold"; on: boolean }
@@ -38,8 +40,8 @@ export type Found = { folder: string; words: string; entries: Item[]; more: bool
 /** Answers meant for the screen. */
 export type Answer =
   | { t: "clip" | "error"; s: string }
-  /** Pictures follow, sealed with this key. */
-  | { t: "screen"; k: string }
+  /** Pictures follow, sealed with this key. There are `n` displays. */
+  | { t: "screen"; k: string; n?: number }
   | { t: "screenoff"; s: string }
   | ({ t: "folder" } & Listing)
   | ({ t: "found" } & Found)
@@ -75,14 +77,14 @@ type Reply =
   | { t: "got"; n: number }
   | { t: "saved"; name: string }
   | { t: "fileerror"; s: string }
-  | { t: "hello"; name: string; screen?: boolean; power?: boolean; files?: boolean; find?: boolean }
+  | { t: "hello"; name: string; screen?: boolean; power?: boolean; files?: boolean; find?: boolean; hear?: boolean }
   | { t: "pong" }
   | Answer;
 
 export type State =
   | { kind: "connecting" }
-  /** What older ones cannot do: show the screen, sleep or restart, show their files, and search them or send whole folders. */
-  | { kind: "ready"; computer: string; screen: boolean; power: boolean; files: boolean; find: boolean }
+  /** What older ones cannot do: show the screen, sleep or restart, show their files, search them or send whole folders, and send sound or another display. */
+  | { kind: "ready"; computer: string; screen: boolean; power: boolean; files: boolean; find: boolean; hear: boolean }
   | { kind: "retrying"; reason: string }
   /** The code no longer works, so retrying is pointless. */
   | { kind: "refused" };
@@ -391,7 +393,7 @@ export class Link {
         if (reply.t === "hello") {
           ready = this.ready = true;
           this.failures = this.refusals = 0;
-          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power, files: !!reply.files, find: !!reply.find });
+          this.onState({ kind: "ready", computer: reply.name, screen: !!reply.screen, power: !!reply.power, files: !!reply.files, find: !!reply.find, hear: !!reply.hear });
         } else if (reply.t === "file") {
           this.accept(reply);
         } else if (reply.t === "filestop") {
