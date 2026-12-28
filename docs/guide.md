@@ -15,8 +15,7 @@ If Windows Firewall asks, allow private networks.
 
 ## Connect
 
-1. On the computer you want to reach, turn on **Accept connections**.
-2. On the one you sit at, press **Connect**.
+The two connect by themselves after pairing, and **Accept connections** is on at both. Later, press **Connect** on the one you sit at. If it keeps trying, look whether **Accept connections** is still on at the other one, under **Settings**.
 
 NEXUS remembers both and goes on by itself the next time it starts. **Disconnect** ends that. If the router gives the other computer a new address, NEXUS looks for it in the network.
 

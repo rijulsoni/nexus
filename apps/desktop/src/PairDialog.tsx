@@ -51,7 +51,8 @@ export function PairDialog(props: {
   ip: string | null;
   target: PairTarget;
   onClose: () => void;
-  onPaired: (fingerprint: string, name: string, address: string) => void;
+  /** `called` on the computer that picked the other one, which also connects. */
+  onPaired: (fingerprint: string, name: string, address: string, called: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>("find");
   const [name, setName] = useState(props.target.name);
@@ -75,7 +76,7 @@ export function PairDialog(props: {
       if (mine !== turn.current) return;
       // Pairing and sessions use different ports, so keep only the host.
       const host = to ? to.replace(/^([^:]+):\d+$/, "$1") : paired.address;
-      done.current(compact(paired.fingerprint), paired.name, host);
+      done.current(compact(paired.fingerprint), paired.name, host, to !== null);
     } catch (reason) {
       if (mine !== turn.current) return;
       setError(explain(String(reason), to));
@@ -197,7 +198,7 @@ export function PairDialog(props: {
 
       {step === "approve" && question && (
         <>
-          <p className="muted">{other} should show this number right now.</p>
+          <p className="muted">{other} should show this number right now. If it does, the two trust each other and connect.</p>
           <p className="number" aria-label={question.code.split("").join(" ")}>
             {question.code.slice(0, 3)} {question.code.slice(3)}
           </p>

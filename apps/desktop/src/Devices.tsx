@@ -400,7 +400,7 @@ function Computer(props: Props & { focus: string }) {
       : woken === focus && !live && link?.kind !== "ended"
         ? "Asked it to wake up. This can take a minute."
       : link?.kind === "waiting"
-        ? `${sentence(link.reason)} Trying again within ${Math.max(1, Math.ceil(link.retry))} s.`
+        ? `${sentence(link.reason)}${link.reason.includes("did not answer") ? " Is NEXUS open there, with “Accept connections” on in its settings?" : ""} Trying again within ${Math.max(1, Math.ceil(link.retry))} s.`
         : link?.kind === "ended"
           ? sentence(link.reason)
           : live && apart

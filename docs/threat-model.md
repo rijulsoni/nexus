@@ -21,6 +21,7 @@ Pairing runs over QUIC with mutual TLS 1.3 between two computers that do not kno
 - All depends on the user comparing. Whoever presses **Yes** without looking may trust the wrong computer.
 - While **Pair a computer** is open and waits, at most ten minutes, anybody in the network can call and make the question appear, and the computer can be found nearby under its name. Before that and after it, nothing answers.
 - The name in the question comes from the other computer and proves nothing.
+- After pairing, both computers accept connections from paired computers until the user turns that off. Seeing the screen or using the keyboard still needs **Allow**, unless unattended access is on.
 - Approvals travel on that connection, so another device cannot supply them. Somebody on the network path can still block pairing.
 - If the connection drops during the final confirmation, one side may keep trust that the other rolled back; sessions then fail because both must trust each other.
 - This has had no independent review.

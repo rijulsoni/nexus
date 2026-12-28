@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, IDLE, isPreview, KEYS, readLabels, readStart, readViewed, writeLabels, writeViewed, type Camera, type Clip, type Control, type Files, type Label, type Later, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
+import { api, IDLE, isPreview, keepConnected, keepListening, KEYS, readLabels, readStart, readViewed, writeLabels, writeViewed, type Camera, type Clip, type Control, type Files, type Label, type Later, type Link, type Message, type Mic, type Phone, type Prefs, type Same, type Status, type Timing } from "./api";
 import { CameraBar, CameraView } from "./Camera";
 import { ControlQuestion, Hosted } from "./ControlDialogs";
 import { FilesBar, FilesQuestion } from "./FileTransfers";
@@ -176,7 +176,7 @@ export function App() {
   const focus =
     peers.find((peer) => peer === picked) ?? peers.find((peer) => links[peer]?.kind === "connected") ?? peers[0];
 
-  async function paired(fingerprint: string, name: string, address: string) {
+  async function paired(fingerprint: string, name: string, address: string, called: boolean) {
     const known = labels[fingerprint];
     saveLabel(fingerprint, {
       ...known,
@@ -185,14 +185,25 @@ export function App() {
     });
     setPairing(undefined);
     pick(fingerprint);
-    // A running listener only knows the peers it started with.
-    if (status?.sessionPort) {
-      await api
-        .setListening(false)
-        .then(() => api.setListening(true))
-        .catch((reason) => setError(`This computer stopped accepting connections: ${reason}`));
+    // Both sides accept from now on, so that either can reach the other. This also starts a
+    // running listener again, which only knows the peers it started with.
+    try {
+      await api.setListening(true);
+      keepListening(true);
+    } catch (reason) {
+      setError(`This computer doesn’t accept connections: ${reason}`);
     }
     await refresh();
+    if (!called) return;
+    // The other computer does the same at this moment. It refuses until it is done.
+    await new Promise((done) => setTimeout(done, 1500));
+    try {
+      await api.connect(address, fingerprint);
+      keepConnected(fingerprint, true);
+    } catch (reason) {
+      setError(`Paired, but couldn’t connect: ${reason}`);
+    }
+    await refreshLinks();
   }
 
   // Whoever has the messages in front of them has seen the last one.
