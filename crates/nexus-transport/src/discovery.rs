@@ -3,14 +3,16 @@ use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::{
     collections::BTreeSet,
     io,
-    net::{SocketAddr, ToSocketAddrs},
-    time::{Duration, Instant},
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    time::Duration,
 };
-use tokio::net::UdpSocket;
+use tokio::{net::UdpSocket, task::JoinSet};
 
 const SERVICE: &str = "_nexus._udp.local.";
 const REQUEST: &[u8; 8] = b"NXDISC1?";
 const RESPONSE: &[u8; 8] = b"NXHERE1!";
+/// In one search, whatever others in the network announce.
+const MAX_PROBES: usize = 128;
 
 /// Advertise `name` and answer probes until `stop` completes.
 pub async fn listen(
@@ -79,27 +81,68 @@ pub fn resolve(address: &str) -> io::Result<SocketAddr> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address found"))
 }
 
+/// A link-local IPv6 address means nothing without the network card, which mDNS leaves out.
+fn worth_asking(ip: &IpAddr) -> bool {
+    !matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local())
+}
+
+/// Asks twice, because Wi-Fi loses a packet now and then.
+async fn answers(address: SocketAddr) -> bool {
+    probe(address).await.unwrap_or(false) || probe(address).await.unwrap_or(false)
+}
+
 pub async fn discover(
 ) -> Result<Vec<(String, SocketAddr)>, Box<dyn std::error::Error + Send + Sync>> {
     let daemon = ServiceDaemon::new()?;
     let receiver = daemon.browse(SERVICE)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::sleep(Duration::from_secs(5));
+    tokio::pin!(deadline);
+    let mut asked = BTreeSet::new();
     let mut found = BTreeSet::new();
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        let event = tokio::time::timeout(remaining, receiver.recv_async()).await;
-        match event {
-            Ok(Ok(ServiceEvent::ServiceResolved(info))) => {
-                for ip in info.get_addresses() {
-                    let addr = SocketAddr::new(*ip, info.get_port());
-                    if probe(addr).await.unwrap_or(false) {
-                        found.insert((info.get_fullname().to_string(), addr));
+    // All at once: a computer has many addresses, is reported again and again, and an address
+    // that does not answer takes its time. One after the other, the first computer, often this
+    // one, would leave no time for the rest.
+    let mut probes = JoinSet::new();
+    loop {
+        tokio::select! {
+            event = receiver.recv_async() => match event {
+                Ok(ServiceEvent::ServiceResolved(info)) => {
+                    for ip in info.get_addresses() {
+                        let entry = (
+                            info.get_fullname().to_string(),
+                            SocketAddr::new(*ip, info.get_port()),
+                        );
+                        if worth_asking(ip) && asked.len() < MAX_PROBES && asked.insert(entry.clone()) {
+                            probes.spawn(async move { answers(entry.1).await.then_some(entry) });
+                        }
                     }
                 }
-            }
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) | Err(_) => break,
+                Ok(_) => {}
+                Err(_) => break,
+            },
+            Some(answer) = probes.join_next() => found.extend(answer.ok().flatten()),
+            _ = &mut deadline => break,
         }
+    }
+    while let Some(answer) = probes.join_next().await {
+        found.extend(answer.ok().flatten());
     }
     let _ = daemon.shutdown();
     Ok(found.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_only_addresses_that_can_be_reached() {
+        for (address, worth) in [
+            ("192.168.1.9", true),
+            ("2001:db8::1", true),
+            ("fe80::1", false),
+        ] {
+            assert_eq!(worth_asking(&address.parse().unwrap()), worth, "{address}");
+        }
+    }
 }
