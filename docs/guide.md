@@ -5,10 +5,11 @@ You need NEXUS on both computers, in the same version, and for the first connect
 ## Pair two computers
 
 1. Open NEXUS on both. If it asks for it, create an identity.
-2. On one computer, press **Show** next to **Pairing code** and copy the code to the other one.
-3. On both, choose **Add a computer** on the left, press **Pair a computer** and enter the code of the *other* computer.
-4. Choose **This one waits** on one computer first. Then choose **This one connects** on the other and enter the address that the first one shows.
-5. Compare what both show, and approve on both.
+2. On both, choose **Add a computer** on the left and press **Pair a computer**.
+3. The other computer appears in the list. Press **Pair** beside it, on one of the two only. If it does not appear, enter the address that the other one shows.
+4. Both show a number with six digits. If it is the same on both, press **Yes, the same** on both.
+
+If the numbers differ, press **No, it’s different**: another computer may be sitting in between.
 
 If Windows Firewall asks, allow private networks.
 
@@ -140,4 +141,4 @@ In the computer’s folders:
 | Task Manager ignores the mouse | It runs as administrator. Close it at that computer |
 | Zoom does not list the camera | Turn on **Use as webcam** first, then start Zoom again |
 
-For anything else, open an issue with the versions of both systems and what NEXUS said. Leave out your pairing code and addresses.
+For anything else, open an issue with the versions of both systems and what NEXUS said. Leave out your addresses.

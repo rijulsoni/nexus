@@ -43,7 +43,7 @@ Each Mac runs `nexus identity init` and `nexus identity export <file>`. Exchange
 
 On the receiving Mac, run `nexus session listen 49048`. On the other Mac, run `nexus session ping <host:49048> <server-fingerprint>`. The session exchanges a Hello and 100 diagnostic pings. `nexus trust list` shows imported peers. `nexus trust revoke <fingerprint>` removes one and prevents further diagnostic requests, including on a listener that is already running. A listener needs a restart to recognize a newly added peer.
 
-To skip the file transfer, run `nexus pair listen 49049 <their-fingerprint>` on one Mac and `nexus pair connect <host:49049> <their-fingerprint>` on the other, then type `APPROVE` on both. Unanswered prompts expire after 110 seconds. Pairing runs over mutual TLS, and each Mac accepts only the device whose fingerprint was entered, so nobody else on the network can approve in its place.
+To skip the file transfer, run `nexus pair listen 49049` on one Mac and `nexus pair connect <host:49049>` on the other. Both show a number with six digits. If it is the same on both, type `APPROVE` on both. Unanswered prompts expire after 110 seconds. Pairing runs over mutual TLS, and the number depends on the certificates of both, so somebody in between cannot make the same one appear.
 
 `nexus session watch <host:49048> <fingerprint>` opens a session and keeps it open. It sends a heartbeat every second. After a lost connection it retries with growing delays, from 1 to about 10 seconds, and looks the address up again each time. It stops for good when either side removes trust. Sessions carry heartbeats only, and reconnecting never restores remote control. Automated tests cover this on one machine; no two-Mac test has run yet.
 

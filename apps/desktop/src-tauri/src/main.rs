@@ -420,6 +420,10 @@ fn links(app: State<'_, App>) -> HashMap<String, LinkView> {
 
 #[tauri::command]
 async fn set_visible(app: State<'_, App>, on: bool) -> Reply<()> {
+    advertise(&app, on).await
+}
+
+async fn advertise(app: &App, on: bool) -> Reply<()> {
     let mut slot = app.visible.lock().await;
     stop(slot.take()).await;
     if on {
@@ -526,8 +530,10 @@ fn nearby(found: Vec<(String, SocketAddr)>, own: Option<(String, u16)>) -> Vec<N
 
 #[tauri::command]
 async fn discover(app: State<'_, App>) -> Reply<Vec<Nearby>> {
+    let found = discovery::discover().await.map_err(text)?;
+    // Only now, because pairing may have made this computer visible in the meantime.
     let own = port_of(&mut *app.visible.lock().await).map(|port| (device_name(), port));
-    Ok(nearby(discovery::discover().await.map_err(text)?, own))
+    Ok(nearby(found, own))
 }
 
 #[derive(Serialize)]
@@ -954,37 +960,63 @@ async fn phone_status(app: State<'_, App>) -> Reply<PhoneView> {
     Ok(phone_view(&*app.phone.lock().await))
 }
 
-/// Pair with the device whose fingerprint the user entered. Waits for the other
-/// device when `address` is absent.
+/// What the user compares on both screens.
+#[derive(Clone, Serialize)]
+struct Question {
+    code: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct PairedView {
+    fingerprint: String,
+    name: String,
+    address: IpAddr,
+}
+
+/// Pair with the device at `address`, or wait for one that comes here. While waiting, this
+/// computer can be found nearby.
 #[tauri::command]
 async fn pair(
     handle: AppHandle,
     app: State<'_, App>,
     address: Option<String>,
-    fingerprint: String,
-) -> Reply<String> {
+) -> Reply<PairedView> {
     let _only = app
         .pairing
         .try_lock()
         .map_err(|_| "Another pairing is already running.".to_owned())?;
     let (cancel_tx, cancel_rx) = oneshot::channel();
     *app.cancel.lock().unwrap() = Some(cancel_tx);
-    let was_trusted = trust::get(&fingerprint).is_ok();
-    let approve = |actual: String| {
+    // Being found is only a help. The address works without it.
+    let shown = address.is_none()
+        && port_of(&mut *app.visible.lock().await).is_none()
+        && advertise(&app, true).await.is_ok();
+    // The device in question, if it was not trusted before.
+    let fresh = Mutex::new(None);
+    let approve = |offer: pairing::Offer| {
+        if trust::get(&offer.fingerprint).is_err() {
+            *fresh.lock().unwrap() = Some(offer.fingerprint);
+        }
         let (answer_tx, answer_rx) = oneshot::channel();
         *app.answer.lock().unwrap() = Some(answer_tx);
-        let asked = handle.emit("pair-approval", actual).is_ok();
+        let question = Question {
+            code: offer.code,
+            name: offer.name,
+        };
+        let asked = handle.emit("pair-approval", question).is_ok();
         async move { asked && answer_rx.await.unwrap_or(false) }
     };
+    let name = device_name();
     let attempt = async {
         match address {
             Some(address) => {
                 let address = resolve(address, PAIR_PORT).await?;
-                pairing::connect(address, &fingerprint, approve)
+                pairing::connect(address, &name, approve)
                     .await
                     .map_err(text)
             }
-            None => pairing::listen(PAIR_PORT, &fingerprint, approve)
+            None => pairing::listen(PAIR_PORT, &name, approve)
                 .await
                 .map_err(text),
         }
@@ -993,7 +1025,7 @@ async fn pair(
         result = attempt => result,
         _ = cancel_rx => {
             // Cancelling between the save and the peer's confirmation must not leave trust.
-            if !was_trusted {
+            if let Some(fingerprint) = fresh.lock().unwrap().take() {
                 let _ = trust::revoke(&fingerprint);
             }
             Err("Pairing cancelled.".into())
@@ -1001,7 +1033,14 @@ async fn pair(
     };
     app.answer.lock().unwrap().take();
     app.cancel.lock().unwrap().take();
-    result
+    if shown {
+        let _ = advertise(&app, false).await;
+    }
+    result.map(|paired| PairedView {
+        fingerprint: paired.fingerprint,
+        name: paired.name,
+        address: paired.address,
+    })
 }
 
 #[tauri::command]

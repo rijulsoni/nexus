@@ -16,7 +16,14 @@ The `identity init` command creates a certificate and private key in the macOS K
 
 The loopback command creates a separate temporary trust store per endpoint in memory. Each store contains only the expected peer certificate. Both endpoints bind to IPv4 loopback. A ten-second deadline bounds the entire exchange. This preconfigured trust does not address discovery or consent on a LAN.
 
-Pairing runs over QUIC with mutual TLS 1.3. Each side pins the full SHA-256 fingerprint its user entered and checks that the peer holds the matching private key before anyone is prompted. Approvals travel on that connection, so another device cannot supply them. Failed handshakes do not end a waiting listener. An attacker on the network path can still block pairing. If the connection drops during the final confirmation, one side may keep trust that the other rolled back; sessions then fail because both sides must trust each other. The scheme depends on users exchanging fingerprints through a trusted channel and has had no independent review.
+Pairing runs over QUIC with mutual TLS 1.3 between two computers that do not know each other yet. TLS proves that each holds the key of the certificate it shows. Both then show six digits, made with SHA-256 from both certificates and one random value of each side, and the user confirms on both that they are the same. The computer that calls commits to its random value before it sees the other one. So somebody in between, who has to use a certificate of their own, gets one guess in a million per attempt and cannot try numbers out. Each attempt asks the user once and needs a new one afterwards.
+
+- All depends on the user comparing. Whoever presses **Yes** without looking may trust the wrong computer.
+- While **Pair a computer** is open and waits, at most ten minutes, anybody in the network can call and make the question appear, and the computer can be found nearby under its name. Before that and after it, nothing answers.
+- The name in the question comes from the other computer and proves nothing.
+- Approvals travel on that connection, so another device cannot supply them. Somebody on the network path can still block pairing.
+- If the connection drops during the final confirmation, one side may keep trust that the other rolled back; sessions then fail because both must trust each other.
+- This has had no independent review.
 
 The desktop WebView loads bundled content under a strict CSP and may call only the commands defined in `apps/desktop/src-tauri/src/main.rs`. It never receives the private key. Names and addresses for trusted peers are local labels and carry no authority.
 

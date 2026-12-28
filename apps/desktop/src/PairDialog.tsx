@@ -1,20 +1,51 @@
-import { useEffect, useState } from "react";
-import { api, compact, isFingerprint, onApproval } from "./api";
-import { CopyButton, ErrorNote, Fingerprint, Laptop, Modal } from "./ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, compact, onApproval, type Nearby, type Paired, type Question } from "./api";
+import { ErrorNote, Laptop, Modal, Thumb } from "./ui";
 
 export type PairTarget = { name: string; address: string };
-type Step = "share" | "enter" | "side" | "working" | "approve" | "finishing";
-const FORM: Step[] = ["share", "enter", "side"];
+type Step = "find" | "reaching" | "approve" | "finishing" | "stopped";
 
 const TITLES: Record<Step, string> = {
-  share: "Send this code to the other computer",
-  enter: "Enter the other computer’s code",
-  side: "Which computer waits?",
-  working: "Looking for the other computer",
-  approve: "Do the codes match?",
-  finishing: "Approve on the other computer",
+  find: "Pair a computer",
+  reaching: "Reaching the other computer",
+  approve: "Same number on both screens?",
+  finishing: "Now press Yes on the other computer",
+  stopped: "Not paired",
 };
 
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Only one attempt can run, so the next one waits for the end of the last. */
+let running: Promise<unknown> | undefined;
+async function stop() {
+  while (running) {
+    await api.cancelPair();
+    await Promise.race([running, pause(200)]);
+  }
+}
+async function attempt(address: string | null): Promise<Paired> {
+  const pairing = api.pair(address);
+  const ended = pairing.then(
+    () => {},
+    () => {},
+  );
+  running = ended;
+  void ended.then(() => {
+    if (running === ended) running = undefined;
+  });
+  return pairing;
+}
+
+function explain(reason: string, address: string | null) {
+  if (reason.includes("did not answer"))
+    return `Nothing answered at ${address}. Press “Pair a computer” on the other computer too, then try again.`;
+  if (reason.includes("same version")) return "The other computer has a different version of NEXUS. Install the same one on both.";
+  if (reason.includes("other device did not")) return "The other computer didn’t confirm the number.";
+  if (reason.includes("on this device")) return "You didn’t confirm the number, so nothing was trusted.";
+  return `Couldn’t pair: ${reason}.`.replace(/\.\.$/, ".");
+}
+
+/** Both computers have this open. Either one picks the other, then both show the same number. */
 export function PairDialog(props: {
   mine: string;
   ip: string | null;
@@ -22,45 +53,74 @@ export function PairDialog(props: {
   onClose: () => void;
   onPaired: (fingerprint: string, name: string, address: string) => void;
 }) {
-  const [step, setStep] = useState<Step>("share");
-  const [connect, setConnect] = useState(Boolean(props.target.address));
-  const [address, setAddress] = useState(props.target.address);
+  const [step, setStep] = useState<Step>("find");
   const [name, setName] = useState(props.target.name);
-  const [theirs, setTheirs] = useState("");
-  const [received, setReceived] = useState("");
+  const [address, setAddress] = useState("");
+  const [found, setFound] = useState<Nearby[]>([]);
+  const [question, setQuestion] = useState<Question>();
   const [error, setError] = useState<string>();
-  const here = props.ip ?? "this computer’s address";
-  const other = name.trim() || "the other computer";
+  const other = question?.name || name || "the other computer";
+  const turn = useRef(0);
+  const done = useRef(props.onPaired);
+  done.current = props.onPaired;
 
-  useEffect(
-    () =>
-      onApproval((fingerprint) => {
-        setReceived(fingerprint);
-        setStep("approve");
-      }),
-    [],
-  );
-
-  const own = compact(theirs) === compact(props.mine);
-  const valid = isFingerprint(theirs) && !own;
-  const codeError = own
-    ? "That’s this computer’s code. Paste the one shown on the other computer."
-    : theirs && !valid
-      ? `The code has 64 characters, 0–9 and A–F. This has ${compact(theirs).length}.`
-      : undefined;
-
-  async function start() {
-    setError(undefined);
-    setStep("working");
+  /** Without an address, waits for the other computer to pick this one. */
+  const run = useCallback(async (to: string | null) => {
+    const mine = ++turn.current;
+    setStep(to ? "reaching" : "find");
+    await stop();
+    if (mine !== turn.current) return;
     try {
-      await api.pair(connect ? address.trim() : null, compact(theirs));
+      const paired = await attempt(to);
+      if (mine !== turn.current) return;
       // Pairing and sessions use different ports, so keep only the host.
-      const host = connect ? address.trim().replace(/^([^:]+):\d+$/, "$1") : "";
-      props.onPaired(compact(theirs), name.trim(), host);
+      const host = to ? to.replace(/^([^:]+):\d+$/, "$1") : paired.address;
+      done.current(compact(paired.fingerprint), paired.name, host);
     } catch (reason) {
-      setError(`Couldn’t pair: ${reason}.`.replace(/\.\.$/, "."));
-      setStep("side");
+      if (mine !== turn.current) return;
+      setError(explain(String(reason), to));
+      setQuestion(undefined);
+      if (to) void run(null);
+      else setStep("stopped");
     }
+  }, []);
+
+  useEffect(() => {
+    const silence = onApproval((next) => {
+      setQuestion(next);
+      setError(undefined);
+      setStep("approve");
+    });
+    void run(props.target.address || null);
+    return () => {
+      silence();
+      turn.current++;
+      void stop();
+    };
+    // The target stays the same while this is open.
+  }, []);
+
+  const finding = step === "find";
+  useEffect(() => {
+    if (!finding) return;
+    let open = true;
+    void (async () => {
+      while (open) {
+        const now = await api.discover().catch(() => []);
+        if (!open) return;
+        setFound((before) => [...before.filter((old) => !now.some((device) => device.name === old.name)), ...now]);
+        await pause(1000);
+      }
+    })();
+    return () => {
+      open = false;
+    };
+  }, [finding]);
+
+  function pick(to: string, called: string) {
+    setError(undefined);
+    setName(called);
+    void run(to);
   }
 
   function answer(approve: boolean) {
@@ -68,158 +128,101 @@ export function PairDialog(props: {
     void api.answerPair(approve);
   }
 
-  function close() {
-    if (!FORM.includes(step)) void api.cancelPair();
-    props.onClose();
-  }
-
-  const position = FORM.indexOf(step);
+  const others = found.filter((device) => device.address !== props.ip);
   return (
-    <Modal title={TITLES[step]} onClose={close}>
-      {position >= 0 && (
-        <p className="steps">
-          Step {position + 1} of 3
-          <span aria-hidden="true">
-            {FORM.map((item, i) => (
-              <i key={item} className={i <= position ? "on" : undefined} />
-            ))}
-          </span>
-        </p>
-      )}
-
-      {step === "share" && (
+    <Modal title={TITLES[step]} onClose={props.onClose}>
+      {finding && (
         <>
           <p className="muted">
-            Open NEXUS on the other computer too. Send this code through something you already
-            trust, like a message to yourself.
+            Open NEXUS on the other computer and press “Pair a computer” there too. Then pick it here, or pick this one there.
           </p>
-          <div className="code">
-            <Fingerprint value={props.mine} />
+          <ErrorNote>{error}</ErrorNote>
+          <div aria-live="polite">
+            {others.map((device) => (
+              <div className="device" key={device.name}>
+                <Thumb />
+                <span className="stack grow">
+                  <strong>{device.name}</strong>
+                  <small>{device.address}</small>
+                </span>
+                <button className="primary" onClick={() => pick(device.address, device.name)}>
+                  Pair
+                </button>
+              </div>
+            ))}
+            {others.length === 0 && <p className="muted pad">Looking for it…</p>}
           </div>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (address.trim()) pick(address.trim(), "");
+            }}
+          >
+            <label className="field">
+              Not in the list? Enter its address
+              <input
+                value={address}
+                placeholder="192.168.1.20"
+                spellCheck={false}
+                autoCapitalize="off"
+                onChange={(event) => setAddress(event.target.value)}
+              />
+            </label>
+            <p className="muted">This computer’s address is {props.ip ?? "missing, because it has no network"}.</p>
+            <footer>
+              <button type="button" onClick={props.onClose}>
+                Cancel
+              </button>
+              <button disabled={!address.trim()}>Pair by address</button>
+            </footer>
+          </form>
+        </>
+      )}
+
+      {(step === "reaching" || step === "finishing") && (
+        <div aria-live="polite">
+          <div className="duo">
+            <Laptop fingerprint={props.mine} />
+            <span className="flow moving" />
+            <Laptop fingerprint={props.mine} dim={step === "reaching"} />
+          </div>
+          <p className="muted center">
+            {step === "reaching" ? `Trying ${other}.` : `Waiting for the answer on ${other}.`}
+          </p>
           <footer>
-            <CopyButton value={props.mine} label="Copy code" />
-            <button className="primary" onClick={() => setStep("enter")}>
-              Next
+            <button onClick={props.onClose}>Cancel</button>
+          </footer>
+        </div>
+      )}
+
+      {step === "approve" && question && (
+        <>
+          <p className="muted">{other} should show this number right now.</p>
+          <p className="number" aria-label={question.code.split("").join(" ")}>
+            {question.code.slice(0, 3)} {question.code.slice(3)}
+          </p>
+          <footer>
+            <button onClick={() => answer(false)}>No, it’s different</button>
+            <button className="primary" onClick={() => answer(true)}>
+              Yes, the same
             </button>
           </footer>
         </>
       )}
 
-      {step === "enter" && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid) setStep("side");
-          }}
-        >
-          <label className="field">
-            Code from the other computer
-            <textarea
-              rows={3}
-              autoFocus
-              value={theirs}
-              spellCheck={false}
-              autoCapitalize="off"
-              aria-invalid={Boolean(codeError)}
-              onChange={(event) => setTheirs(event.target.value)}
-            />
-          </label>
-          <ErrorNote>{codeError}</ErrorNote>
-          <label className="field">
-            What do you call it?
-            <input
-              value={name}
-              maxLength={64}
-              placeholder="Office Mac"
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <footer>
-            <button type="button" onClick={() => setStep("share")}>
-              Back
-            </button>
-            <button className="primary" disabled={!valid}>
-              Next
-            </button>
-          </footer>
-        </form>
-      )}
-
-      {step === "side" && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void start();
-          }}
-        >
-          <p className="muted">Start the waiting computer first, then connect from the other.</p>
-          <div className="choices">
-            <label>
-              <input type="radio" checked={!connect} onChange={() => setConnect(false)} />
-              <strong>This one waits</strong>
-              <small>The other connects to {here}</small>
-            </label>
-            <label>
-              <input type="radio" checked={connect} onChange={() => setConnect(true)} />
-              <strong>This one connects</strong>
-              <small>The other is already waiting</small>
-            </label>
-          </div>
-          {connect && (
-            <label className="field">
-              Address shown on the other computer
-              <input
-                value={address}
-                placeholder="192.168.1.20"
-                spellCheck={false}
-                onChange={(event) => setAddress(event.target.value)}
-              />
-            </label>
-          )}
+      {step === "stopped" && (
+        <>
           <ErrorNote>{error}</ErrorNote>
           <footer>
-            <button type="button" onClick={() => setStep("enter")}>
-              Back
-            </button>
-            <button className="primary" disabled={connect && !address.trim()}>
-              {connect ? "Connect" : "Start waiting"}
-            </button>
-          </footer>
-        </form>
-      )}
-
-      {(step === "working" || step === "finishing") && (
-        <div aria-live="polite">
-          <div className="duo">
-            <Laptop fingerprint={props.mine} />
-            <span className="flow moving" />
-            <Laptop fingerprint={compact(theirs)} dim={step === "working"} />
-          </div>
-          <p className="muted center">
-            {step === "finishing"
-              ? "Waiting for the answer on that screen."
-              : connect
-                ? `Trying ${address.trim()}.`
-                : `On the other computer, choose “This one connects” and enter ${here}. This stops after two minutes.`}
-          </p>
-          <footer>
-            <button onClick={close}>Cancel</button>
-          </footer>
-        </div>
-      )}
-
-      {step === "approve" && (
-        <>
-          <p className="muted">
-            Compare this with the code on {other}. If every group matches, it’s safe to trust.
-          </p>
-          <div className="code">
-            <Fingerprint value={received} />
-          </div>
-          <footer>
-            <button onClick={() => answer(false)}>Don’t trust</button>
-            <button className="primary" onClick={() => answer(true)}>
-              They match, trust it
+            <button onClick={props.onClose}>Close</button>
+            <button
+              className="primary"
+              onClick={() => {
+                setError(undefined);
+                void run(null);
+              }}
+            >
+              Try again
             </button>
           </footer>
         </>

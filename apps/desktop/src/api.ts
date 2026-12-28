@@ -11,6 +11,9 @@ export type Status = {
   permissions: [string, string][];
 };
 export type Nearby = { name: string; address: string };
+/** The number to compare, and what the other computer calls itself. */
+export type Question = { code: string; name: string };
+export type Paired = { fingerprint: string; name: string; address: string };
 export type Link =
   | { kind: "connecting" }
   | {
@@ -396,8 +399,8 @@ export const api = {
   stopSending: () => call<void>("stop_sending"),
   phoneStop: () => call<void>("phone_stop"),
   phoneStatus: () => call<Phone>("phone_status"),
-  pair: (address: string | null, fingerprint: string) =>
-    call<string>("pair", { address, fingerprint }),
+  /** Without an address it waits for the other computer. */
+  pair: (address: string | null) => call<Paired>("pair", { address }),
   answerPair: (approve: boolean) => call<void>("answer_pair", { approve }),
   cancelPair: () => call<void>("cancel_pair"),
 };
@@ -459,19 +462,18 @@ export function* split(all: Uint8Array) {
 }
 
 /** Runs `handler` when both devices are connected and this one must approve. */
-export function onApproval(handler: (fingerprint: string) => void): () => void {
+export function onApproval(handler: (question: Question) => void): () => void {
   if (isPreview) {
-    const on = (event: Event) => handler((event as CustomEvent<string>).detail);
+    const on = (event: Event) => handler((event as CustomEvent<Question>).detail);
     window.addEventListener("pair-approval", on);
     return () => window.removeEventListener("pair-approval", on);
   }
-  const stop = listen<string>("pair-approval", (event) => handler(event.payload));
+  const stop = listen<Question>("pair-approval", (event) => handler(event.payload));
   return () => void stop.then((off) => off());
 }
 
 /** Fingerprints are compared without separators or case. */
 export const compact = (value: string) => value.replace(/[\s:]/g, "").toUpperCase();
-export const isFingerprint = (value: string) => /^[0-9A-F]{64}$/.test(compact(value));
 
 /** Where the other computer stands, seen from this one. */
 export type Place = "left" | "right" | "above" | "below";

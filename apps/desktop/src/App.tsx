@@ -180,7 +180,7 @@ export function App() {
     const known = labels[fingerprint];
     saveLabel(fingerprint, {
       ...known,
-      name: name || known?.name || "",
+      name: known?.name || name,
       address: address || known?.address || "",
     });
     setPairing(undefined);

@@ -586,14 +586,17 @@ export async function call(command: string, args: Record<string, unknown> = {}):
         cancel = () => reject("Pairing cancelled.");
       });
       const run = (async () => {
+        // Nobody comes to a computer that waits. Sample address .99 does not answer.
+        if (!args.address) await new Promise(() => {});
         await wait(1200);
+        if (String(args.address).endsWith(".99")) throw "the other device did not answer";
         const reply = new Promise<boolean>((done) => (answer = done));
-        window.dispatchEvent(new CustomEvent("pair-approval", { detail: args.fingerprint }));
+        window.dispatchEvent(new CustomEvent("pair-approval", { detail: { code: "482913", name: "Sample Laptop" } }));
         if (!(await reply)) throw "pairing was not approved on this device";
         await wait(600);
-        const peer = String(args.fingerprint);
+        const peer = "7E57".repeat(16);
         if (!peers.includes(peer)) peers.push(peer);
-        return peer;
+        return { fingerprint: peer, name: "Sample Laptop", address: "192.0.2.24" };
       })();
       return Promise.race([run, cancelled]);
     }

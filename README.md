@@ -21,7 +21,7 @@ The [guide](docs/guide.md) explains how to use all of it.
 
 ## Safety in short
 
-- Two computers are paired once by comparing a code. After that, only the paired certificates open a connection, over QUIC with TLS 1.3.
+- Two computers are paired once by comparing six digits on both screens. After that, only the paired certificates open a connection, over QUIC with TLS 1.3.
 - Someone at the other computer presses **Allow** for control and for the screen, or **Only watch**, unless that computer was told to let this one in without asking.
 - Control + Option + Esc, or Control + Alt + Esc on a PC, takes the keyboard and mouse back at any time.
 - NEXUS has no telemetry and no server. It asks GitHub for new versions only if you turn that on. Nobody outside has reviewed its security. The [threat model](docs/threat-model.md) names what is open, and [SECURITY.md](SECURITY.md) how to report a problem.

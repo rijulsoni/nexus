@@ -9,7 +9,7 @@ import { Lately } from "./History";
 import type { PairTarget } from "./PairDialog";
 import { PowerLine } from "./PowerLine";
 import { SameLine } from "./SameFolder";
-import { colours, CopyButton, Desk, ErrorNote, Fingerprint, Icon, Modal, Switch, Thumb, type IconName } from "./ui";
+import { colours, Desk, ErrorNote, Icon, Modal, Switch, Thumb, type IconName } from "./ui";
 import { Unattended } from "./Unattended";
 
 export type IdentityState =
@@ -74,12 +74,10 @@ export function Devices(props: Props) {
 }
 
 /** How other computers find this one, and which may come in. */
-export function ThisComputer(props: Pick<Props, "status" | "identity" | "peers" | "refresh">) {
-  const { status, identity, peers } = props;
-  const [showCode, setShowCode] = useState(false);
+export function ThisComputer(props: Pick<Props, "status" | "peers" | "refresh">) {
+  const { status, peers } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const code = identity.kind === "ready" ? identity.fingerprint : undefined;
 
   async function change(action: () => Promise<void>) {
     setBusy(true);
@@ -120,30 +118,6 @@ export function ThisComputer(props: Pick<Props, "status" | "identity" | "peers" 
         <strong>Address</strong>
         <span className="muted">{status.ip ?? "No network"}</span>
       </div>
-      {code && (
-        <div className="line">
-          <span className="stack">
-            <strong>Pairing code</strong>
-            <small className="mono">
-              {code.slice(0, 4)} … {code.slice(-4)}
-            </small>
-          </span>
-          <button onClick={() => setShowCode(true)}>Show</button>
-        </div>
-      )}
-      {showCode && code && (
-        <Modal title="This computer’s pairing code" onClose={() => setShowCode(false)}>
-          <p className="muted">
-            It identifies this computer and is safe to share. The private key stays in this computer’s password store.
-          </p>
-          <div className="code">
-            <Fingerprint value={code} />
-          </div>
-          <footer>
-            <CopyButton className="primary" value={code} label="Copy code" />
-          </footer>
-        </Modal>
-      )}
     </section>
   );
 }

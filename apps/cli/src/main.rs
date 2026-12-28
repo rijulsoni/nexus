@@ -1,7 +1,7 @@
 use nexus_platform::preflight;
 use std::{env, process::ExitCode};
 
-const HELP: &str = "NEXUS · local device connectivity\n\nUsage: nexus doctor\n  Report local permissions without requesting access.\n       nexus loopback\n  Run 100 diagnostic pings between temporary local QUIC peers.\n       nexus identity init|show\n  Store or display this device identity.\n       nexus identity export <file>\n  Export the public certificate.\n       nexus trust add <file> <fingerprint>|list|revoke <fingerprint>\n  Manage explicitly verified peers.\n       nexus pair listen <port> <expected-fingerprint>\n       nexus pair connect <host:port> <expected-fingerprint>\n  Compare identity on both screens and approve pairing.\n       nexus session listen <port>|ping <host:port> <fingerprint>\n  Run authenticated diagnostic sessions.\n       nexus session watch <host:port> <fingerprint>\n  Stay connected and reconnect automatically until stopped.\n       nexus config set-name <name>|show\n  Save or show this device display name.\n       nexus listen <name>\n  Advertise a temporary untrusted discovery endpoint.\n       nexus discover\n  Browse for nearby endpoints for five seconds.\n       nexus probe <host:port>\n  Check a manual endpoint address.";
+const HELP: &str = "NEXUS · local device connectivity\n\nUsage: nexus doctor\n  Report local permissions without requesting access.\n       nexus loopback\n  Run 100 diagnostic pings between temporary local QUIC peers.\n       nexus identity init|show\n  Store or display this device identity.\n       nexus identity export <file>\n  Export the public certificate.\n       nexus trust add <file> <fingerprint>|list|revoke <fingerprint>\n  Manage explicitly verified peers.\n       nexus pair listen <port>\n       nexus pair connect <host:port>\n  Compare the number on both screens and approve pairing.\n       nexus session listen <port>|ping <host:port> <fingerprint>\n  Run authenticated diagnostic sessions.\n       nexus session watch <host:port> <fingerprint>\n  Stay connected and reconnect automatically until stopped.\n       nexus config set-name <name>|show\n  Save or show this device display name.\n       nexus listen <name>\n  Advertise a temporary untrusted discovery endpoint.\n       nexus discover\n  Browse for nearby endpoints for five seconds.\n       nexus probe <host:port>\n  Check a manual endpoint address.";
 
 fn doctor() {
     let p = preflight();
@@ -163,9 +163,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        [arg, action, location, expected]
-            if arg == "pair" && (action == "listen" || action == "connect") =>
-        {
+        [arg, action, location] if arg == "pair" && (action == "listen" || action == "connect") => {
             let local = match nexus_transport::identity_fingerprint() {
                 Ok(local) => local,
                 Err(error) => {
@@ -174,10 +172,13 @@ async fn main() -> ExitCode {
                 }
             };
             println!("My fingerprint: {local}");
-            println!("Check the other device's fingerprint through a separate channel.");
-            let approve = |actual: String| async move {
-                println!("Received peer fingerprint: {actual}");
-                print!("Type APPROVE to trust this peer: ");
+            let name = nexus_core::config::default_path()
+                .and_then(|path| nexus_core::config::load(&path))
+                .map_or_else(|_| "NEXUS".to_owned(), |config| config.display_name);
+            let approve = |offer: nexus_transport::pairing::Offer| async move {
+                println!("{} calls itself {:?}.", offer.fingerprint, offer.name);
+                println!("Number: {}", offer.code);
+                print!("Type APPROVE if the other screen shows the same number: ");
                 use std::io::Write;
                 let _ = std::io::stdout().flush();
                 // A plain thread, so an unanswered prompt cannot hold up process exit.
@@ -191,27 +192,17 @@ async fn main() -> ExitCode {
             };
             let result = if action == "listen" {
                 match location.to_string_lossy().parse::<u16>() {
-                    Ok(port) => {
-                        nexus_transport::pairing::listen(port, &expected.to_string_lossy(), approve)
-                            .await
-                    }
+                    Ok(port) => nexus_transport::pairing::listen(port, &name, approve).await,
                     Err(error) => Err(Box::<dyn std::error::Error + Send + Sync>::from(error)),
                 }
             } else {
                 match nexus_transport::discovery::resolve(&location.to_string_lossy()) {
-                    Ok(address) => {
-                        nexus_transport::pairing::connect(
-                            address,
-                            &expected.to_string_lossy(),
-                            approve,
-                        )
-                        .await
-                    }
+                    Ok(address) => nexus_transport::pairing::connect(address, &name, approve).await,
                     Err(error) => Err(Box::<dyn std::error::Error + Send + Sync>::from(error)),
                 }
             };
             match result {
-                Ok(peer) => println!("Pairing complete with {peer}"),
+                Ok(peer) => println!("Pairing complete with {}", peer.fingerprint),
                 Err(error) => {
                     eprintln!("Pairing failed: {error}");
                     return ExitCode::FAILURE;
